@@ -34,7 +34,7 @@ export function getStripe(): Stripe {
   if (!_stripe) {
     const key = process.env.STRIPE_SECRET_KEY;
     if (!key) throw new Error('STRIPE_SECRET_KEY manquante');
-    _stripe = new Stripe(key, { apiVersion: '2026-02-25.clover' });
+    _stripe = new Stripe(key, { apiVersion: '2026-09-30.endive' });
   }
   return _stripe;
 }

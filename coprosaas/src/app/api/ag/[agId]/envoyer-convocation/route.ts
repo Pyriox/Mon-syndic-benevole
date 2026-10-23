@@ -24,7 +24,7 @@ async function getOrCreateSubDossier(
   const { data: existing } = await query.maybeSingle();
   if (existing?.id) return existing.id;
 
-  const payload: Record<string, string | boolean | null> = { nom, syndic_id: syndicId, is_default: false };
+  const payload: { nom: string; syndic_id: string; is_default: boolean; parent_id?: string } = { nom, syndic_id: syndicId, is_default: false };
   if (parentId) payload.parent_id = parentId;
 
   const { data: created } = await admin.from('document_dossiers').insert(payload).select('id').single();

@@ -163,6 +163,7 @@ function templateLabel(templateKey: string | null): string {
     subscription_trial_ending_j3: 'Fin d’essai J-3',
     subscription_cancelled: 'Abonnement résilié',
     subscription_payment_failed: 'Paiement échoué',
+    commercial_feedback_survey: 'Sondage avis non-abonnés',
   };
 
   return labels[templateKey] ?? templateKey.replace(/_/g, ' ');
