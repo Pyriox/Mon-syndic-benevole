@@ -86,7 +86,7 @@ ${preheaderHtml}
                 ${BRAND_NAME} · <a href="${SITE_URL}" style="color:${COLOR.muted};text-decoration:underline">mon-syndic-benevole.fr</a>
               </p>
               ${unsubscribeUrl ? `<p style="margin:8px 0 0;font-size:11px;color:${COLOR.muted};line-height:1.6">
-                <a href="${unsubscribeUrl}" style="color:${COLOR.muted};text-decoration:underline">Se désabonner de ces rappels</a>
+                <a href="${h(unsubscribeUrl)}" style="color:${COLOR.muted};text-decoration:underline">Se désabonner de ces rappels</a>
               </p>` : ''}
             </td>
           </tr>
