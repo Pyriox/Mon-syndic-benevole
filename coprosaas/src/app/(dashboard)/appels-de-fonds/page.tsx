@@ -165,6 +165,13 @@ export default async function AppelsDeFondsPage({ searchParams }: { searchParams
     }
   }
 
+  // Les appels annulés passent en bas de liste (tri stable : l'ordre par échéance est conservé)
+  const isCancelledItem = (item: AppelWithStats) => item.appel.statut === 'annulee';
+  const cancelledRank = (cancelled: boolean) => (cancelled ? 1 : 0);
+  singles.sort((a, b) => cancelledRank(isCancelledItem(a)) - cancelledRank(isCancelledItem(b)));
+  const isSerieCancelled = (serie: SerieGroup) => serie.items.every(isCancelledItem);
+  confirmedSeries.sort((a, b) => cancelledRank(isSerieCancelled(a)) - cancelledRank(isSerieCancelled(b)));
+
   const totalCount = confirmedSeries.length + singles.length;
 
   return (
