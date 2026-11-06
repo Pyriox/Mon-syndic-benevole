@@ -4,7 +4,7 @@
 //
 // DELETE /api/admin/users?userId=xxx         → supprimer un utilisateur
 // POST   /api/admin/users  { action, ... }   → actions : resend_confirmation, resend_welcome
-// PATCH  /api/admin/users  { userId, email?, fullName? } → modifier email/nom
+// PATCH  /api/admin/users  { userId, ...coordonnées } → modifier le compte et ses fiches liées
 // ============================================================
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
@@ -438,29 +438,69 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ error: 'Non autorisé' }, { status: 403 });
   }
 
-  const body = await request.json() as { userId?: string; email?: string; fullName?: string };
-  const { userId, email, fullName } = body;
+  const body = await request.json() as Record<string, unknown>;
+  const { userId } = body;
 
-  if (!userId?.trim()) {
+  if (typeof userId !== 'string' || !userId.trim()) {
     return NextResponse.json({ error: 'userId requis' }, { status: 400 });
   }
 
-  const admin = createAdminClient();
-
-  // Mettre à jour l'email dans auth.users si fourni
-  if (email?.trim()) {
-    const { error } = await admin.auth.admin.updateUserById(userId.trim(), {
-      email: email.trim().toLowerCase(),
-    });
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  const allowedFields = ['email', 'fullName', 'prenom', 'nom', 'telephone', 'adresse', 'complement_adresse', 'code_postal', 'ville'] as const;
+  for (const field of allowedFields) {
+    if (body[field] !== undefined && typeof body[field] !== 'string') {
+      return NextResponse.json({ error: `Champ invalide : ${field}` }, { status: 400 });
+    }
+  }
+  const fields = Object.fromEntries(allowedFields.filter((field) => typeof body[field] === 'string').map((field) => [field, (body[field] as string).trim()]));
+  if (Object.keys(fields).length === 0) {
+    return NextResponse.json({ error: 'Aucun champ à mettre à jour' }, { status: 400 });
+  }
+  if (fields.email !== undefined && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fields.email)) {
+    return NextResponse.json({ error: 'Adresse e-mail invalide' }, { status: 400 });
   }
 
-  // Mettre à jour le full_name dans profiles
-  if (fullName !== undefined) {
-    await admin.from('profiles').upsert({
-      id: userId.trim(),
-      full_name: fullName.trim() || null,
-    }, { onConflict: 'id' });
+  const admin = createAdminClient();
+  const { data: target, error: targetError } = await admin.auth.admin.getUserById(userId.trim());
+  if (targetError || !target.user) {
+    return NextResponse.json({ error: targetError?.message ?? 'Utilisateur introuvable' }, { status: 404 });
+  }
+
+  const ficheFields = ['prenom', 'nom', 'telephone', 'adresse', 'complement_adresse', 'code_postal', 'ville'] as const;
+  const ficheUpdates: Record<string, string | null> = {};
+  for (const field of ficheFields) {
+    if (fields[field] !== undefined) ficheUpdates[field] = fields[field] || null;
+  }
+  if (fields.email !== undefined) ficheUpdates.email = fields.email.toLowerCase();
+  const { data: fiches, error: fichesError } = await admin.from('coproprietaires').select('id').eq('user_id', userId.trim());
+  if (fichesError) return NextResponse.json({ error: fichesError.message }, { status: 500 });
+  if (!fiches?.length && ficheFields.some((field) => fields[field] !== undefined && !['nom', 'prenom'].includes(field))) {
+    return NextResponse.json({ error: 'Aucune fiche copropriétaire liée : impossible d’enregistrer les coordonnées postales ou le téléphone.' }, { status: 409 });
+  }
+
+  const metadata = { ...target.user.user_metadata };
+  if (fields.fullName !== undefined) metadata.full_name = fields.fullName;
+  if (fields.prenom !== undefined) metadata.prenom = fields.prenom;
+  if (fields.telephone !== undefined) {
+    metadata.phone = fields.telephone;
+    metadata.telephone = fields.telephone;
+  }
+  const { error: authError } = await admin.auth.admin.updateUserById(userId.trim(), {
+    ...(fields.email !== undefined ? { email: fields.email.toLowerCase() } : {}),
+    user_metadata: metadata,
+  });
+  if (authError) return NextResponse.json({ error: authError.message }, { status: 500 });
+
+  const profileUpdates: Record<string, string | null> = {};
+  if (fields.fullName !== undefined) profileUpdates.full_name = fields.fullName || null;
+  if (fields.prenom !== undefined) profileUpdates.prenom = fields.prenom || null;
+  if (fields.email !== undefined) profileUpdates.email = fields.email.toLowerCase();
+  if (Object.keys(profileUpdates).length > 0) {
+    const { error } = await admin.from('profiles').upsert({ id: userId.trim(), ...profileUpdates }, { onConflict: 'id' });
+    if (error) return NextResponse.json({ error: `Compte mis à jour, mais synchronisation du profil impossible : ${error.message}` }, { status: 500 });
+  }
+  if (Object.keys(ficheUpdates).length > 0 && fiches?.length) {
+    const { error } = await admin.from('coproprietaires').update(ficheUpdates).eq('user_id', userId.trim());
+    if (error) return NextResponse.json({ error: `Compte mis à jour, mais synchronisation des fiches impossible : ${error.message}` }, { status: 500 });
   }
 
   void logAdminAction({
@@ -469,8 +509,7 @@ export async function PATCH(request: NextRequest) {
     label: `Utilisateur modifié — ${userId.trim()}`,
     metadata: {
       targetUserId: userId.trim(),
-      emailUpdated: !!email?.trim(),
-      fullNameUpdated: fullName !== undefined,
+      updatedFields: Object.keys(fields),
     },
   });
 

@@ -10,6 +10,7 @@ import { isAdminUser } from '@/lib/admin-config';
 import { ArrowLeft, Clock, History, TrendingDown, TrendingUp, Users, FileText, CalendarDays, CreditCard, ExternalLink, Send, ShieldAlert } from 'lucide-react';
 import Link from 'next/link';
 import AdminCoproActions from '../../AdminCoproActions';
+import AdminAppelActions from '../../AdminAppelActions';
 import AdminCoproprietaireActionsLazy from '../../AdminCoproprietaireActionsLazy';
 import AdminPagination from '../../AdminPagination';
 import AdminSearch from '../../AdminSearch';
@@ -65,10 +66,9 @@ export default async function AdminCoproDetail({
       .lt('date_echeance', today),
     admin
       .from('appels_de_fonds')
-      .select('id, statut, titre, date_echeance, created_at')
+      .select('id, statut, titre, date_echeance, created_at, description, montant_total, montant_fonds_travaux')
       .eq('copropriete_id', id)
-      .order('date_echeance', { ascending: false })
-      .limit(50),
+      .order('date_echeance', { ascending: false }),
     admin
       .from('assemblees_generales')
       .select('id, statut, titre, date_ag, created_at')
@@ -559,6 +559,7 @@ export default async function AdminCoproDetail({
                   <th className="text-left px-4 py-2.5 text-xs font-semibold text-gray-500 uppercase tracking-wide">Titre</th>
                   <th className="text-left px-4 py-2.5 text-xs font-semibold text-gray-500 uppercase tracking-wide">Date AG</th>
                   <th className="text-left px-4 py-2.5 text-xs font-semibold text-gray-500 uppercase tracking-wide">Statut</th>
+                  <th className="text-left px-4 py-2.5 text-xs font-semibold text-gray-500 uppercase tracking-wide">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
@@ -613,7 +614,7 @@ export default async function AdminCoproDetail({
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {(allAppels ?? []).map((appel) => {
-                  const a = appel as { id: string; statut: string; titre: string | null; date_echeance: string | null };
+                  const a = appel as { id: string; statut: string; titre: string; date_echeance: string; description: string | null; montant_total: number; montant_fonds_travaux: number | null };
                   return (
                     <tr key={a.id} className="hover:bg-gray-50 transition-colors">
                       <td className="px-4 py-3 font-medium text-gray-800">{a.titre ?? '—'}</td>
@@ -623,10 +624,11 @@ export default async function AdminCoproDetail({
                           a.statut === 'confirme' ? 'bg-emerald-50 text-emerald-700' :
                           a.statut === 'publie' ? 'bg-blue-50 text-blue-700' :
                           a.statut === 'brouillon' ? 'bg-gray-100 text-gray-600' :
-                          a.statut === 'annule' ? 'bg-red-50 text-red-700' :
+                          a.statut === 'annulee' ? 'bg-red-50 text-red-700' :
                           'bg-gray-100 text-gray-600'
                         }`}>{a.statut}</span>
                       </td>
+                      <td className="px-4 py-3"><AdminAppelActions appel={a} /></td>
                     </tr>
                   );
                 })}

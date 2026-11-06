@@ -19,7 +19,7 @@ import { PlanBadge, RoleBadge } from '../../AdminBadges';
 const EVENT_CATEGORY_MAP = {
   billing: ['trial_started', 'subscription_created', 'subscription_cancelled', 'trial_cancelled', 'subscription_cancel_scheduled', 'payment_succeeded', 'payment_failed', 'begin_checkout', 'checkout_session_expired', 'checkout_3ds_failed'],
   account: ['account_confirmed', 'user_registered', 'password_reset_requested', 'password_reset_completed', 'login_success', 'login_failed', 'email_confirmation_resent', 'ticket_created'],
-  admin: ['admin_user_deleted', 'admin_resend_confirmation', 'admin_force_confirm', 'admin_invitation_cancelled', 'admin_role_revoked', 'admin_role_granted', 'admin_user_updated', 'admin_invitation_deleted', 'admin_syndic_reassigned', 'admin_copro_updated', 'admin_impersonation_link_created', 'admin_coproprietaire_updated'],
+  admin: ['admin_user_deleted', 'admin_resend_confirmation', 'admin_force_confirm', 'admin_invitation_cancelled', 'admin_role_revoked', 'admin_role_granted', 'admin_user_updated', 'admin_invitation_deleted', 'admin_syndic_reassigned', 'admin_copro_updated', 'admin_impersonation_link_created', 'admin_coproprietaire_updated', 'admin_appel_fonds_edit', 'admin_appel_fonds_cancel', 'admin_appel_fonds_delete'],
   copro: ['copropriete_created', 'copropriete_updated', 'coproprietaire_added', 'coproprietaire_updated', 'coproprietaire_deleted', 'lot_added', 'lot_updated', 'lot_deleted', 'document_added', 'document_updated', 'document_deleted', 'ag_created', 'ag_updated', 'ag_status_changed', 'ag_pv_envoye', 'appel_fonds_created', 'appel_fonds_deleted', 'appel_fonds_status_changed', 'paiement_confirme', 'paiement_annule', 'depense_created', 'depense_updated', 'depense_deleted', 'invitation_accepted'],
   reminders: ['onboarding_copro_reminder_j2_sent', 'onboarding_copro_reminder_j7_sent', 'onboarding_copro_reminder_j14_sent', 'onboarding_copro_reminder_j21_sent', 'onboarding_copro_reminder_j30_sent', 'checkout_abandon_j1_reminder_sent', 'checkout_abandon_j3_reminder_sent', 'churn_reactivation_j7_sent', 'churn_reactivation_j30_sent'],
   email: ['email_delivery'],
@@ -462,6 +462,7 @@ export default async function AdminUtilisateurProfilePage({
                       fullName={fullName ?? undefined}
                       isAdmin={isAdmin}
                       userRole={role}
+                      contact={memberRows.find((row) => row.user_id === id) ?? null}
                     />
                   </div>
                 )}

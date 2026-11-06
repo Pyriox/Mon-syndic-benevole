@@ -16,6 +16,16 @@ interface Props {
   fullName?: string;
   isAdmin: boolean;
   userRole: 'syndic' | 'membre' | 'admin';
+  contact?: {
+    nom: string | null;
+    prenom: string | null;
+    raison_sociale: string | null;
+    telephone: string | null;
+    adresse: string | null;
+    complement_adresse: string | null;
+    code_postal: string | null;
+    ville: string | null;
+  } | null;
 }
 
 type ConfirmAction = 'delete' | 'toggle_role';
@@ -29,7 +39,18 @@ async function getErrorMessage(response: Response, fallback = 'Une erreur est su
   }
 }
 
-export default function AdminUserActionsDetail({ userId, userEmail, fullName, isAdmin, userRole }: Props) {
+const contactLabels = {
+  prenom: 'Prénom',
+  nom: 'Nom',
+  telephone: 'Téléphone',
+  adresse: 'Adresse',
+  complement_adresse: "Complément d’adresse",
+  code_postal: 'Code postal',
+  ville: 'Ville',
+} as const;
+type ContactField = keyof typeof contactLabels;
+
+export default function AdminUserActionsDetail({ userId, userEmail, fullName, isAdmin, userRole, contact }: Props) {
   const router = useRouter();
   const [error, setError] = useState('');
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
@@ -39,12 +60,17 @@ export default function AdminUserActionsDetail({ userId, userEmail, fullName, is
   const [editOpen, setEditOpen] = useState(false);
   const [editEmail, setEditEmail] = useState(userEmail);
   const [editFullName, setEditFullName] = useState(fullName ?? '');
+  const initialContact = Object.fromEntries(
+    (Object.keys(contactLabels) as ContactField[]).map((field) => [field, contact?.[field] ?? '']),
+  ) as Record<ContactField, string>;
+  const [editContact, setEditContact] = useState(initialContact);
   const [deleteInput, setDeleteInput] = useState('');
 
   const openEdit = () => {
     setError('');
     setEditEmail(userEmail);
     setEditFullName(fullName ?? '');
+    setEditContact(initialContact);
     setEditOpen(true);
   };
 
@@ -58,12 +84,31 @@ export default function AdminUserActionsDetail({ userId, userEmail, fullName, is
       body.email = editEmail.trim().toLowerCase();
     }
     if (editFullName !== (fullName ?? '')) body.fullName = editFullName;
+    for (const field of Object.keys(contactLabels) as ContactField[]) {
+      if (editContact[field] !== initialContact[field]) body[field] = editContact[field];
+    }
+    if (editFullName === (fullName ?? '') && !contact?.raison_sociale && (body.nom !== undefined || body.prenom !== undefined)) {
+      body.fullName = `${editContact.prenom.trim()} ${editContact.nom.trim()}`.trim();
+    }
 
-    const response = await fetch('/api/admin/users', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
+    if (Object.keys(body).length === 1) {
+      setPendingAction(null);
+      setEditOpen(false);
+      return;
+    }
+
+    let response: Response;
+    try {
+      response = await fetch('/api/admin/users', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    } catch {
+      setPendingAction(null);
+      setError('Erreur réseau : vérifiez si les modifications ont été enregistrées avant de réessayer.');
+      return;
+    }
 
     setPendingAction(null);
     if (response.ok) {
@@ -135,6 +180,23 @@ export default function AdminUserActionsDetail({ userId, userEmail, fullName, is
               className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
           </div>
+          {contact ? (
+            <>
+              <p className="text-xs text-gray-500">Les champs modifiés seront synchronisés sur toutes les fiches liées à ce compte.</p>
+              {(Object.keys(contactLabels) as ContactField[]).map((field) => (
+                <div key={field}>
+                  <label htmlFor={`contact-${field}`} className="mb-1 block text-xs font-medium text-gray-700">{contactLabels[field]}</label>
+                  <input
+                    id={`contact-${field}`}
+                    type={field === 'telephone' ? 'tel' : 'text'}
+                    value={editContact[field]}
+                    onChange={(e) => setEditContact((current) => ({ ...current, [field]: e.target.value }))}
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+              ))}
+            </>
+          ) : <p className="text-xs text-gray-500">Aucune fiche copropriétaire liée : les coordonnées ne peuvent pas être modifiées ici.</p>}
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"

@@ -24,6 +24,14 @@ This project uses [`next/font`](https://nextjs.org/docs/app/building-your-applic
 
 Le contrat opérationnel GTM / GA4 est documenté dans [GTM_CONTRACT.md](./GTM_CONTRACT.md). Toute modification du conteneur doit respecter ce document pour éviter les doubles comptages et la réintroduction de pages internes.
 
+## Support administrateur
+
+Dans la fiche d'une copropriété, la section « Appels de fonds » permet de modifier le titre et l'échéance, et de modifier les postes et clés de répartition d'un brouillon. La répartition est recalculée lors de son émission. Les avis déjà envoyés, les documents archivés et les rappels déjà envoyés ne sont pas modifiés ou renvoyés automatiquement.
+
+Un appel publié ou importé peut être annulé en conservant son historique ; pour un appel publié, les dettes impayées sont retirées des soldes. La suppression définitive retire l'appel et ses lignes mais conserve les écritures et les documents archivés. Elle est bloquée en présence de paiements enregistrés et dans certains cas d'historique financier nécessitant une vérification manuelle. Éviter les interventions simultanées du syndic pendant les opérations de support.
+
+La fiche utilisateur permet de modifier les coordonnées des fiches copropriétaires explicitement liées au compte. Seuls les champs modifiés sont synchronisés sur toutes ces fiches ; sans fiche liée, les coordonnées postales et le téléphone ne sont pas disponibles. L'activation des actions sur les appels nécessite l'application de la migration `20261106_admin_appels_support.sql` sur Supabase.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:
