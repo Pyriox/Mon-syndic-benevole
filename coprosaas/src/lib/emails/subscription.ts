@@ -324,10 +324,10 @@ export function buildCancelledEmail(params: SubscriptionEmailParams): string {
 
 <p style="margin:0 0 16px;font-size:15px;color:${COLOR.text}">${prenomStr},</p>
 <p style="margin:0 0 16px;font-size:14px;color:${COLOR.text};line-height:1.6">
-  L'abonnement de la copropriété <strong>${h(coproprieteNom)}</strong> a été résilié. Votre accès a été désactivé.
+  L'abonnement de la copropriété <strong>${h(coproprieteNom)}</strong> a été résilié. Votre espace passe en lecture seule : vous pouvez toujours consulter et télécharger vos documents.
 </p>
 <p style="margin:0 0 16px;font-size:14px;color:${COLOR.text};line-height:1.6">
-  Vos données (copropriétés, appels de fonds, documents) sont conservées pendant 30 jours.
+  Vos données (copropriétaires, appels de fonds, documents) sont conservées pendant 90 jours, puis supprimées définitivement. Nous vous préviendrons par e-mail 30 jours avant la suppression. Vous pouvez vous réabonner à tout moment pendant ce délai pour tout retrouver.
 </p>
 
 <p style="margin:8px 0 0;font-size:12px;color:${COLOR.muted};text-align:center">
@@ -683,7 +683,7 @@ export function buildCancelRenewalJ1Email(params: CancelRenewalParams): string {
 ${ctaButton('Réactiver maintenant — 10 secondes →', `${dashboardUrl}/abonnement`, COLOR.red)}
 
 <p style="margin:16px 0 0;font-size:12px;color:${COLOR.muted};text-align:center;line-height:1.6">
-  Si vous changez d&rsquo;avis après demain, vos données sont conservées 30 jours.<br>
+  Si vous changez d&rsquo;avis après demain, vos données sont conservées 90 jours.<br>
   Des questions ? <a href="mailto:${CONTACT_EMAIL}" style="color:${COLOR.blue}">${CONTACT_EMAIL}</a>
 </p>`;
 
@@ -712,7 +712,7 @@ export function buildCancelExpiredJ1Email(params: CancelRenewalParams): string {
 </p>
 
 <div style="margin:0 0 20px;padding:14px 16px;background:#f0fdf4;border-left:3px solid ${COLOR.green};border-radius:0 8px 8px 0">
-  <p style="margin:0 0 4px;font-size:13px;font-weight:700;color:#166534">Vos données sont conservées 30 jours</p>
+  <p style="margin:0 0 4px;font-size:13px;font-weight:700;color:#166534">Vos données sont conservées 90 jours</p>
   <p style="margin:0;font-size:13px;color:#15803d;line-height:1.5">Copropriétaires, appels de fonds, historique, documents — tout est là. Aucune reconfiguration nécessaire.</p>
 </div>
 
@@ -889,6 +889,68 @@ ${reasonLinks}
 </p>`;
 
   return wrapEmail(content, COLOR.blue, `Qu'est-ce qui vous a retenu(e) de continuer ? Votre avis nous aide à nous améliorer.`, unsubscribeUrl);
+}
+
+// ── Avertissement suppression des données après résiliation ─────────────────────────────────────────────
+// E-mail transactionnel (obligation d'information) — envoyé sans lien de désabonnement.
+// Cible : copropriétés plan='resilie' depuis >= 60 jours, suppression 30 jours plus tard.
+// Idempotence via coproprietes.resilie_deletion_warned_at.
+
+export interface ResilieDeletionWarningParams {
+  prenom: string | null;
+  coproprieteNom: string;
+  deletionDate: string; // formaté en français ex. "11 mars 2027"
+  abonnementUrl: string;
+}
+
+export function buildResilieDeletionWarningSubject(coproprieteNom: string): string {
+  return `Suppression définitive de vos données dans 30 jours — ${coproprieteNom}`;
+}
+
+export function buildResilieDeletionWarningEmail(params: ResilieDeletionWarningParams): string {
+  const { prenom, coproprieteNom, deletionDate, abonnementUrl } = params;
+  const prenomStr = prenom ? `Bonjour <strong>${h(prenom)}</strong>` : 'Bonjour';
+
+  const content = `
+<h1 style="margin:0 0 6px;font-size:20px;font-weight:700;color:${COLOR.red}">Vos données vont être supprimées</h1>
+<p style="margin:0 0 20px;font-size:13px;color:${COLOR.muted}">${h(coproprieteNom)}</p>
+
+<p style="margin:0 0 16px;font-size:15px;color:${COLOR.text}">${prenomStr},</p>
+<p style="margin:0 0 14px;font-size:14px;color:${COLOR.text};line-height:1.6">
+  L&rsquo;abonnement de <strong>${h(coproprieteNom)}</strong> est résilié. Conformément à notre politique de conservation, les données de cette copropriété (copropriétaires, lots, appels de fonds, dépenses, assemblées générales, incidents et documents) seront <strong>supprimées définitivement et de manière irréversible</strong> le&nbsp;:
+</p>
+
+<table width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 24px;border-radius:8px;background:#fef2f2;border:2px solid ${COLOR.red}">
+  <tr>
+    <td style="padding:16px;text-align:center">
+      <p style="margin:0 0 2px;font-size:11px;color:#9a3412;text-transform:uppercase;font-weight:700;letter-spacing:0.08em">Date de suppression</p>
+      <p style="margin:0;font-size:22px;font-weight:700;color:${COLOR.red}">${h(deletionDate)}</p>
+    </td>
+  </tr>
+</table>
+
+<p style="margin:0 0 14px;font-size:14px;color:${COLOR.text};line-height:1.6">
+  <strong>Pour conserver vos données</strong>, réabonnez-vous avant cette date : tout sera retrouvé tel que vous l&rsquo;avez laissé.
+</p>
+<p style="margin:0 0 20px;font-size:14px;color:${COLOR.text};line-height:1.6">
+  <strong>Pour les récupérer</strong>, votre espace reste consultable en lecture seule jusqu&rsquo;à la suppression : connectez-vous pour télécharger vos documents (PV d&rsquo;AG, appels de fonds, justificatifs) et exporter vos données.
+</p>
+
+${ctaButton('Réactiver mon abonnement →', abonnementUrl, COLOR.green)}
+
+<p style="margin:16px 0 0;font-size:12px;color:${COLOR.muted};text-align:center;line-height:1.6">
+  Si vous ne souhaitez pas conserver ces données, vous n&rsquo;avez rien à faire.<br>
+  Des questions&nbsp;? <a href="mailto:${CONTACT_EMAIL}" style="color:${COLOR.blue}">${CONTACT_EMAIL}</a>
+</p>
+<p style="margin:12px 0 0;font-size:11px;color:${COLOR.muted};text-align:center;line-height:1.5">
+  Cet e-mail est une notification administrative et ne peut pas être désactivé.
+</p>`;
+
+  return wrapEmail(
+    content,
+    COLOR.red,
+    `Vos données de ${coproprieteNom} seront supprimées le ${deletionDate} — récupérez-les ou réabonnez-vous.`,
+  );
 }
 
 // ── Avertissement suppression compte inactif ──────────────────────────────────

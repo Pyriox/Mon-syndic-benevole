@@ -32,6 +32,7 @@ import { trackEmailDelivery } from '@/lib/email-delivery';
 import { pushAdminAlert } from '@/lib/notification-center';
 import { getCronAuthState } from '@/lib/cron-auth';
 import { formatDateFR } from '@/lib/emails/base';
+import { eraseUserPersonalData } from '@/lib/erase-user-data';
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://www.mon-syndic-benevole.fr';
 const resend = new Resend(process.env.RESEND_API_KEY);
@@ -102,22 +103,26 @@ export async function GET(req: NextRequest) {
   });
 
   let unverifiedDeleted = 0;
-  const unverifiedDeletedEmails: string[] = [];
 
   for (const u of unverifiedToDelete) {
     try {
       // Nettoyer le profil créé par le trigger handle_new_user
       await admin.from('profiles').delete().eq('id', u.id);
 
+      const erasure = await eraseUserPersonalData(admin, { userId: u.id, email: u.email, reason: 'unverified_account' });
+      if (!erasure.ok) {
+        console.error('[dormant-accounts] Effacement incomplet unverified', u.id, erasure.errors);
+        continue;
+      }
+
       const { error: deleteAuthError } = await admin.auth.admin.deleteUser(u.id);
       if (deleteAuthError) {
-        console.error('[dormant-accounts] Erreur suppression unverified', u.email, deleteAuthError.message);
+        console.error('[dormant-accounts] Erreur suppression unverified', u.id, deleteAuthError.message);
         continue;
       }
       unverifiedDeleted++;
-      if (u.email) unverifiedDeletedEmails.push(u.email);
     } catch (err) {
-      console.error('[dormant-accounts] Erreur inattendue suppression unverified', u.email, err);
+      console.error('[dormant-accounts] Erreur inattendue suppression unverified', u.id, err);
     }
   }
 
@@ -290,18 +295,9 @@ export async function GET(req: NextRequest) {
     .slice(0, MAX_DELETIONS_PER_RUN);
 
   let deletionsCount = 0;
-  const deletedEmails: string[] = [];
 
   for (const c of toDelete) {
     try {
-      // a. Logger l'événement AVANT suppression (user_id encore valide)
-      await admin.from('user_events').insert({
-        user_email: c.email,
-        user_id: c.userId,
-        event_type: 'dormant_account_deleted',
-        label: `Compte supprimé automatiquement pour inactivité (${c.inactiveDays}j)`,
-      });
-
       // b. Détacher le syndic de ses copropriétés (conserve les données copro)
       await admin
         .from('coproprietes')
@@ -317,17 +313,23 @@ export async function GET(req: NextRequest) {
       // d. Supprimer le profil
       await admin.from('profiles').delete().eq('id', c.userId);
 
-      // e. Supprimer le compte auth
+      // e. Effacer journaux, e-mails et tickets liés (RGPD art. 17)
+      const erasure = await eraseUserPersonalData(admin, { userId: c.userId, email: c.email, reason: 'dormant_account' });
+      if (!erasure.ok) {
+        console.error('[dormant-accounts] Effacement incomplet pour', c.userId, erasure.errors);
+        continue;
+      }
+
+      // f. Supprimer le compte auth
       const { error: deleteAuthError } = await admin.auth.admin.deleteUser(c.userId);
       if (deleteAuthError) {
-        console.error('[dormant-accounts] Erreur suppression auth pour', c.email, deleteAuthError.message);
+        console.error('[dormant-accounts] Erreur suppression auth pour', c.userId, deleteAuthError.message);
         continue;
       }
 
       deletionsCount++;
-      deletedEmails.push(c.email);
     } catch (err) {
-      console.error('[dormant-accounts] Erreur inattendue suppression de', c.email, err);
+      console.error('[dormant-accounts] Erreur inattendue suppression de', c.userId, err);
     }
   }
 
@@ -335,12 +337,11 @@ export async function GET(req: NextRequest) {
   if (deletionsCount > 0) {
     await pushAdminAlert({
       title: `${deletionsCount} compte(s) supprimé(s) pour inactivité`,
-      body: `Comptes inactifs > ${DELETE_DAYS}j supprimés : ${deletedEmails.slice(0, 5).join(', ')}${deletedEmails.length > 5 ? ` +${deletedEmails.length - 5}` : ''}`,
+      body: `Comptes inactifs > ${DELETE_DAYS}j supprimés automatiquement.`,
       href: '/admin/utilisateurs',
       severity: 'warning',
       metadata: {
         deletionsCount,
-        deletedEmails,
         warningsSent,
         date: isoDate(today),
       },

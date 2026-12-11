@@ -23,7 +23,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 }
 
 export default function CguPage() {
-  const lastUpdate = new Date("2026-06-04").toLocaleDateString("fr-FR", {
+  const lastUpdate = new Date("2026-12-11").toLocaleDateString("fr-FR", {
     day: "numeric",
     month: "long",
     year: "numeric",
@@ -220,7 +220,7 @@ export default function CguPage() {
             <li>
               Mon Syndic Bénévole est <strong className="text-white">responsable de traitement</strong>{" "}
               pour ses propres données d{"'"}exploitation (comptes utilisateurs, données de facturation,
-              logs techniques, données d{"'"}analyse anonymisées).
+              logs techniques, journaux d{"'"}activité, mesure d{"'"}audience soumise à consentement).
             </li>
           </ul>
 
@@ -268,27 +268,33 @@ export default function CguPage() {
           <ul className="list-disc list-inside space-y-1 text-gray-400 pl-2">
             <li>
               <strong className="text-white">Données de compte syndic :</strong> nom, prénom, adresse e-mail,
-              mot de passe chiffré (bcrypt), rôle — conservées pendant la durée de l{"'"}abonnement actif et
-              jusqu{"'"}à 3 ans après résiliation.
+              mot de passe chiffré (bcrypt), rôle — conservées pendant la durée de l{"'"}abonnement actif.
+              Un compte sans abonnement actif est supprimé après 180 jours
+              d{"'"}inactivité (avertissement à 120 jours). Le compte peut être supprimé immédiatement
+              à la demande de l{"'"}utilisateur depuis son profil.
             </li>
             <li>
               <strong className="text-white">Données de copropriété :</strong> identité des copropriétaires,
               adresses e-mail, tantièmes, données financières (charges, appels de fonds, soldes) — conservées
-              pendant la durée de l{"'"}abonnement et jusqu{"'"}à 5 ans après résiliation (délai de prescription
-              légale en matière de copropriété).
+              pendant la durée de l{"'"}abonnement et 90 jours après la résiliation (espace en lecture seule,
+              permettant l{"'"}export des données ou la réactivation). Le syndic est prévenu par e-mail 30 jours
+              avant la suppression définitive, sauf obligation légale de conservation.
             </li>
             <li>
               <strong className="text-white">Données de facturation :</strong> historique des transactions
-              Stripe, montants, dates — conservées 10 ans (obligation comptable légale).
+              Stripe, montants, dates — conservées 10 ans (obligation comptable légale). Après suppression
+              du compte, les événements de facturation internes sont pseudonymisés.
             </li>
             <li>
-              <strong className="text-white">Logs d{"'"}envoi d{"'"}e-mails :</strong> destinataire, objet,
-              horodatage, statut de livraison — conservés 5 ans (preuve légale d{"'"}envoi des convocations et
-              appels de fonds).
+              <strong className="text-white">Historique d{"'"}envoi d{"'"}e-mails :</strong> destinataire, objet,
+              horodatage, statut de livraison — conservés 5 ans pour les convocations, procès-verbaux et appels de
+              fonds (preuve d{"'"}envoi), 12 mois pour les autres e-mails.
             </li>
             <li>
-              <strong className="text-white">Données d{"'"}usage anonymisées :</strong> pages visitées,
-              actions réalisées, sans identification possible — conservées 13 mois (recommandation CNIL).
+              <strong className="text-white">Journaux d{"'"}activité et d{"'"}authentification :</strong>{" "}
+              actions réalisées dans l{"'"}application, connexions, sessions d{"'"}utilisation — rattachés au compte
+              (données personnelles) et conservés 12 mois ; journal d{"'"}audit des actions d{"'"}administration
+              24 mois ; tickets de support 24 mois après leur dernière mise à jour.
             </li>
           </ul>
 
@@ -302,9 +308,10 @@ export default function CguPage() {
           </p>
           <ul className="list-disc list-inside space-y-1 text-gray-400 pl-2">
             <li>
-              <strong className="text-white">Supabase Inc.</strong> (États-Unis) — hébergement de la base de
-              données et authentification. Transfert encadré par les Clauses Contractuelles Types de la
-              Commission européenne.
+              <strong className="text-white">Supabase Inc.</strong> (société américaine ; base de données
+              hébergée à Francfort, Union européenne) — hébergement de la base de données et
+              authentification. Tout accès depuis un pays tiers (support, maintenance) est encadré par les
+              Clauses Contractuelles Types de la Commission européenne.
             </li>
             <li>
               <strong className="text-white">Resend Inc.</strong> (États-Unis) — plateforme d{"'"}envoi d{"'"}e-mails
@@ -315,7 +322,8 @@ export default function CguPage() {
               Certifié PCI-DSS niveau 1. Transfert encadré par les Clauses Contractuelles Types.
             </li>
             <li>
-              <strong className="text-white">Vercel Inc.</strong> (États-Unis) — hébergement de l{"'"}application.
+              <strong className="text-white">Vercel Inc.</strong> (États-Unis) — hébergement de l{"'"}application
+              et mesure technique de performance (Vercel Speed Insights, sans cookie).
               Transfert encadré par les Clauses Contractuelles Types.
             </li>
           </ul>
@@ -421,8 +429,10 @@ export default function CguPage() {
         <Section title="11. Résiliation">
           <p>
             L{"'"}utilisateur peut résilier son compte à tout moment depuis son espace «&nbsp;Abonnement&nbsp;»
-            ou en contactant le support. Les données sont conservées pendant 30 jours après la résiliation,
-            puis supprimées définitivement, sauf obligation légale de conservation.
+            ou en contactant le support. Après la résiliation, l{"'"}espace passe en lecture seule et les données
+            de la copropriété sont conservées pendant 90 jours, puis supprimées définitivement, sauf obligation
+            légale de conservation. Un e-mail d{"'"}avertissement est envoyé au syndic 30 jours avant la suppression ;
+            une réactivation de l{"'"}abonnement avant cette date conserve l{"'"}ensemble des données.
           </p>
           <p>
             Mon Syndic Bénévole se réserve le droit de suspendre ou résilier un compte en cas de violation

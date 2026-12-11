@@ -75,8 +75,37 @@ export function hasAnalyticsConsent(): boolean {
   return getConsentPreferences().analytics;
 }
 
-function getMeasurementMode() {
-  return hasAnalyticsConsent() ? 'consented' : 'cookieless';
+const GOOGLE_TAG_SCRIPT_ID = 'msb-google-tag';
+
+/**
+ * Charge GTM (ou gtag.js en repli) uniquement après un consentement Google
+ * (analytics ou publicité). Aucune requête vers Google avant ce moment.
+ */
+export function loadGoogleTagging() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (!GTM_ID && !GA_ID) return;
+  if (document.getElementById(GOOGLE_TAG_SCRIPT_ID)) return;
+
+  window.dataLayer = window.dataLayer || [];
+  const script = document.createElement('script');
+  script.id = GOOGLE_TAG_SCRIPT_ID;
+  script.async = true;
+
+  if (GTM_ID) {
+    window.dataLayer.push({ 'gtm.start': Date.now(), event: 'gtm.js' });
+    script.src = `https://www.googletagmanager.com/gtm.js?id=${encodeURIComponent(GTM_ID)}`;
+  } else {
+    script.src = `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(GA_ID)}`;
+    window.gtag?.('js', new Date());
+    window.gtag?.('config', GA_ID, {
+      send_page_view: false,
+      anonymize_ip: true,
+      allow_google_signals: false,
+      allow_ad_personalization_signals: false,
+    });
+  }
+
+  document.head.appendChild(script);
 }
 
 function pushToDataLayer(payload: Record<string, unknown>) {
@@ -233,11 +262,11 @@ export function clearGoogleCookies() {
 
 /**
  * Envoie une page_view pilotée par GTM (ou GA4 en fallback si GTM absent).
- * - Avec consentement : mesure standard.
- * - Sans consentement : ping cookieless, sans cookie ni identifiant persistant.
+ * Sans consentement analytics, rien n'est envoyé ni mis en file.
  */
 export function pageview(url: string) {
   if (typeof window === 'undefined') return;
+  if (!hasAnalyticsConsent()) return;
 
   const sanitizedUrl = sanitizeUrlForAnalytics(url);
   if (!shouldTrackPageviewPath(sanitizedUrl)) return;
@@ -245,8 +274,8 @@ export function pageview(url: string) {
   const payload = {
     page_location: window.location.origin + sanitizedUrl,
     page_title: document.title.slice(0, 120),
-    measurement_mode: getMeasurementMode(),
-    consent_state: hasAnalyticsConsent() ? 'granted' : 'denied',
+    measurement_mode: 'consented',
+    consent_state: 'granted',
     anonymize_ip: true,
   };
   const dedupeKey = sanitizedUrl;
@@ -268,25 +297,17 @@ export function pageview(url: string) {
 }
 
 /**
- * Envoie un event personnalisé à GTM / GA4.
- * - Avec consentement : payload complet.
- * - Sans consentement : version cookieless, agrégée, sans identifiant persistant.
+ * Envoie un event personnalisé à GTM / GA4, uniquement avec consentement analytics.
  */
 export function trackEvent(action: string, params?: Record<string, unknown>) {
   if (typeof window === 'undefined') return;
+  if (!hasAnalyticsConsent()) return;
 
-  const payload = hasAnalyticsConsent()
-    ? {
-        ...params,
-        measurement_mode: 'consented',
-        consent_state: 'granted',
-      }
-    : {
-        ...sanitizeAnonymousParams(params),
-        anonymize_ip: true,
-        measurement_mode: 'cookieless',
-        consent_state: 'denied',
-      };
+  const payload = {
+    ...params,
+    measurement_mode: 'consented',
+    consent_state: 'granted',
+  };
 
   if (GTM_ID) {
     pushToDataLayer({ event: action, ...payload });
@@ -300,11 +321,8 @@ export function trackEvent(action: string, params?: Record<string, unknown>) {
 /**
  * Envoie un événement à GTM / GA4 sans données personnelles identifiables.
  *
- * Conforme Consent Mode v2 (analytics_storage = 'denied' par défaut) :
- * - Sans consentement → GA4 émet un cookieless ping (sans _ga, sans cookie
- *   persistant). Le client_id est en mémoire session uniquement. C'est
- *   l'approche « audience measurement exemption » tolérée par la CNIL.
- * - Avec consentement  → hit standard avec cookies.
+ * Aucun envoi sans consentement analytics : Google n'est même pas chargé
+ * tant que l'utilisateur n'a pas accepté (voir loadGoogleTagging).
  *
  * Ne doit JAMAIS contenir d'email, user_id, transaction_id ou toute autre
  * donnée à caractère personnel. La sanitisation est appliquée sur les params.
@@ -314,12 +332,13 @@ export function trackEvent(action: string, params?: Record<string, unknown>) {
  */
 export function trackAnonymousEvent(action: string, params?: Record<string, unknown>) {
   if (typeof window === 'undefined') return;
+  if (!hasAnalyticsConsent()) return;
 
   const payload = {
     ...sanitizeAnonymousParams(params),
     anonymize_ip: true,
-    measurement_mode: getMeasurementMode(),
-    consent_state: hasAnalyticsConsent() ? 'granted' : 'denied',
+    measurement_mode: 'consented',
+    consent_state: 'granted',
   };
 
   if (GTM_ID) {
@@ -332,8 +351,8 @@ export function trackAnonymousEvent(action: string, params?: Record<string, unkn
 }
 
 /**
- * Envoie la version standard si le consentement analytics est accordé,
- * sinon la version anonyme pour éviter les doublons d'un même événement métier.
+ * Envoie la version standard si le consentement analytics est accordé.
+ * Sans consentement, rien n'est envoyé (trackAnonymousEvent est un no-op).
  */
 export function trackConsentAwareEvent({
   standardEvent,
@@ -395,6 +414,10 @@ export function updateConsent(preferences: ConsentPreferences) {
   if (!preferences.analytics) {
     clearGoogleCookies();
   }
+
+  if (preferences.analytics || preferences.ads) {
+    loadGoogleTagging();
+  }
 }
 
 /** Accorde le consentement analytics + publicitaire — Consent Mode v2 (appelé quand l'utilisateur accepte) */
@@ -419,7 +442,7 @@ export function denyConsent() {
  */
 export function getGa4ClientId(): Promise<string | null> {
   return new Promise((resolve) => {
-    if (typeof window === 'undefined' || !window.gtag || !GA_ID) {
+    if (typeof window === 'undefined' || !window.gtag || !GA_ID || !hasAnalyticsConsent()) {
       resolve(null);
       return;
     }

@@ -10,6 +10,7 @@ describe('gtag helpers', () => {
 
     window.gtag = vi.fn();
     window.dataLayer = [];
+    document.getElementById('msb-google-tag')?.remove();
     delete window.__msbLastPageview;
     localStorage.clear();
     document.cookie = '';
@@ -24,7 +25,7 @@ describe('gtag helpers', () => {
     vi.unstubAllEnvs();
   });
 
-  it('envoie les pageviews et événements anonymes en mode cookieless sans consentement analytics', async () => {
+  it('n’envoie ni pageview ni événement sans consentement analytics', async () => {
     localStorage.setItem(
       'cookie_consent',
       JSON.stringify({
@@ -45,44 +46,52 @@ describe('gtag helpers', () => {
       currency: 'EUR',
     });
 
-    expect(window.dataLayer).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          event: 'virtual_pageview',
-          measurement_mode: 'cookieless',
-        }),
-        expect.objectContaining({
-          event: 'click_cta',
-          location: 'pricing',
-          anonymize_ip: true,
-          measurement_mode: 'cookieless',
-        }),
-      ])
+    expect(window.dataLayer).toEqual([]);
+    expect(window.gtag).not.toHaveBeenCalled();
+  });
+
+  it('envoie les événements avec consentement analytics', async () => {
+    localStorage.setItem(
+      'cookie_consent',
+      JSON.stringify({
+        value: 'accepted',
+        timestamp: Date.now(),
+        preferences: { analytics: true, ads: true },
+      })
     );
+
+    const { pageview, trackAnonymousEvent, trackEvent } = await import('../gtag');
+
+    pageview('/tarifs?plan=confort');
+    trackAnonymousEvent('click_cta', { location: 'pricing', email: 'a@b.fr' });
+    trackEvent('purchase', { value: 300, currency: 'EUR' });
 
     const pageViewEvent = window.dataLayer.find((event) => event.event === 'virtual_pageview');
-    expect(pageViewEvent).toBeDefined();
+    expect(pageViewEvent).toEqual(expect.objectContaining({ measurement_mode: 'consented', consent_state: 'granted' }));
     expect(pageViewEvent).not.toHaveProperty('page_path');
 
-    expect(window.dataLayer).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          event: 'begin_checkout',
-          plan_id: 'confort',
-          measurement_mode: 'cookieless',
-        }),
-        expect.objectContaining({
-          event: 'purchase',
-          value: 300,
-          currency: 'EUR',
-          measurement_mode: 'cookieless',
-        }),
-      ])
-    );
+    const ctaEvent = window.dataLayer.find((event) => event.event === 'click_cta');
+    expect(ctaEvent).toEqual(expect.objectContaining({ location: 'pricing', anonymize_ip: true }));
+    expect(ctaEvent).not.toHaveProperty('email');
 
-    const purchaseEvent = window.dataLayer.find((event) => event.event === 'purchase');
-    expect(purchaseEvent).toBeDefined();
-    expect(purchaseEvent).not.toHaveProperty('transaction_id');
+    expect(window.dataLayer).toEqual(
+      expect.arrayContaining([expect.objectContaining({ event: 'purchase', value: 300, currency: 'EUR' })])
+    );
+  });
+
+  it('ne charge Google qu’après consentement et pas après un refus', async () => {
+    document.getElementById('msb-google-tag')?.remove();
+    const { denyConsent, grantConsent, loadGoogleTagging } = await import('../gtag');
+
+    denyConsent();
+    expect(document.getElementById('msb-google-tag')).toBeNull();
+
+    grantConsent();
+    const script = document.getElementById('msb-google-tag') as HTMLScriptElement | null;
+    expect(script?.src).toContain('googletagmanager.com/gtm.js?id=GTM-TEST');
+
+    loadGoogleTagging();
+    expect(document.querySelectorAll('#msb-google-tag')).toHaveLength(1);
   });
 
   it('ignore une pageview dupliquée sur la même URL', async () => {
@@ -188,7 +197,7 @@ describe('gtag helpers', () => {
     expect(window.dataLayer.filter((event) => event.event === 'sign_up_anonymous')).toHaveLength(0);
   });
 
-  it('envoie seulement l’événement anonyme quand le consentement analytics est refusé', async () => {
+  it('n’envoie aucun événement quand le consentement analytics est refusé', async () => {
     localStorage.setItem(
       'cookie_consent',
       JSON.stringify({
@@ -207,7 +216,7 @@ describe('gtag helpers', () => {
     });
 
     expect(window.dataLayer.filter((event) => event.event === 'login')).toHaveLength(0);
-    expect(window.dataLayer.filter((event) => event.event === 'login_anonymous')).toHaveLength(1);
+    expect(window.dataLayer.filter((event) => event.event === 'login_anonymous')).toHaveLength(0);
   });
 
   it('supprime les cookies Google existants lors d’un refus', async () => {

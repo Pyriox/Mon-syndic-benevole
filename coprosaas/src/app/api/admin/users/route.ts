@@ -11,6 +11,7 @@ import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { isAdminUser } from '@/lib/admin-config';
 import { logAdminAction } from '@/lib/actions/log-user-event';
+import { eraseUserPersonalData } from '@/lib/erase-user-data';
 
 async function checkAdmin() {
   const supabase = await createClient();
@@ -78,6 +79,9 @@ export async function DELETE(request: NextRequest) {
     removedAdminRole = true;
   }
 
+  const { data: targetAuthUser } = await admin.auth.admin.getUserById(userId);
+  const targetEmail = targetAuthUser?.user?.email ?? null;
+
   const { error } = await admin.auth.admin.deleteUser(userId);
   if (error) {
     if (removedAdminRole) {
@@ -100,6 +104,11 @@ export async function DELETE(request: NextRequest) {
     return NextResponse.json({ error: 'Suppression incomplète, restauration automatique appliquée.' }, { status: 500 });
   }
 
+  // Compte supprimé : effacer journaux, e-mails et tickets liés (RGPD art. 17)
+  const erasure = await eraseUserPersonalData(admin, { userId, email: targetEmail, reason: 'user_request' });
+  if (!erasure.ok) {
+    console.error('[admin/users] Effacement incomplet', userId, erasure.errors);
+  }
   void logAdminAction({
     adminEmail: requester.email ?? '',
     eventType: 'admin_user_deleted',
@@ -108,7 +117,7 @@ export async function DELETE(request: NextRequest) {
     metadata: { targetUserId: userId, targetWasAdmin: !!targetAdmin },
   });
 
-  return NextResponse.json({ success: true });
+  return NextResponse.json({ success: true, erasureComplete: erasure.ok });
 }
 
 // ── POST : actions sur un utilisateur ────────────────────────

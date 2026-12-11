@@ -109,18 +109,14 @@ export default function RootLayout({
   return (
     <html lang="fr">
       <head>
-        {/* Preconnect aux domaines tiers critiques — réduit la latence de connexion (LCP) */}
-        <link rel="preconnect" href="https://www.googletagmanager.com" />
-        <link rel="preconnect" href="https://www.google-analytics.com" />
         <link rel="dns-prefetch" href="https://js.stripe.com" />
       </head>
       <body className={`${geist.variable} ${geist.className} antialiased overflow-x-hidden`}>
-        {/* Pas de fallback <noscript> GTM : cela peut déclencher des requêtes Google avant le consentement JS. */}
         {children}
         {hasGoogleTagging && (
           <>
-            {/* Définition de gtag + consent par défaut AVANT toute hydratation React
-                → partagé par GA4 et Google Tag Manager via la même dataLayer */}
+            {/* Consent Mode par défaut (sans requête réseau). GTM / gtag.js ne sont chargés
+                qu'après consentement, par loadGoogleTagging() dans src/lib/gtag.ts. */}
             <Script id="gtag-consent" strategy="beforeInteractive">
               {`
                 window.dataLayer = window.dataLayer || [];
@@ -131,48 +127,33 @@ export default function RootLayout({
                   ad_user_data: 'denied',
                   ad_personalization: 'denied',
                   functionality_storage: 'granted',
-                  security_storage: 'granted',
-                  wait_for_update: 2000
+                  security_storage: 'granted'
                 });
                 gtag('set', 'ads_data_redaction', true);
                 gtag('set', 'url_passthrough', false);
+                try {
+                  var raw = localStorage.getItem('cookie_consent');
+                  var prefs = null;
+                  if (raw === 'accepted') {
+                    prefs = { analytics: true, ads: true };
+                  } else if (raw && raw !== 'refused') {
+                    var stored = JSON.parse(raw);
+                    if (stored && stored.timestamp && Date.now() - stored.timestamp <= 13 * 30 * 24 * 60 * 60 * 1000) {
+                      prefs = stored.value === 'accepted' ? { analytics: true, ads: true } : (stored.preferences || null);
+                    }
+                  }
+                  if (prefs) {
+                    var ads = prefs.ads ? 'granted' : 'denied';
+                    gtag('consent', 'update', {
+                      analytics_storage: prefs.analytics ? 'granted' : 'denied',
+                      ad_storage: ads,
+                      ad_user_data: ads,
+                      ad_personalization: ads
+                    });
+                  }
+                } catch (e) {}
               `}
             </Script>
-            {gtmId ? (
-              <Script id="gtm-init" strategy="afterInteractive">
-                {`
-                  (function(w,d,s,l,i){
-                    w[l]=w[l]||[];
-                    w[l].push({'gtm.start': new Date().getTime(), event:'gtm.js'});
-                    var f=d.getElementsByTagName(s)[0],
-                        j=d.createElement(s),
-                        dl=l!='dataLayer'?'&l='+l:'';
-                    j.async=true;
-                    j.src='https://www.googletagmanager.com/gtm.js?id='+i+dl;
-                    f.parentNode.insertBefore(j,f);
-                  })(window,document,'script','dataLayer','${gtmId}');
-                `}
-              </Script>
-            ) : gaId ? (
-              <>
-                {/* Fallback historique si GTM n'est pas configuré */}
-                <Script
-                  src={`https://www.googletagmanager.com/gtag/js?id=${gaId}`}
-                  strategy="afterInteractive"
-                />
-                <Script id="gtag-init" strategy="afterInteractive">
-                  {`
-                    gtag('js', new Date());
-                    gtag('config', '${gaId}', {
-                      send_page_view: false,
-                      anonymize_ip: true,
-                      allow_google_signals: false,
-                      allow_ad_personalization_signals: false
-                    });
-                  `}
-                </Script>
-              </>
-            ) : null}
             <GoogleAnalytics />
           </>
         )}

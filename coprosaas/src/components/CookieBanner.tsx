@@ -2,7 +2,7 @@
 
 import { startTransition, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { CONSENT_KEY, denyConsent, grantConsent, updateConsent, type ConsentPreferences } from '@/lib/gtag';
+import { CONSENT_KEY, denyConsent, grantConsent, pageview, updateConsent, type ConsentPreferences } from '@/lib/gtag';
 
 // CNIL : le consentement doit être renouvelé tous les 13 mois maximum
 const CONSENT_MAX_AGE_MS = 13 * 30 * 24 * 60 * 60 * 1000;
@@ -46,6 +46,11 @@ function applyStoredConsent(stored: StoredConsent) {
   if (stored.value === 'accepted') { grantConsent(); return; }
   if (stored.value === 'refused') { denyConsent(); return; }
   updateConsent(stored.preferences ?? { analytics: false, ads: false });
+}
+
+function trackCurrentPageAfterConsent() {
+  // Rien n'a été envoyé avant le consentement : on comptabilise la page en cours.
+  pageview(window.location.pathname + window.location.search);
 }
 
 export default function CookieBanner() {
@@ -146,6 +151,7 @@ export default function CookieBanner() {
   function accept() {
     saveConsent('accepted', { analytics: true, ads: true });
     grantConsent();
+    trackCurrentPageAfterConsent();
     setVisible(false);
   }
 
@@ -158,6 +164,7 @@ export default function CookieBanner() {
   function saveCustomPreferences() {
     saveConsent('customized', preferences);
     updateConsent(preferences);
+    if (preferences.analytics) trackCurrentPageAfterConsent();
     setVisible(false);
   }
 

@@ -21,6 +21,7 @@ describe('CookieBanner', () => {
 
     window.gtag = vi.fn();
     window.dataLayer = [];
+    document.getElementById('msb-google-tag')?.remove();
     localStorage.clear();
     document.cookie = '';
     window.history.replaceState({}, '', '/blog/test');
@@ -56,9 +57,11 @@ describe('CookieBanner', () => {
     expect(await screen.findByRole('region', { name: /Consentement aux cookies/i })).not.toBeNull();
   });
 
-  it('enregistre une acceptation sans pageview immédiate', async () => {
+  it('enregistre une acceptation, charge Google et compte la page en cours une seule fois', async () => {
     const { default: CookieBanner } = await import('./CookieBanner');
     render(<CookieBanner />);
+
+    expect(document.getElementById('msb-google-tag')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: /Tout accepter/i }));
 
@@ -68,6 +71,21 @@ describe('CookieBanner', () => {
 
     const stored = JSON.parse(localStorage.getItem('cookie_consent') ?? '{}');
     expect(stored.value).toBe('accepted');
+    expect(document.getElementById('msb-google-tag')).not.toBeNull();
+    expect(window.dataLayer.filter((event) => event.event === 'virtual_pageview')).toHaveLength(1);
+  });
+
+  it('ne charge pas Google après un refus', async () => {
+    const { default: CookieBanner } = await import('./CookieBanner');
+    render(<CookieBanner />);
+
+    fireEvent.click(screen.getByRole('button', { name: /Tout refuser/i }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('region', { name: /Consentement aux cookies/i })).toBeNull();
+    });
+
+    expect(document.getElementById('msb-google-tag')).toBeNull();
     expect(window.dataLayer).toEqual([]);
   });
 });

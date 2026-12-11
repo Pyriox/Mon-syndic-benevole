@@ -4,9 +4,11 @@ Ce document décrit le contrat minimal entre le code applicatif et le conteneur 
 
 ## Chargement
 
-- Consent Mode v2 est initialisé avant GTM dans `src/app/layout.tsx`.
-- GTM peut charger avant consentement explicite, mais le conteneur ne doit pas créer de tags GA4 autonomes qui contournent les événements poussés par l’application.
-- Le `noscript` GTM reste désactivé pour éviter toute requête Google avant l’initialisation JavaScript du consentement.
+- Consent Mode v2 (valeurs par défaut `denied`) est initialisé dans `src/app/layout.tsx`, sans requête réseau.
+- GTM n'est **pas** chargé dans le layout : `loadGoogleTagging()` (`src/lib/gtag.ts`) l'injecte uniquement après un consentement analytics ou publicité. Aucune requête vers Google (ni preconnect) avant l'accord.
+- Sans consentement analytics, `pageview`, `trackEvent` et `trackAnonymousEvent` n'envoient rien et ne mettent rien en file dans `dataLayer`. Il n'y a plus de mesure « cookieless » ; `measurement_mode` vaut toujours `consented`.
+- Le conteneur ne doit pas créer de tags GA4 autonomes qui contournent les événements poussés par l’application.
+- Le `noscript` GTM reste désactivé pour éviter toute requête Google avant consentement.
 
 ## Pageviews SPA
 
@@ -25,7 +27,7 @@ Ce document décrit le contrat minimal entre le code applicatif et le conteneur 
 - Les événements web côté GA4 autorisés sont ceux gérés par `src/lib/gtag.ts` et `src/lib/ga4-admin.ts`.
 - Les pages dashboard ne remontent pas via `page_view`, mais via `dashboard_page_view`.
 - Les pages admin ne doivent jamais être remontées via événements custom.
-- Quand le consentement analytics est refusé, seuls les événements anonymisés (`sign_up_anonymous`, `login_anonymous`, etc.) doivent être collectés.
+- Quand le consentement analytics est refusé, aucun événement n’est collecté (GTM n’est pas chargé).
 
 ## Vérifications à faire après modification GTM
 

@@ -25,7 +25,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 }
 
 export default function PolitiqueConfidentialitePage() {
-  const lastUpdate = new Date("2026-04-27").toLocaleDateString("fr-FR", {
+  const lastUpdate = new Date("2026-12-11").toLocaleDateString("fr-FR", {
     day: "numeric",
     month: "long",
     year: "numeric",
@@ -100,9 +100,14 @@ export default function PolitiqueConfidentialitePage() {
                   <td className="py-2">Mesure de l{"'"}efficacité des campagnes publicitaires (avec consentement)</td>
                 </tr>
                 <tr className="border-b border-slate-800">
-                  <td className="py-2 pr-4">Journaux applicatifs (email, type d'événement, métadonnées techniques)</td>
+                  <td className="py-2 pr-4">Journaux applicatifs (email, type d'événement, sessions d'utilisation, métadonnées techniques)</td>
                   <td className="py-2 pr-4">Application / base de données</td>
                   <td className="py-2">Sécurité, support, preuve d'actions et diagnostic</td>
+                </tr>
+                <tr className="border-b border-slate-800">
+                  <td className="py-2 pr-4">Indicateurs de performance des pages (temps de chargement, type d'appareil, pays), sans cookie ni identifiant persistant</td>
+                  <td className="py-2 pr-4">Vercel Speed Insights</td>
+                  <td className="py-2">Mesure technique de la performance du site (intérêt légitime)</td>
                 </tr>
                 <tr className="border-b border-slate-800">
                   <td className="py-2 pr-4">Historique de délivrabilité email (statuts, erreurs, ouvertures, clics)</td>
@@ -131,7 +136,7 @@ export default function PolitiqueConfidentialitePage() {
             </li>
             <li>
               <strong className="text-gray-300">Intérêt légitime</strong> — sécurité du Service, prévention
-              des fraudes, amélioration des fonctionnalités.
+              des fraudes, amélioration des fonctionnalités et mesure technique de performance (Vercel Speed Insights).
             </li>
             <li>
               <strong className="text-gray-300">Consentement</strong> — cookies analytiques (Google Analytics 4)
@@ -151,28 +156,45 @@ export default function PolitiqueConfidentialitePage() {
               l{"'"}abonnement.
             </li>
             <li>
-              <strong className="text-gray-300">Après résiliation :</strong> 30 jours (permettant une
-              éventuelle réactivation), puis suppression définitive.
+              <strong className="text-gray-300">Après résiliation :</strong> 90 jours (espace en lecture seule,
+              permettant une éventuelle réactivation ou l{"'"}export des données), puis suppression définitive,
+              sauf obligation légale. Un e-mail d{"'"}avertissement est envoyé 30 jours avant la suppression.
+            </li>
+            <li>
+              <strong className="text-gray-300">Compte inactif sans abonnement :</strong> avertissement par e-mail
+              après 120 jours, suppression après 180 jours d{"'"}inactivité. Les comptes dont l{"'"}adresse e-mail
+              n{"'"}a jamais été confirmée sont supprimés après 14 jours.
+            </li>
+            <li>
+              <strong className="text-gray-300">Suppression du compte à votre demande :</strong> immédiate depuis
+              votre profil. Vos journaux d{"'"}activité, vos tickets de support et l{"'"}historique de vos e-mails sont
+              effacés, à l{"'"}exception des e-mails à valeur probante (voir ci-dessous) et des événements de
+              facturation, conservés sous forme pseudonymisée.
             </li>
             <li>
               <strong className="text-gray-300">Données de facturation :</strong> 10 ans à compter de la
               transaction (obligation comptable et fiscale).
             </li>
             <li>
-              <strong className="text-gray-300">Logs de sécurité :</strong> 12 mois maximum.
+              <strong className="text-gray-300">Journaux d{"'"}authentification et de sécurité, journaux d{"'"}activité, sessions d{"'"}utilisation, notifications :</strong> 12 mois.
             </li>
             <li>
-              <strong className="text-gray-300">Journaux applicatifs et support :</strong> 24 mois maximum, sauf nécessité légale ou contentieuse.
+              <strong className="text-gray-300">Journal d{"'"}audit des actions d{"'"}administration :</strong> 24 mois.
             </li>
             <li>
-              <strong className="text-gray-300">Historique de délivrabilité email :</strong> 24 mois maximum pour prouver l'envoi, la remise ou diagnostiquer un incident.
+              <strong className="text-gray-300">Tickets de support :</strong> 24 mois après leur dernière mise à jour.
+            </li>
+            <li>
+              <strong className="text-gray-300">Historique d{"'"}envoi d{"'"}e-mails :</strong> 5 ans pour les e-mails à
+              valeur probante (convocations d{"'"}assemblée, procès-verbaux, appels de fonds et relances), 12 mois pour
+              les autres e-mails.
             </li>
             <li>
               <strong className="text-gray-300">Données analytiques (GA4) :</strong> 14 mois maximum (paramètre
-              par défaut Google Analytics).
+              par défaut Google Analytics), uniquement si vous avez donné votre consentement.
             </li>
             <li>
-              <strong className="text-gray-300">Données de conversion publicitaire (Google Ads) :</strong> selon les paramètres de conservation du compte Google Ads (90 jours par défaut pour les conversions).
+              <strong className="text-gray-300">Données de conversion publicitaire (Google Ads) :</strong> selon les paramètres de conservation du compte Google Ads (90 jours par défaut pour les conversions), uniquement si vous avez donné votre consentement.
             </li>
           </ul>
         </Section>
@@ -182,18 +204,19 @@ export default function PolitiqueConfidentialitePage() {
             Vos données ne sont ni vendues, ni louées, ni cédées à des tiers à des fins commerciales.
             Elles peuvent être partagées avec les sous-traitants suivants, dans la stricte limite de leurs
             missions :
+          </p>
+          <ul className="list-disc list-inside space-y-2 pl-2 mt-3">
             <li>
               <strong className="text-gray-300">Resend, Inc.</strong> — envoi transactionnel des emails et remontée des statuts techniques de délivrabilité.
             </li>
-          </p>
-          <ul className="list-disc list-inside space-y-2 pl-2 mt-3">
             <li>
               <strong className="text-gray-300">Supabase Inc.</strong> — hébergement de la base de données
               (région Frankfurt, UE).
             </li>
             <li>
               <strong className="text-gray-300">Vercel Inc.</strong> — hébergement de l{"'"}application (CDN
-              mondial ; données de traitement routées via UE lorsque possible).
+              mondial ; données de traitement routées via UE lorsque possible) et mesure technique de
+              performance (Vercel Speed Insights, sans cookie).
             </li>
             <li>
               <strong className="text-gray-300">Stripe Inc.</strong> — traitement des paiements, certifié
@@ -214,8 +237,9 @@ export default function PolitiqueConfidentialitePage() {
           </p>
           <p>
             La base de données Supabase est hébergée en Europe (Frankfurt,{" "}
-            <code className="text-sm bg-slate-800 px-1.5 py-0.5 rounded">eu-central-1</code>) et ne fait
-            pas l{"'"}objet de transferts hors UE.
+            <code className="text-sm bg-slate-800 px-1.5 py-0.5 rounded">eu-central-1</code>). Supabase Inc.
+            étant une société américaine, tout accès depuis un pays tiers (support, maintenance) est encadré par
+            les Clauses Contractuelles Types de la Commission européenne.
           </p>
         </Section>
 
@@ -291,7 +315,7 @@ export default function PolitiqueConfidentialitePage() {
 
         <Section title="9. Cookies">
           <p>
-            Nous utilisons des cookies et technologies similaires de deux catégories :
+            Nous utilisons des cookies et technologies similaires de trois catégories :
           </p>
           <ul className="list-disc list-inside space-y-1.5 pl-2 mt-3">
             <li>
@@ -300,13 +324,12 @@ export default function PolitiqueConfidentialitePage() {
               depuis le bandeau car le service ne fonctionnerait plus correctement.
             </li>
             <li>
-              <strong className="text-gray-300">Mesure d&apos;audience cookieless</strong> — événements agrégés sans cookie,
-              sans identifiant persistant ni fonctionnalité publicitaire, utilisés pour compter les visites, les CTA utiles
-              et les parcours à améliorer.
+              <strong className="text-gray-300">Mesure de performance Vercel Speed Insights</strong> — indicateurs
+              techniques de chargement des pages, sans cookie ni identifiant persistant, sans fonctionnalité publicitaire.
             </li>
             <li>
               <strong className="text-gray-300">Cookies analytiques optionnels</strong> — Google Analytics 4, activés
-              avec votre consentement explicite pour enrichir cette mesure dans le temps.
+              avec votre consentement explicite pour mesurer l&apos;audience du site.
             </li>
             <li>
               <strong className="text-gray-300">Cookies publicitaires optionnels</strong> — Google Ads, activés
@@ -314,10 +337,10 @@ export default function PolitiqueConfidentialitePage() {
             </li>
           </ul>
           <p>
-            Le dépôt de cookies analytiques et toute personnalisation publicitaire n'ont lieu qu'après votre accord. Sans
-            consentement, nous limitons la mesure à des événements cookieless agrégés, sans stockage d'identifiant persistant
-            dans votre navigateur. Vous pouvez retirer ou modifier ce consentement à tout moment en cliquant sur «&nbsp;Gérer
-            les cookies&nbsp;» dans le footer public ou sur «&nbsp;Cookies&nbsp;» dans l'espace connecté.
+            Les services Google (Google Tag Manager, Google Analytics, Google Ads) ne sont pas chargés et aucune requête
+            n'est envoyée à Google tant que vous n'avez pas donné votre accord. Si vous refusez, aucune mesure
+            d'audience Google n'est réalisée. Vous pouvez retirer ou modifier ce consentement à tout moment en cliquant sur
+            «&nbsp;Gérer les cookies&nbsp;» dans le footer public ou sur «&nbsp;Cookies&nbsp;» dans l'espace connecté.
           </p>
           <p>
             Le bandeau mémorise votre choix pendant 13 mois maximum dans votre navigateur, puis le consentement vous est redemandé.

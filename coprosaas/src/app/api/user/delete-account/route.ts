@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { eraseUserPersonalData } from '@/lib/erase-user-data';
 
 const CONFIRM_TEXT = 'SUPPRIMER MON COMPTE';
 
@@ -42,7 +43,14 @@ export async function POST(req: NextRequest) {
   // 3. Supprimer le profil si existant
   await admin.from('profiles').delete().eq('id', user.id);
 
-  // 4. Supprimer le compte auth
+  // 4. Effacer journaux, e-mails et tickets liés (étape idempotente : réessai possible)
+  const erasure = await eraseUserPersonalData(admin, { userId: user.id, email: user.email, reason: 'user_request' });
+  if (!erasure.ok) {
+    console.error('[delete-account] Effacement incomplet', user.id, erasure.errors);
+    return NextResponse.json({ error: 'Erreur lors de la suppression du compte.' }, { status: 500 });
+  }
+
+  // 5. Supprimer le compte auth
   const { error: deleteError } = await admin.auth.admin.deleteUser(user.id);
   if (deleteError) {
     return NextResponse.json({ error: 'Erreur lors de la suppression du compte.' }, { status: 500 });

@@ -26,7 +26,7 @@ export default function MentionsLegalesPage() {
       <main className="max-w-4xl mx-auto px-6 py-16">
 
         <h1 className="text-3xl font-bold text-white mb-2">Mentions légales</h1>
-        <p className="text-gray-500 text-sm mb-12">Dernière mise à jour : 25 avril 2026</p>
+        <p className="text-gray-500 text-sm mb-12">Dernière mise à jour : 11 décembre 2026</p>
 
         {/* 1. Éditeur */}
         <Section title="1. Éditeur du site">
@@ -118,13 +118,15 @@ export default function MentionsLegalesPage() {
         <Section title="6. Cookies">
           <p>
             Ce site utilise des cookies strictement nécessaires à son fonctionnement (session d'authentification), une
-            mesure d'audience strictement cookieless pour des statistiques agrégées, ainsi que — si vous l'acceptez — des
-            cookies analytiques anonymisés via <strong className="text-white">Google Analytics 4</strong>.
+            mesure de performance technique sans cookie (Vercel Speed Insights) et, si vous l'acceptez, des cookies de
+            mesure d'audience via <strong className="text-white">Google Analytics 4</strong> et de mesure publicitaire via
+            Google Ads.
           </p>
           <p className="mt-4">
-            Les cookies analytiques ne sont activés qu'après votre consentement explicite. Vous pouvez modifier votre choix
-            à tout moment via le bouton « Gérer les cookies » présent sur le site. La désactivation des cookies strictement
-            nécessaires empêche l'accès aux fonctionnalités nécessitant une connexion.
+            Les services Google ne sont chargés qu'après votre consentement explicite : aucune requête n'est envoyée à
+            Google avant votre accord. Vous pouvez modifier votre choix à tout moment via le bouton «Gérer les cookies »
+            présent sur le site. La désactivation des cookies strictement nécessaires empêche l'accès aux fonctionnalités
+            nécessitant une connexion.
           </p>
         </Section>
 
