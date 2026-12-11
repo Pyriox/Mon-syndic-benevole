@@ -3,7 +3,7 @@
 // ============================================================
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { createClient } from '@/lib/supabase/server';
+import { createClient, getAuthUser } from '@/lib/supabase/server';
 import { redirect, notFound } from 'next/navigation';
 import Card from '@/components/ui/Card';
 import Button from '@/components/ui/Button';
@@ -35,7 +35,7 @@ interface Props {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { id } = await params;
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getAuthUser();
 
   if (!user) {
     return { title: 'Copropriete' };
@@ -57,19 +57,16 @@ export default async function CopropriétéDetailPage({ params, searchParams }: 
   const { id } = await params;
   const sp = await searchParams;
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getAuthUser();
   if (!user) redirect('/login');
 
-  const { data: copro } = await supabase
-    .from('coproprietes')
-    .select('id, nom, adresse, code_postal, ville, created_at, plan, plan_id')
-    .eq('id', id)
-    .eq('syndic_id', user.id)
-    .single();
-
-  if (!copro) notFound();
-
-  const [{ data: lots }, { data: coproprietaires }, { data: profile }] = await Promise.all([
+  const [{ data: copro }, { data: lots }, { data: coproprietaires }, { data: profile }] = await Promise.all([
+    supabase
+      .from('coproprietes')
+      .select('id, nom, adresse, code_postal, ville, created_at, plan, plan_id')
+      .eq('id', id)
+      .eq('syndic_id', user.id)
+      .single(),
     supabase
       .from('lots')
       .select('id, numero, type, tantiemes, coproprietaire_id, batiment, groupes_repartition, tantiemes_groupes, position')
@@ -85,6 +82,8 @@ export default async function CopropriétéDetailPage({ params, searchParams }: 
       .eq('id', user.id)
       .single(),
   ]);
+
+  if (!copro) notFound();
   const coproMap = Object.fromEntries((coproprietaires ?? []).map((c) => [c.id, c]));
 
   const totalTantiemes = lots?.reduce((sum, lot) => sum + (lot.tantiemes ?? 0), 0) ?? 0;

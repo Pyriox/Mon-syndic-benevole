@@ -133,9 +133,8 @@ export default async function DashboardLayout({ children }: DashboardLayoutProps
       }) ?? accountRoleFromDb
     : accountRoleFromDb;
 
-  // --- Notifications : 3 sources en parallèle pour ne pas bloquer le streaming ---
-  // Avant : séquentiel → ~1-1,5 s de page blanche (persistantes → dynamiques → support)
-  // Après : parallel Promise.all → durée = max(3 sources) au lieu de la somme
+  // --- Notifications : chargées en streaming (promesse résolue côté client via use()) ---
+  // La barre latérale, l'en-tête et la page ne sont plus bloqués par ces 3 sources (en parallèle).
 
   const fetchDynamicNotifications = (): Promise<AppNotification[]> => {
     if (selectedCoproId && userRole === 'syndic') {
@@ -149,91 +148,80 @@ export default async function DashboardLayout({ children }: DashboardLayoutProps
 
   const fetchSupportNotifications = async (): Promise<AppNotification[]> => {
     try {
+      // Une seule requête : messages non lus + sujet du ticket (jointure)
       const { data: unreadMsgs } = await supabase
         .from('support_messages')
-        .select('ticket_id')
+        .select('ticket_id, support_tickets(subject)')
         .eq('author', 'admin')
         .eq('client_read', false);
 
       if (!unreadMsgs || unreadMsgs.length === 0) return [];
 
-      const ticketIds = [...new Set(unreadMsgs.map((m) => m.ticket_id))];
-      const { data: ticketsWithUnread } = await supabase
-        .from('support_tickets')
-        .select('id, subject')
-        .in('id', ticketIds)
-        .limit(3);
+      const byTicket = new Map<string, { subject: string; count: number }>();
+      for (const msg of unreadMsgs as unknown as Array<{ ticket_id: string; support_tickets: { subject: string } | { subject: string }[] | null }>) {
+        const ticket = Array.isArray(msg.support_tickets) ? msg.support_tickets[0] : msg.support_tickets;
+        const entry = byTicket.get(msg.ticket_id);
+        if (entry) entry.count += 1;
+        else byTicket.set(msg.ticket_id, { subject: ticket?.subject ?? 'Support', count: 1 });
+      }
 
-      return (ticketsWithUnread ?? []).map((t) => {
-        const count = unreadMsgs.filter((m) => m.ticket_id === t.id).length;
-        return {
-          id: `support-${t.id}`,
-          type: 'support',
-          label: t.subject,
-          sublabel: `${count} nouveau${count > 1 ? 'x' : ''} message${count > 1 ? 's' : ''} du support`,
-          href: '/aide',
-          severity: 'info' as const,
-          isRead: false,
-          source: 'support' as const,
-          canMarkRead: false,
-        };
-      });
+      return [...byTicket.entries()].slice(0, 3).map(([ticketId, { subject, count }]) => ({
+        id: `support-${ticketId}`,
+        type: 'support',
+        label: subject,
+        sublabel: `${count} nouveau${count > 1 ? 'x' : ''} message${count > 1 ? 's' : ''} du support`,
+        href: '/aide',
+        severity: 'info' as const,
+        isRead: false,
+        source: 'support' as const,
+        canMarkRead: false,
+      }));
     } catch {
       // Tables support pas encore créées ou autre erreur non bloquante
       return [];
     }
   };
 
-  const [persistentNotifsResult, dynamicNotifs, supportNotifs] = await Promise.all([
-    supabase
-      .from('app_notifications')
-      .select('id, type, severity, title, body, href, action_label, is_read, created_at, copropriete_id')
-      .eq('user_id', user.id)
-      .or(selectedCoproId ? `copropriete_id.is.null,copropriete_id.eq.${selectedCoproId}` : 'copropriete_id.is.null')
-      .order('created_at', { ascending: false })
-      .limit(30),
-    fetchDynamicNotifications(),
-    fetchSupportNotifications(),
-  ]);
+  const loadNotifications = async (): Promise<AppNotification[]> => {
+    const [persistentNotifsResult, dynamicNotifs, supportNotifs] = await Promise.all([
+      supabase
+        .from('app_notifications')
+        .select('id, type, severity, title, body, href, action_label, is_read, created_at, copropriete_id')
+        .eq('user_id', user.id)
+        .or(selectedCoproId ? `copropriete_id.is.null,copropriete_id.eq.${selectedCoproId}` : 'copropriete_id.is.null')
+        .order('created_at', { ascending: false })
+        .limit(30),
+      fetchDynamicNotifications(),
+      fetchSupportNotifications(),
+    ]);
 
-  const notifications: AppNotification[] = [
-    ...(persistentNotifsResult.data ?? []).map((n) => ({
-      id: n.id,
-      type: n.type,
-      severity: n.severity,
-      title: n.title,
-      body: n.body ?? undefined,
-      href: n.href,
-      actionLabel: n.action_label ?? undefined,
-      isRead: n.is_read,
-      createdAt: n.created_at,
-      source: 'persistent' as const,
-      canMarkRead: true,
-    })),
-    ...dynamicNotifs.map((notification) => ({
-      ...notification,
-      source: 'dynamic' as const,
-      canMarkRead: false,
-    })),
-    ...supportNotifs,
-  ];
+    return [
+      ...(persistentNotifsResult.data ?? []).map((n) => ({
+        id: n.id,
+        type: n.type,
+        severity: n.severity,
+        title: n.title,
+        body: n.body ?? undefined,
+        href: n.href,
+        actionLabel: n.action_label ?? undefined,
+        isRead: n.is_read,
+        createdAt: n.created_at,
+        source: 'persistent' as const,
+        canMarkRead: true,
+      })),
+      ...dynamicNotifs.map((notification) => ({
+        ...notification,
+        source: 'dynamic' as const,
+        canMarkRead: false,
+      })),
+      ...supportNotifs,
+    ];
+  };
 
-  // --- Mise à jour last_active_at (non-bloquant, après réponse) ---
-  // On utilise update() plutôt que upsert() pour ne jamais tenter un INSERT
-  // incomplet si la ligne profiles n'existe pas (évite les échecs silencieux
-  // sur des colonnes NOT NULL sans valeur fournie).
-  after(async () => {
-    try {
-      const admin = createAdminClient();
-      const { error } = await admin
-        .from('profiles')
-        .update({ last_active_at: new Date().toISOString() })
-        .eq('id', user.id);
-      if (error) console.error('[layout] last_active_at update failed:', error.message);
-    } catch (err) {
-      console.error('[layout] last_active_at after() exception:', err);
-    }
-  });
+  // Non attendue ici : l'erreur est absorbée pour ne pas faire tomber le layout.
+  const notificationsPromise = loadNotifications().catch((): AppNotification[] => []);
+
+  // last_active_at est mis à jour par ActivityHeartbeat (/api/activity/ping, toutes les 5 min).
 
   return (
     <DashboardShell
@@ -243,7 +231,7 @@ export default async function DashboardLayout({ children }: DashboardLayoutProps
       availableViewRoles={availableViewRoles}
       title={selectedCopro?.nom ?? 'Mon Syndic Bénévole'}
       userName={userName}
-      notifications={notifications}
+      notificationsPromise={notificationsPromise}
     >
       <ActivityHeartbeat />
       <Toaster richColors position="top-right" />

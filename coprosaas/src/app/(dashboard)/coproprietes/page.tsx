@@ -4,7 +4,7 @@
 import type { Metadata } from 'next';
 export const metadata: Metadata = { title: 'Coproprietes' };
 
-import { createClient } from '@/lib/supabase/server';
+import { createClient, getAuthUser } from '@/lib/supabase/server';
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import Card from '@/components/ui/Card';
@@ -15,7 +15,7 @@ import { Building2, Plus, MapPin, Hash } from 'lucide-react';
 
 export default async function CopropriétésPage() {
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getAuthUser();
   if (!user) redirect('/login');
 
   // Récupération des copropriétés du syndic connecté

@@ -66,18 +66,12 @@ class MockQuery {
 }
 
 vi.mock('@/lib/supabase/server', () => ({
+  getAuthUser: vi.fn(async () => ({
+    id: 'user-1',
+    email: 'jean@example.com',
+    user_metadata: { full_name: 'Jean Dupont' },
+  })),
   createClient: vi.fn(async () => ({
-    auth: {
-      getUser: async () => ({
-        data: {
-          user: {
-            id: 'user-1',
-            email: 'jean@example.com',
-            user_metadata: { full_name: 'Jean Dupont' },
-          },
-        },
-      }),
-    },
     from: (table: string) => {
       if (table === 'coproprietes') {
         return new MockQuery([

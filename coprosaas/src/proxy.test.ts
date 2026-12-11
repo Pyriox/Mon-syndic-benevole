@@ -1,14 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const getSessionMock = vi.fn();
-const getUserMock = vi.fn();
+const getClaimsMock = vi.fn();
 const isAdminUserMock = vi.fn();
 
 vi.mock('@supabase/ssr', () => ({
   createServerClient: vi.fn(() => ({
     auth: {
       getSession: getSessionMock,
-      getUser: getUserMock,
+      getClaims: getClaimsMock,
     },
   })),
 }));
@@ -37,7 +37,7 @@ describe('proxy auth flow', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     getSessionMock.mockResolvedValue({ data: { session: null } });
-    getUserMock.mockResolvedValue({ data: { user: null }, error: null });
+    getClaimsMock.mockResolvedValue({ data: null, error: null });
     isAdminUserMock.mockResolvedValue(false);
   });
 
@@ -49,8 +49,8 @@ describe('proxy auth flow', () => {
         },
       },
     });
-    getUserMock.mockResolvedValue({
-      data: { user: null },
+    getClaimsMock.mockResolvedValue({
+      data: null,
       error: { message: 'Auth session missing' },
     });
 
@@ -58,7 +58,7 @@ describe('proxy auth flow', () => {
     const response = await proxy(buildRequest('https://example.com/login') as never);
 
     expect(response.headers.get('location')).toBeNull();
-    expect(getUserMock).toHaveBeenCalledTimes(1);
+    expect(getClaimsMock).toHaveBeenCalledTimes(1);
   });
 
   it('redirige /login vers /dashboard quand la session est validée', async () => {
@@ -69,10 +69,8 @@ describe('proxy auth flow', () => {
         },
       },
     });
-    getUserMock.mockResolvedValue({
-      data: {
-        user: { id: 'user-1' },
-      },
+    getClaimsMock.mockResolvedValue({
+      data: { claims: { sub: 'user-1' } },
       error: null,
     });
 
@@ -82,12 +80,10 @@ describe('proxy auth flow', () => {
     expect(response.headers.get('location')).toBe('https://example.com/dashboard');
   });
 
-  it('laisse /dashboard accessible quand getUser retrouve une session à rafraîchir', async () => {
+  it('laisse /dashboard accessible quand le JWT est valide', async () => {
     getSessionMock.mockResolvedValue({ data: { session: null } });
-    getUserMock.mockResolvedValue({
-      data: {
-        user: { id: 'user-2' },
-      },
+    getClaimsMock.mockResolvedValue({
+      data: { claims: { sub: 'user-2' } },
       error: null,
     });
 
@@ -95,6 +91,6 @@ describe('proxy auth flow', () => {
     const response = await proxy(buildRequest('https://example.com/dashboard') as never);
 
     expect(response.headers.get('location')).toBeNull();
-    expect(getUserMock).toHaveBeenCalledTimes(1);
+    expect(getClaimsMock).toHaveBeenCalledTimes(1);
   });
 });

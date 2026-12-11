@@ -7,7 +7,7 @@
 import type { Metadata } from 'next';
 export const metadata: Metadata = { title: 'Mon profil' };
 
-import { createClient } from '@/lib/supabase/server';
+import { createClient, getAuthUser } from '@/lib/supabase/server';
 import { redirect } from 'next/navigation';
 import { requireCoproAccess } from '@/lib/supabase/require-copro-access';
 import Card, { CardHeader } from '@/components/ui/Card';
@@ -17,27 +17,66 @@ import { User, Building2, Mail, ShieldCheck } from 'lucide-react';
 
 export default async function ProfilPage() {
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getAuthUser();
   if (!user) redirect('/login');
 
-  const fullName: string = user.user_metadata?.full_name ?? '';
+  const fullName: string = (user.user_metadata?.full_name as string | undefined) ?? '';
   const email: string = user.email ?? '';
 
   const { role: currentViewRole, selectedCoproId } = await requireCoproAccess();
 
-  // Toutes les copropriétés gérées par ce syndic + leurs lots
-  const { data: coproprietes } = await supabase
-    .from('coproprietes')
-    .select('id, nom, lots(id, numero, tantiemes, coproprietaire_id)')
-    .eq('syndic_id', user.id)
-    .order('nom');
+  const FICHE_COLUMNS = 'id, nom, prenom, raison_sociale, telephone, adresse, complement_adresse, code_postal, ville';
 
-  // Préférences e-mail
-  const { data: profilePrefs } = await supabase
-    .from('profiles')
-    .select('unsubscribe_marketing')
-    .eq('id', user.id)
-    .maybeSingle();
+  // Toutes les requêtes sont indépendantes : une seule vague réseau.
+  const [
+    { data: coproprietes },
+    { data: profilePrefs },
+    ficheParUserId,
+    ficheParEmail,
+    { data: fichesUtilisateur },
+    coproSelectionnee,
+  ] = await Promise.all([
+    // Toutes les copropriétés gérées par ce syndic + leurs lots
+    supabase
+      .from('coproprietes')
+      .select('id, nom, lots(id, numero, tantiemes, coproprietaire_id)')
+      .eq('syndic_id', user.id)
+      .order('nom'),
+    // Préférences e-mail
+    supabase
+      .from('profiles')
+      .select('unsubscribe_marketing')
+      .eq('id', user.id)
+      .maybeSingle(),
+    // Fiche copropriétaire pour la copropriété en cours : par user_id, sinon par email
+    selectedCoproId
+      ? supabase
+          .from('coproprietaires')
+          .select(FICHE_COLUMNS)
+          .eq('copropriete_id', selectedCoproId)
+          .eq('user_id', user.id)
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
+    selectedCoproId
+      ? supabase
+          .from('coproprietaires')
+          .select(FICHE_COLUMNS)
+          .eq('copropriete_id', selectedCoproId)
+          .eq('email', email)
+          .is('user_id', null)
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
+    // Fiches copropriétaire de l'utilisateur (filtrées ensuite sur ses copropriétés)
+    supabase
+      .from('coproprietaires')
+      .select('id, copropriete_id, prenom, nom, telephone')
+      .eq('user_id', user.id),
+    // Nom de la copropriété sélectionnée (comptes copropriétaires : non syndic_id de la copro)
+    selectedCoproId
+      ? supabase.from('coproprietes').select('nom').eq('id', selectedCoproId).maybeSingle()
+      : Promise.resolve({ data: null }),
+  ]);
+
   const unsubscribeMarketing = (profilePrefs as { unsubscribe_marketing: boolean } | null)?.unsubscribe_marketing ?? false;
 
   // Le profil doit refléter la vue active sélectionnée dans le dashboard.
@@ -45,49 +84,12 @@ export default async function ProfilPage() {
 
   const selectedCopro = (coproprietes ?? []).find((c) => c.id === selectedCoproId) ?? null;
 
-  // Fiche copropriétaire pour la copropriété en cours (cherche d'abord par user_id, puis par email)
-  let ficheSelectionnee = null;
-  if (selectedCoproId) {
-    const { data: f1 } = await supabase
-      .from('coproprietaires')
-      .select('id, nom, prenom, raison_sociale, telephone, adresse, complement_adresse, code_postal, ville')
-      .eq('copropriete_id', selectedCoproId)
-      .eq('user_id', user.id)
-      .maybeSingle();
-    if (f1) {
-      ficheSelectionnee = f1;
-    } else {
-      const { data: f2 } = await supabase
-        .from('coproprietaires')
-        .select('id, nom, prenom, raison_sociale, telephone, adresse, complement_adresse, code_postal, ville')
-        .eq('copropriete_id', selectedCoproId)
-        .eq('email', email)
-        .is('user_id', null)
-        .maybeSingle();
-      ficheSelectionnee = f2;
-    }
-  }
+  const ficheSelectionnee = ficheParUserId.data ?? ficheParEmail.data ?? null;
 
-  const coproprieteIds = (coproprietes ?? []).map((c) => c.id);
+  const coproprieteIds = new Set((coproprietes ?? []).map((c) => c.id));
+  const fichesSyndic = (fichesUtilisateur ?? []).filter((f) => coproprieteIds.has(f.copropriete_id));
 
-  // Fiches copropriétaire pour la section "lots" (toutes les copros)
-  const { data: fichesSyndic } = await supabase
-    .from('coproprietaires')
-    .select('id, copropriete_id, prenom, nom, telephone')
-    .eq('user_id', user.id)
-    .in('copropriete_id', coproprieteIds.length ? coproprieteIds : ['none']);
-
-  // Pour les comptes copropriétaires : résoudre le nom de la copropriété sélectionnée
-  // (selectedCopro est null pour eux car ils ne sont pas syndic_id de la copropriété)
-  let selectedCoproNomAffiche: string | null = selectedCopro?.nom ?? null;
-  if (!selectedCoproNomAffiche && selectedCoproId) {
-    const { data: sc } = await supabase
-      .from('coproprietes')
-      .select('nom')
-      .eq('id', selectedCoproId)
-      .maybeSingle();
-    selectedCoproNomAffiche = sc?.nom ?? null;
-  }
+  const selectedCoproNomAffiche: string | null = selectedCopro?.nom ?? coproSelectionnee.data?.nom ?? null;
 
   return (
     <div className="space-y-6 max-w-2xl mx-auto">

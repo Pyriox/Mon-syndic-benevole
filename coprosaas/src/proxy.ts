@@ -32,9 +32,10 @@ export async function proxy(request: NextRequest) {
     }
   );
 
-  // Validation auth côté proxy : `getUser()` revalide la session et rafraîchit les cookies
-  // si nécessaire, ce qui évite les boucles intermittentes entre /login et /dashboard.
-  const { data: { user } } = await supabase.auth.getUser();
+  // getClaims() vérifie le JWT localement (clés asymétriques) et rafraîchit les cookies si besoin,
+  // sans aller-retour réseau vers Supabase Auth à chaque navigation ou préchargement de lien.
+  const { data: claimsData } = await supabase.auth.getClaims();
+  const user = claimsData?.claims?.sub ? { id: claimsData.claims.sub } : null;
 
   const pathname = request.nextUrl.pathname;
 

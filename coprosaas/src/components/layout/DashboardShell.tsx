@@ -4,7 +4,7 @@
 // ============================================================
 'use client';
 
-import { useState } from 'react';
+import { Suspense, use, useState, type ComponentProps } from 'react';
 import Link from 'next/link';
 import Sidebar from './Sidebar';
 import Header from './Header';
@@ -21,7 +21,21 @@ interface DashboardShellProps {
   availableViewRoles: Role[];
   title: string;
   userName: string;
-  notifications: AppNotification[];
+  notificationsPromise: Promise<AppNotification[]>;
+}
+
+type HeaderProps = Omit<ComponentProps<typeof Header>, 'notifications'>;
+type SidebarProps = Omit<ComponentProps<typeof Sidebar>, 'supportUnreadCount'>;
+
+// Les notifications arrivent en streaming : l'en-tête et la barre latérale s'affichent
+// d'abord sans elles, puis sont remplacés dès que la promesse est résolue.
+function HeaderWithNotifications({ notificationsPromise, ...props }: HeaderProps & { notificationsPromise: Promise<AppNotification[]> }) {
+  return <Header {...props} notifications={use(notificationsPromise)} />;
+}
+
+function SidebarWithNotifications({ notificationsPromise, ...props }: SidebarProps & { notificationsPromise: Promise<AppNotification[]> }) {
+  const notifications = use(notificationsPromise);
+  return <Sidebar {...props} supportUnreadCount={notifications.filter((n) => n.type === 'support').length} />;
 }
 
 export default function DashboardShell({
@@ -32,9 +46,24 @@ export default function DashboardShell({
   availableViewRoles,
   title,
   userName,
-  notifications,
+  notificationsPromise,
 }: DashboardShellProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  const sidebarProps: SidebarProps = {
+    coproprietes,
+    selectedCoproId,
+    userRole,
+    isOpen: sidebarOpen,
+    onClose: () => setSidebarOpen(false),
+  };
+  const headerProps: HeaderProps = {
+    title,
+    userRole,
+    availableViewRoles,
+    userName,
+    onMenuOpen: () => setSidebarOpen(true),
+  };
 
   return (
     <div className="flex min-h-screen w-full flex-col overflow-x-hidden bg-gray-50">
@@ -48,25 +77,15 @@ export default function DashboardShell({
           />
         )}
 
-        <Sidebar
-          coproprietes={coproprietes}
-          selectedCoproId={selectedCoproId}
-          userRole={userRole}
-          isOpen={sidebarOpen}
-          onClose={() => setSidebarOpen(false)}
-          supportUnreadCount={notifications.filter((n) => n.type === 'support').length}
-        />
+        <Suspense fallback={<Sidebar {...sidebarProps} supportUnreadCount={0} />}>
+          <SidebarWithNotifications {...sidebarProps} notificationsPromise={notificationsPromise} />
+        </Suspense>
 
         {/* Zone principale */}
         <div className="flex min-h-screen min-w-0 flex-1 flex-col">
-          <Header
-            title={title}
-            userRole={userRole}
-            availableViewRoles={availableViewRoles}
-            userName={userName}
-            notifications={notifications}
-            onMenuOpen={() => setSidebarOpen(true)}
-          />
+          <Suspense fallback={<Header {...headerProps} notifications={[]} />}>
+            <HeaderWithNotifications {...headerProps} notificationsPromise={notificationsPromise} />
+          </Suspense>
           {/* pb-20 sur mobile pour ne pas cacher le contenu derrière la bottom nav */}
           <main className="flex-1 min-w-0 overflow-x-hidden">
             <div className="p-4 md:p-6 pb-28 md:pb-6">

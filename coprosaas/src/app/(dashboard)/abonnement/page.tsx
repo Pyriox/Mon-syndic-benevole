@@ -9,6 +9,7 @@ import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { requireCoproAccess } from '@/lib/supabase/require-copro-access';
 import { redirect } from 'next/navigation';
+import { after } from 'next/server';
 import Link from 'next/link';
 import { extractStripeSubscriptionSnapshot, mapStripeSubscriptionStatus, STRIPE_ADDON_PRICES, stripe } from '@/lib/stripe';
 import { syncCoproAddonsFromSnapshot } from '@/lib/stripe-addon-management';
@@ -208,7 +209,7 @@ export default async function AbonnementPage({
   // Lecture via adminClient pour avoir les données fraîches après sync
   // On affiche uniquement la copropriété actuellement sélectionnée dans le dashboard.
   const admin = createAdminClient();
-  let { data: selectedCopropriete } = await admin
+  const { data: selectedCopropriete } = await admin
     .from('coproprietes')
     .select('id, nom, stripe_customer_id, stripe_subscription_id, plan, plan_id, plan_period_end, plan_cancel_at_period_end')
     .eq('id', selectedCoproId)
@@ -225,21 +226,16 @@ export default async function AbonnementPage({
   );
 
   if (selectedCopropriete?.id && needsStripeRefresh) {
-    try {
-      const synced = await doStripeSync(selectedCopropriete.id);
-      if (synced) {
-        const { data: refreshedCopropriete } = await admin
-          .from('coproprietes')
-          .select('id, nom, stripe_customer_id, stripe_subscription_id, plan, plan_id, plan_period_end, plan_cancel_at_period_end')
-          .eq('id', selectedCopropriete.id)
-          .eq('syndic_id', user.id)
-          .maybeSingle();
-
-        selectedCopropriete = refreshedCopropriete ?? selectedCopropriete;
+    // Filet de sécurité hors chemin critique : l'appel Stripe ne bloque plus l'affichage,
+    // la prochaine consultation montrera les données rafraîchies.
+    const coproIdToSync = selectedCopropriete.id;
+    after(async () => {
+      try {
+        await doStripeSync(coproIdToSync);
+      } catch {
+        // Non bloquant : on garde les données locales si Stripe n'est pas joignable.
       }
-    } catch {
-      // Non bloquant : on garde les données locales si Stripe n'est pas joignable.
-    }
+    });
   }
 
   const coproprietes = selectedCopropriete ? [selectedCopropriete] : [];

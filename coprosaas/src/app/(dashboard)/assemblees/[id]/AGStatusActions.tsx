@@ -24,7 +24,7 @@ import {
 import { buildConvocationPdfDisplayName, buildConvocationPdfFileName } from '@/lib/pdf-filenames';
 import { CheckCircle, Trash2, XCircle, Send, CalendarCheck, Pencil, Video, AlertTriangle, Mail } from 'lucide-react';
 import LancerAGModal from './LancerAGModal';
-import { genererConvocationDoc, type ConvocationAGData, type ConvocationResolution } from './ConvocationPDF';
+import type { ConvocationAGData, ConvocationResolution } from './ConvocationPDF';
 
 type EmailSendSummary = {
   level: 'success' | 'warning' | 'error';
@@ -430,7 +430,8 @@ export function AGEnvoyerConvocation({
     setError('');
     setSendSummary(null);
     try {
-      // 1. Générer le PDF de convocation
+      // 1. Générer le PDF de convocation (jsPDF chargé à la demande)
+      const { genererConvocationDoc } = await import('./ConvocationPDF');
       const pdfDoc = genererConvocationDoc(ag, resolutions);
       const pdfBytes = pdfDoc.output('arraybuffer');
       const pdfBlob = new Blob([pdfBytes], { type: 'application/pdf' });

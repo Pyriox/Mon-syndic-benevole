@@ -1,7 +1,5 @@
 'use client';
 
-/* eslint-disable react-hooks/static-components */
-
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
@@ -22,7 +20,6 @@ import {
   Settings2,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { createClient } from '@/lib/supabase/client';
 import CoproSelector from './CoproSelector';
 import SiteLogo from '@/components/ui/SiteLogo';
 import type { UserCopropriete } from '@/types';
@@ -36,13 +33,66 @@ interface SidebarProps {
   supportUnreadCount?: number;
 }
 
+function NavLink({
+  href,
+  label,
+  icon: Icon,
+  matchPrefix,
+  excludePrefix,
+  badge,
+  pathname,
+  onClose,
+}: {
+  href: string;
+  label: string;
+  icon: React.ElementType;
+  matchPrefix?: string;
+  excludePrefix?: string;
+  badge?: number;
+  pathname: string;
+  onClose?: () => void;
+}) {
+  const prefix = matchPrefix ?? href;
+  const matchesPrefix = pathname === href || pathname.startsWith(prefix + '/') || pathname === prefix;
+  const isExcluded = excludePrefix ? pathname === excludePrefix || pathname.startsWith(excludePrefix + '/') : false;
+  const isActive = matchesPrefix && !isExcluded;
+  return (
+    <Link
+      href={href}
+      onClick={onClose}
+      className={cn(
+        'flex items-center gap-3 px-3 py-2.5 md:py-2 rounded-lg text-sm transition-all duration-150 group relative',
+        isActive
+          ? 'bg-blue-50 text-blue-700 font-semibold'
+          : 'text-gray-500 hover:bg-gray-50 hover:text-gray-900 font-medium'
+      )}
+    >
+      {isActive && (
+        <span className="absolute left-0 top-1/2 -translate-y-1/2 w-0.5 h-5 bg-blue-600 rounded-full" />
+      )}
+      <Icon
+        size={17}
+        className={cn(
+          'shrink-0 transition-colors',
+          isActive ? 'text-blue-600' : 'text-gray-500 group-hover:text-gray-700'
+        )}
+      />
+      <span className="flex-1 truncate">{label}</span>
+      {!!badge && (
+        <span className="shrink-0 w-2 h-2 rounded-full bg-blue-500 ring-2 ring-blue-100" />
+      )}
+    </Link>
+  );
+}
+
 export default function Sidebar({ coproprietes, selectedCoproId, userRole, isOpen = false, onClose, supportUnreadCount = 0 }: SidebarProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const supabase = createClient();
 
   const handleLogout = async () => {
-    await supabase.auth.signOut();
+    // Le SDK Supabase n'est chargé qu'au moment de la déconnexion
+    const { createClient } = await import('@/lib/supabase/client');
+    await createClient().auth.signOut();
     router.push('/');
   };
 
@@ -125,54 +175,6 @@ export default function Sidebar({ coproprietes, selectedCoproId, userRole, isOpe
 
   const navSections = userRole === 'syndic' ? syndicNav : coproprietaireNav;
 
-  const NavLink = ({
-    href,
-    label,
-    icon: Icon,
-    matchPrefix,
-    excludePrefix,
-    badge,
-  }: {
-    href: string;
-    label: string;
-    icon: React.ElementType;
-    matchPrefix?: string;
-    excludePrefix?: string;
-    badge?: number;
-  }) => {
-    const prefix = matchPrefix ?? href;
-    const matchesPrefix = pathname === href || pathname.startsWith(prefix + '/') || pathname === prefix;
-    const isExcluded = excludePrefix ? pathname === excludePrefix || pathname.startsWith(excludePrefix + '/') : false;
-    const isActive = matchesPrefix && !isExcluded;
-    return (
-      <Link
-        href={href}
-        onClick={onClose}
-        className={cn(
-          'flex items-center gap-3 px-3 py-2.5 md:py-2 rounded-lg text-sm transition-all duration-150 group relative',
-          isActive
-            ? 'bg-blue-50 text-blue-700 font-semibold'
-            : 'text-gray-500 hover:bg-gray-50 hover:text-gray-900 font-medium'
-        )}
-      >
-        {isActive && (
-          <span className="absolute left-0 top-1/2 -translate-y-1/2 w-0.5 h-5 bg-blue-600 rounded-full" />
-        )}
-        <Icon
-          size={17}
-          className={cn(
-            'shrink-0 transition-colors',
-            isActive ? 'text-blue-600' : 'text-gray-500 group-hover:text-gray-700'
-          )}
-        />
-        <span className="flex-1 truncate">{label}</span>
-        {!!badge && (
-          <span className="shrink-0 w-2 h-2 rounded-full bg-blue-500 ring-2 ring-blue-100" />
-        )}
-      </Link>
-    );
-  };
-
   return (
     <aside
       className={cn(
@@ -219,7 +221,7 @@ export default function Sidebar({ coproprietes, selectedCoproId, userRole, isOpe
             )}
             <div className="space-y-0.5">
               {section.items.map((item) => (
-                <NavLink key={item.href} {...item} badge={item.href === '/aide' ? supportUnreadCount : undefined} />
+                <NavLink key={item.href} {...item} pathname={pathname} onClose={onClose} badge={item.href === '/aide' ? supportUnreadCount : undefined} />
               ))}
             </div>
           </div>
@@ -229,9 +231,9 @@ export default function Sidebar({ coproprietes, selectedCoproId, userRole, isOpe
       {/* Bas de sidebar : abonnement, profil + déconnexion */}
       <div className="px-3 py-4 border-t border-gray-100 space-y-0.5">
         {userRole === 'syndic' && (
-          <NavLink href="/abonnement" label="Abonnement" icon={CreditCard} />
+          <NavLink href="/abonnement" label="Abonnement" icon={CreditCard} pathname={pathname} onClose={onClose} />
         )}
-        <NavLink href="/profil" label="Mon profil" icon={UserCircle} />
+        <NavLink href="/profil" label="Mon profil" icon={UserCircle} pathname={pathname} onClose={onClose} />
         <button
           onClick={() => { onClose?.(); handleLogout(); }}
           className="flex items-center gap-3 px-3 py-2.5 md:py-2 rounded-lg text-sm font-medium w-full

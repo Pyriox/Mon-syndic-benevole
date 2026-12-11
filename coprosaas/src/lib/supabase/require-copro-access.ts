@@ -16,11 +16,10 @@
 //   await requireCoproAccess(['syndic']);
 // ============================================================
 import { cache } from 'react';
-import { getAuthUser } from '@/lib/supabase/server';
+import { getAuthUser, type AuthUser } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
-import type { User } from '@supabase/supabase-js';
 import { normalizeDashboardViewMode, resolveDashboardRole } from '@/lib/dashboard-view-mode';
 
 export type CoproRole = 'syndic' | 'copropriétaire';
@@ -34,7 +33,7 @@ export type CoproInfo = {
 };
 
 export interface CoproAccess {
-  user: User;
+  user: AuthUser;
   selectedCoproId: string | null;
   role: CoproRole | null;
   copro: CoproInfo | null;

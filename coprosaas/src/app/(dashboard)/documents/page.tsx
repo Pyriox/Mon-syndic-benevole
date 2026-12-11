@@ -101,20 +101,21 @@ export default async function DocumentsPage({ searchParams }: Props) {
   if (userRole === 'copropriétaire') {
     const syndicId = copropriete?.syndic_id ?? 'none';
 
-    const { data: rawDossiers } = await supabase
-      .from('document_dossiers')
-      .select('id, nom, is_default, created_at, parent_id' as 'id, nom, is_default, created_at')
-      .eq('syndic_id', syndicId)
-      .order('is_default', { ascending: false })
-      .order('created_at');
+    const [{ data: rawDossiers }, { data: myCoproprietaire }] = await Promise.all([
+      supabase
+        .from('document_dossiers')
+        .select('id, nom, is_default, created_at, parent_id' as 'id, nom, is_default, created_at')
+        .eq('syndic_id', syndicId)
+        .order('is_default', { ascending: false })
+        .order('created_at'),
+      supabase
+        .from('coproprietaires')
+        .select('id')
+        .eq('copropriete_id', selectedCoproId ?? 'none')
+        .eq('user_id', user.id)
+        .maybeSingle(),
+    ]);
     const dossiers: Dossier[] = (rawDossiers ?? []) as unknown as Dossier[];
-
-    const { data: myCoproprietaire } = await supabase
-      .from('coproprietaires')
-      .select('id')
-      .eq('copropriete_id', selectedCoproId ?? 'none')
-      .eq('user_id', user.id)
-      .maybeSingle();
 
     const myCoproprietaireId = myCoproprietaire?.id ?? null;
 
@@ -126,23 +127,6 @@ export default async function DocumentsPage({ searchParams }: Props) {
     docCountsQuery = myCoproprietaireId
       ? docCountsQuery.or(`coproprietaire_id.is.null,coproprietaire_id.eq.${myCoproprietaireId}`)
       : docCountsQuery.is('coproprietaire_id', null);
-
-    const { data: docCounts } = await docCountsQuery;
-    const countByDossier = (docCounts ?? []).reduce<Record<string, number>>((acc, doc) => {
-      if (doc.dossier_id) acc[doc.dossier_id] = (acc[doc.dossier_id] ?? 0) + 1;
-      return acc;
-    }, {});
-
-    // Dossiers visibles dans la vue courante
-    const parentId = dossierId ?? null;
-    const visibleDossiersBase = parentId
-      ? dossiers.filter((d) => d.parent_id === parentId)
-      : sortRootDossiers(dossiers.filter((d) => !d.parent_id));
-    const visibleDossiers = visibleDossiersBase.filter((d) => {
-      const hasChildFolders = dossiers.some((x) => x.parent_id === d.id);
-      const docCount = countByDossier[d.id] ?? 0;
-      return hasChildFolders || docCount > 0;
-    });
 
     // Documents du dossier courant (uniquement si on est dans un dossier terminal)
     const hasSubs = dossierId
@@ -164,9 +148,25 @@ export default async function DocumentsPage({ searchParams }: Props) {
       documentsQuery = documentsQuery.order('created_at', { ascending: false });
     }
 
-    const { data: documents } = documentsQuery
-      ? await documentsQuery
-      : { data: null };
+    const [{ data: docCounts }, { data: documents }] = await Promise.all([
+      docCountsQuery,
+      documentsQuery ?? Promise.resolve({ data: null }),
+    ]);
+    const countByDossier = (docCounts ?? []).reduce<Record<string, number>>((acc, doc) => {
+      if (doc.dossier_id) acc[doc.dossier_id] = (acc[doc.dossier_id] ?? 0) + 1;
+      return acc;
+    }, {});
+
+    // Dossiers visibles dans la vue courante
+    const parentId = dossierId ?? null;
+    const visibleDossiersBase = parentId
+      ? dossiers.filter((d) => d.parent_id === parentId)
+      : sortRootDossiers(dossiers.filter((d) => !d.parent_id));
+    const visibleDossiers = visibleDossiersBase.filter((d) => {
+      const hasChildFolders = dossiers.some((x) => x.parent_id === d.id);
+      const docCount = countByDossier[d.id] ?? 0;
+      return hasChildFolders || docCount > 0;
+    });
 
     const breadcrumb = dossierId ? buildBreadcrumb(dossiers, dossierId) : [];
     const currentDossier = dossierId ? dossiers.find((d) => d.id === dossierId) : null;
@@ -332,22 +332,32 @@ export default async function DocumentsPage({ searchParams }: Props) {
   const coproprietes = copropriete ? [{ id: copropriete.id, nom: copropriete.nom }] : [];
   const canWrite = isSubscribed(copropriete?.plan);
 
-  // ---- Lecture des dossiers ----
-  const { data: rawDossiers } = await supabase
-    .from('document_dossiers')
-    .select('id, nom, is_default, created_at, parent_id' as 'id, nom, is_default, created_at')
-    .eq('syndic_id', user.id)
-    .order('is_default', { ascending: false })
-    .order('created_at');
+  // ---- Lecture des dossiers, comptages et documents du dossier courant (en parallèle) ----
+  // Les documents du dossier sont lus d'emblée ; ils ne servent que si le dossier n'a pas de sous-dossiers.
+  const [{ data: rawDossiers }, { data: docCounts }, { data: dossierDocuments }] = await Promise.all([
+    supabase
+      .from('document_dossiers')
+      .select('id, nom, is_default, created_at, parent_id' as 'id, nom, is_default, created_at')
+      .eq('syndic_id', user.id)
+      .order('is_default', { ascending: false })
+      .order('created_at'),
+    supabase
+      .from('documents')
+      .select('dossier_id')
+      .eq('copropriete_id', selectedCoproId ?? 'none'),
+    dossierId
+      ? supabase
+          .from('documents')
+          .select('id, nom, type, taille, created_at')
+          .eq('copropriete_id', selectedCoproId ?? 'none')
+          .eq('dossier_id', dossierId)
+          .order('created_at', { ascending: false })
+      : Promise.resolve({ data: null }),
+  ]);
 
   const dossiers: Dossier[] = (rawDossiers ?? []) as unknown as Dossier[];
 
   // Comptage documents par dossier
-  const { data: docCounts } = await supabase
-    .from('documents')
-    .select('dossier_id')
-    .eq('copropriete_id', selectedCoproId ?? 'none');
-
   const countByDossier = (docCounts ?? []).reduce<Record<string, number>>((acc, doc) => {
     if (doc.dossier_id) acc[doc.dossier_id] = (acc[doc.dossier_id] ?? 0) + 1;
     return acc;
@@ -372,14 +382,7 @@ export default async function DocumentsPage({ searchParams }: Props) {
 
   const hasSubs = dossierId ? dossiers.some((d) => d.parent_id === dossierId) : false;
 
-  const { data: documents } = dossierId && !hasSubs
-    ? await supabase
-        .from('documents')
-        .select('id, nom, type, taille, created_at')
-        .eq('copropriete_id', selectedCoproId ?? 'none')
-        .eq('dossier_id', dossierId)
-        .order('created_at', { ascending: false })
-    : { data: null };
+  const documents = dossierId && !hasSubs ? dossierDocuments : null;
 
   const breadcrumb = dossierId ? buildBreadcrumb(dossiers, dossierId) : [];
   const totalItems = visibleDossiers.length + (documents?.length ?? 0);

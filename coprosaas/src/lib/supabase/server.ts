@@ -37,13 +37,28 @@ export const createClient = cache(async () => {
   );
 });
 
+export type AuthUser = {
+  id: string;
+  email: string | undefined;
+  user_metadata: Record<string, unknown>;
+};
+
 /**
- * Retourne l'utilisateur authentifié courant.
- * Wrappé avec React cache() : layout + toutes les pages partagent UN SEUL appel
- * auth.getUser() (réseau) par request, évitant les aller-retours redondants.
+ * Retourne l'utilisateur authentifié courant (lecture seule).
+ * Wrappé avec React cache() : layout + pages partagent un seul calcul par request.
+ * getClaims() vérifie le JWT localement (clés asymétriques) sans appel réseau ; un compte
+ * suspendu garde donc l'accès en lecture jusqu'à expiration du jeton. Les actions
+ * sensibles (écritures, API) continuent d'utiliser auth.getUser().
  */
-export const getAuthUser = cache(async () => {
+export const getAuthUser = cache(async (): Promise<AuthUser | null> => {
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  return user;
+  const { data, error } = await supabase.auth.getClaims();
+  const claims = data?.claims;
+  if (error || !claims?.sub) return null;
+
+  return {
+    id: claims.sub,
+    email: claims.email,
+    user_metadata: (claims.user_metadata ?? {}) as Record<string, unknown>,
+  };
 });
