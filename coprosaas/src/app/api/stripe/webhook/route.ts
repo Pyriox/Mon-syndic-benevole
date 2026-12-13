@@ -192,6 +192,7 @@ async function updateCoproSubscription(coproId: string, data: {
   plan?: 'actif' | 'inactif' | 'passe_du' | 'essai' | 'resilie';
   plan_period_end?: string | null;
   plan_cancel_at_period_end?: boolean;
+  trial_used?: boolean;
 }) {
   const supabase = createAdminClient();
   const update: Record<string, unknown> = {
@@ -201,6 +202,7 @@ async function updateCoproSubscription(coproId: string, data: {
     plan_period_end:        data.plan_period_end,
     plan_cancel_at_period_end: data.plan_cancel_at_period_end ?? false,
   };
+  if (data.trial_used) update.trial_used = true;
   // N'écraser stripe_customer_id que si explicitement fourni
   if (data.stripe_customer_id !== undefined) {
     update.stripe_customer_id = data.stripe_customer_id;
@@ -270,6 +272,7 @@ export async function POST(req: NextRequest) {
           plan_id: subscriptionSnapshot?.planId ?? session.metadata?.plan_id ?? null,
           plan: subPlan,
           plan_period_end: periodEnd,
+          trial_used: true,
         });
         await syncCoproAddons(coproId, subscriptionSnapshot);
 
@@ -288,11 +291,10 @@ export async function POST(req: NextRequest) {
           planId: subscriptionSnapshot?.planId ?? session.metadata?.plan_id ?? null,
         });
 
-        // Marquer l'essai comme utilisé + envoyer email de confirmation
+        // Envoyer l'email de confirmation
         const userId = session.metadata?.supabase_user_id;
         if (userId) {
           const adminClient = createAdminClient();
-          await adminClient.from('profiles').update({ trial_used: true }).eq('id', userId);
 
           // Email de confirmation souscription
           try {

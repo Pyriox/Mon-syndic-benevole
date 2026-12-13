@@ -30,6 +30,7 @@ export type CoproInfo = {
   syndic_id: string;
   plan: string | null;
   plan_id: string | null;
+  trial_used?: boolean | null;
 };
 
 export interface CoproAccess {
@@ -54,14 +55,14 @@ async function resolveFirstAccessibleCopro({
   const [{ data: firstSyndic }, { data: firstCopro }, { data: firstCoproByEmail }] = await Promise.all([
     admin
       .from('coproprietes')
-      .select('id, nom, syndic_id, plan, plan_id')
+      .select('id, nom, syndic_id, plan, plan_id, trial_used')
       .eq('syndic_id', userId)
       .order('nom')
       .limit(1)
       .maybeSingle(),
     admin
       .from('coproprietaires')
-      .select('coproprietes(id, nom, syndic_id, plan, plan_id)')
+      .select('coproprietes(id, nom, syndic_id, plan, plan_id, trial_used)')
       .eq('user_id', userId)
       .order('copropriete_id')
       .limit(1)
@@ -69,7 +70,7 @@ async function resolveFirstAccessibleCopro({
     normalizedEmail
       ? admin
           .from('coproprietaires')
-          .select('coproprietes(id, nom, syndic_id, plan, plan_id)')
+          .select('coproprietes(id, nom, syndic_id, plan, plan_id, trial_used)')
           .eq('email', normalizedEmail)
           .is('user_id', null)
           .order('copropriete_id')
@@ -104,11 +105,6 @@ export const requireCoproAccess = cache(async function requireCoproAccess(allowe
   if (!user) redirect('/login');
 
   const admin = createAdminClient();
-  const trialUsedPromise = admin
-    .from('profiles')
-    .select('trial_used')
-    .eq('id', user.id)
-    .maybeSingle();
   const cookieStore = await cookies();
   const selectedCoproId = cookieStore.get('selected_copro_id')?.value ?? null;
   const preferredViewMode = normalizeDashboardViewMode(cookieStore.get('dashboard_view_mode')?.value ?? null);
@@ -117,16 +113,13 @@ export const requireCoproAccess = cache(async function requireCoproAccess(allowe
   // Pas de cookie : fallback sur la première copropriété accessible
   // (même logique que le layout — évite une vue vide avant que CoproSelector pose le cookie)
   if (!selectedCoproId) {
-    const [{ data: profile }, fallbackAccess] = await Promise.all([
-      trialUsedPromise,
-      resolveFirstAccessibleCopro({
-        admin,
-        userId: user.id,
-        normalizedEmail,
-        preferredViewMode,
-      }),
-    ]);
-    const trialUsed = profile?.trial_used === true;
+    const fallbackAccess = await resolveFirstAccessibleCopro({
+      admin,
+      userId: user.id,
+      normalizedEmail,
+      preferredViewMode,
+    });
+    const trialUsed = fallbackAccess.copro?.trial_used === true;
 
     if (fallbackAccess.role && allowedRoles && !allowedRoles.includes(fallbackAccess.role)) {
       redirect('/dashboard');
@@ -137,31 +130,29 @@ export const requireCoproAccess = cache(async function requireCoproAccess(allowe
   }
 
   // Cookie présent : utilise le client admin pour bypasser la RLS sur coproprietes
-  const [{ data: asSyndic }, { data: asCopro }, { data: asCoproByEmail }, { data: profile }] = await Promise.all([
+  const [{ data: asSyndic }, { data: asCopro }, { data: asCoproByEmail }] = await Promise.all([
     admin
       .from('coproprietes')
-      .select('id, nom, syndic_id, plan, plan_id')
+      .select('id, nom, syndic_id, plan, plan_id, trial_used')
       .eq('id', selectedCoproId)
       .eq('syndic_id', user.id)
       .maybeSingle(),
     admin
       .from('coproprietaires')
-      .select('coproprietes(id, nom, syndic_id, plan, plan_id)')
+      .select('coproprietes(id, nom, syndic_id, plan, plan_id, trial_used)')
       .eq('copropriete_id', selectedCoproId)
       .eq('user_id', user.id)
       .maybeSingle(),
     normalizedEmail
       ? admin
           .from('coproprietaires')
-          .select('coproprietes(id, nom, syndic_id, plan, plan_id)')
+          .select('coproprietes(id, nom, syndic_id, plan, plan_id, trial_used)')
           .eq('copropriete_id', selectedCoproId)
           .eq('email', normalizedEmail)
           .is('user_id', null)
           .maybeSingle()
       : Promise.resolve({ data: null }),
-    trialUsedPromise,
   ]);
-  const trialUsed = profile?.trial_used === true;
 
   const coproRelation = asCopro?.coproprietes ?? asCoproByEmail?.coproprietes ?? null;
   const coproData = (Array.isArray(coproRelation) ? coproRelation[0] : coproRelation) as CoproInfo | null;
@@ -174,12 +165,12 @@ export const requireCoproAccess = cache(async function requireCoproAccess(allowe
 
   if (resolvedRole === 'syndic' && asSyndic) {
     if (allowedRoles && !allowedRoles.includes('syndic')) redirect('/dashboard');
-    return { user, trialUsed, selectedCoproId: asSyndic.id, role: 'syndic', copro: asSyndic };
+    return { user, trialUsed: asSyndic.trial_used === true, selectedCoproId: asSyndic.id, role: 'syndic', copro: asSyndic };
   }
 
   if (resolvedRole === 'copropriétaire' && coproData) {
     if (allowedRoles && !allowedRoles.includes('copropriétaire')) redirect('/dashboard');
-    return { user, trialUsed, selectedCoproId: coproData.id, role: 'copropriétaire', copro: coproData };
+    return { user, trialUsed: coproData.trial_used === true, selectedCoproId: coproData.id, role: 'copropriétaire', copro: coproData };
   }
 
   const fallbackAccess = await resolveFirstAccessibleCopro({
@@ -191,10 +182,10 @@ export const requireCoproAccess = cache(async function requireCoproAccess(allowe
 
   if (fallbackAccess.role) {
     if (allowedRoles && !allowedRoles.includes(fallbackAccess.role)) redirect('/dashboard');
-    return { user, trialUsed, ...fallbackAccess };
+    return { user, trialUsed: fallbackAccess.copro?.trial_used === true, ...fallbackAccess };
   }
 
   // Cookie présent mais aucun accès
   if (allowedRoles) redirect('/dashboard');
-  return { user, trialUsed, selectedCoproId: null, role: null, copro: null };
+  return { user, trialUsed: false, selectedCoproId: null, role: null, copro: null };
 });

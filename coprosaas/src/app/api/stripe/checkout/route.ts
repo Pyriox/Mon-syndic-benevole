@@ -42,7 +42,7 @@ export async function POST(req: NextRequest) {
     // Vérifier que la copropriété appartient bien à cet utilisateur
     const { data: copro, error: coproError } = await supabase
       .from('coproprietes')
-      .select('id, nom, stripe_customer_id, stripe_subscription_id')
+      .select('id, nom, stripe_customer_id, stripe_subscription_id, trial_used')
       .eq('id', coproprieteid)
       .eq('syndic_id', user.id)
       .single();
@@ -56,14 +56,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Cette copropriété possède déjà un abonnement. Utilisez le portail pour le modifier.' }, { status: 409 });
     }
 
-    // Vérifier si l'utilisateur a déjà bénéficié d'un essai gratuit
-    const adminForProfile = createAdminClient();
-    const { data: profile } = await adminForProfile
-      .from('profiles')
-      .select('trial_used')
-      .eq('id', user.id)
-      .maybeSingle();
-    const trialAlreadyUsed = profile?.trial_used === true;
+    // L'essai gratuit est accordé une fois par copropriété
+    const trialAlreadyUsed = copro.trial_used === true;
 
     const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://www.mon-syndic-benevole.fr';
 
@@ -153,7 +147,7 @@ export async function POST(req: NextRequest) {
         },
       },
       subscription_data: {
-        // Pas d'essai si l'utilisateur en a déjà bénéficié (anti-abus recréation de copropriété)
+        // Pas d'essai si cette copropriété en a déjà bénéficié (réabonnement après résiliation)
         ...(trialAlreadyUsed ? {} : { trial_period_days: 14 }),
         metadata: {
           supabase_user_id: user.id,

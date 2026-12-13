@@ -60,10 +60,10 @@ export default async function CopropriétéDetailPage({ params, searchParams }: 
   const user = await getAuthUser();
   if (!user) redirect('/login');
 
-  const [{ data: copro }, { data: lots }, { data: coproprietaires }, { data: profile }] = await Promise.all([
+  const [{ data: copro }, { data: lots }, { data: coproprietaires }] = await Promise.all([
     supabase
       .from('coproprietes')
-      .select('id, nom, adresse, code_postal, ville, created_at, plan, plan_id')
+      .select('id, nom, adresse, code_postal, ville, created_at, plan, plan_id, trial_used')
       .eq('id', id)
       .eq('syndic_id', user.id)
       .single(),
@@ -76,11 +76,6 @@ export default async function CopropriétéDetailPage({ params, searchParams }: 
       .from('coproprietaires')
       .select('id, nom, prenom, raison_sociale, user_id')
       .eq('copropriete_id', id),
-    supabase
-      .from('profiles')
-      .select('trial_used')
-      .eq('id', user.id)
-      .single(),
   ]);
 
   if (!copro) notFound();
@@ -101,7 +96,7 @@ export default async function CopropriétéDetailPage({ params, searchParams }: 
   ).size;
 
   const canWrite = isSubscribed(copro.plan);
-  const trialUsed = profile?.trial_used === true;
+  const trialUsed = copro.trial_used === true;
 
   return (
     <div className="space-y-6">

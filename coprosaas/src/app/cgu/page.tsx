@@ -112,7 +112,7 @@ export default function CguPage() {
             à J‑7, J‑3 et J‑1 avant l{"’"}échéance.
           </p>
           <p>
-            La période d{"'"}essai est accordée une seule fois par utilisateur. Toute tentative de
+            La période d{"'"}essai est accordée une seule fois par copropriété. Toute tentative de
             contournement (comptes multiples, etc.) peut entraîner la suspension du compte.
           </p>
         </Section>
