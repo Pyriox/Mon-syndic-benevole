@@ -26,7 +26,7 @@ export const EVIDENCE_EMAIL_TYPES = [
   'appel_de_fonds_rappel_impaye',
 ] as const;
 
-export type ErasureReason = 'user_request' | 'dormant_account' | 'unverified_account';
+export type ErasureReason = 'user_request' | 'admin_deletion' | 'dormant_account' | 'unverified_account';
 
 export type ErasureResult = { ok: boolean; errors: string[] };
 

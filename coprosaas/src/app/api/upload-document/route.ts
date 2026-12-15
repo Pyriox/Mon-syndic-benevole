@@ -8,7 +8,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { logEventForEmail } from '@/lib/actions/log-user-event';
+import { logEventForEmail } from '@/lib/user-event-log';
 import { isSubscribed } from '@/lib/subscription';
 import { rateLimit, getClientIp } from '@/lib/rate-limit';
 import { hasMagicBytes } from '@/lib/utils-file';

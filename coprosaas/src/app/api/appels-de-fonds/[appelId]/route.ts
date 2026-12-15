@@ -7,7 +7,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { applyCoproprietaireBalanceDelta } from '@/lib/coproprietaire-balance';
-import { logEventForEmail } from '@/lib/actions/log-user-event';
+import { logEventForEmail } from '@/lib/user-event-log';
 
 export async function DELETE(
   _req: NextRequest,

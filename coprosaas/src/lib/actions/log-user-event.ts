@@ -1,121 +1,109 @@
 'use server';
 
-import { createAdminClient } from '@/lib/supabase/admin';
+import { headers } from 'next/headers';
 import { createClient } from '@/lib/supabase/server';
+import { createAdminClient } from '@/lib/supabase/admin';
+import { rateLimit } from '@/lib/rate-limit';
+import { RETAINED_BILLING_EVENT_TYPES } from '@/lib/erase-user-data';
+import { insertUserEvent, type LogUserEventInput } from '@/lib/user-event-log';
 
-export type EventSeverity = 'info' | 'warning' | 'error';
+// Ce fichier expose des Server Actions appelables depuis le navigateur : ne jamais
+// y ajouter de helper acceptant une identité (e-mail, admin) fournie par le client.
+// Les helpers serveur (logEventForEmail, logAdminAction) vivent dans '@/lib/user-event-log'.
 
-/**
- * Format canonique d'un événement interne.
- *
- * ── Règles de normalisation ────────────────────────────────────
- * - `eventType`  : identifiant snake_case unique par action métier
- * - `label`      : description humaine courte (affiché dans l'admin)
- * - `metadata`   : conteneur JSONB flexible pour toute donnée structurée
- *                  → ajouter toute nouvelle donnée ici, pas en colonne
- * - `sessionId`  : UUID de la session d'utilisation (optionnel, côté client)
- * - `severity`   : 'info' par défaut, 'warning'/'error' pour les alertes
- */
-export type LogUserEventInput = {
-  eventType: string;
-  label?: string;
-  severity?: EventSeverity;
-  metadata?: Record<string, unknown>;
-  userId?: string | null;
-  /** Copropriété associée à l'événement (pour les événements d'activité). */
-  coproprieteId?: string | null;
-  /** Session d'utilisation interne. Disponible via getCurrentSessionId() (client uniquement). */
-  sessionId?: string | null;
-};
+const RESERVED_EVENT_TYPES = new Set<string>([
+  ...RETAINED_BILLING_EVENT_TYPES,
+  'account_confirmed',
+  'account_erased',
+  'user_registered',
+]);
 
+function isReservedEventType(eventType: string): boolean {
+  const normalized = eventType.trim();
+  return RESERVED_EVENT_TYPES.has(normalized) || normalized.startsWith('admin_');
+}
+
+/** Journalise un événement pour l'utilisateur connecté (identité lue depuis la session). */
 export async function logCurrentUserEvent({
   eventType,
   label = '',
   severity = 'info',
   metadata,
-  userId,
   coproprieteId,
   sessionId,
-}: LogUserEventInput): Promise<void> {
+}: Omit<LogUserEventInput, 'userId'>): Promise<void> {
   try {
+    if (typeof eventType !== 'string' || isReservedEventType(eventType)) return;
+
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
+    if (!user?.email) return;
 
-    const email = user?.email?.trim().toLowerCase();
-    if (!email || !eventType.trim()) return;
+    const { scope: _scope, ...safeMetadata } = metadata ?? {};
+    void _scope;
 
-    const admin = createAdminClient();
-    await admin.from('user_events').insert({
-      user_id: userId ?? user?.id ?? null,
-      user_email: email,
-      event_type: eventType.trim(),
-      label: label.trim(),
+    await insertUserEvent({
+      email: user.email,
+      eventType,
+      label,
       severity,
-      metadata: metadata ?? null,
-      copropriete_id: coproprieteId ?? null,
-      session_id: sessionId ?? null,
+      metadata: metadata ? safeMetadata : null,
+      userId: user.id,
+      coproprieteId: coproprieteId ?? null,
+      sessionId: sessionId ?? null,
     });
   } catch {
     // Journal non bloquant
   }
 }
 
-/** Variante sans contexte auth (pour les routes API qui ont déjà l'email). */
-export async function logEventForEmail({
-  email,
-  eventType,
-  label = '',
-  severity = 'info',
-  metadata,
-  userId,
-  coproprieteId,
-  sessionId,
-}: LogUserEventInput & { email: string }): Promise<void> {
-  try {
-    const normalizedEmail = email.trim().toLowerCase();
-    if (!normalizedEmail || !eventType.trim()) return;
-    const admin = createAdminClient();
-    await admin.from('user_events').insert({
-      user_id: userId ?? null,
-      user_email: normalizedEmail,
-      event_type: eventType.trim(),
-      label: label.trim(),
-      severity,
-      metadata: metadata ?? null,
-      copropriete_id: coproprieteId ?? null,
-      session_id: sessionId ?? null,
-    });
-  } catch {
-    // Journal non bloquant
-  }
-}
+const AUTH_ATTEMPT_EVENTS = {
+  login_failed: { label: 'Échec de connexion (identifiants invalides)', severity: 'warning' },
+  email_confirmation_resent: { label: 'Email de confirmation renvoyé', severity: 'info' },
+  user_registered: { label: 'Inscription du compte', severity: 'info' },
+} as const;
 
-/** Variante dédiée aux actions admin sensibles. */
-export async function logAdminAction({
-  adminEmail,
-  eventType,
-  label = '',
-  severity = 'info',
-  metadata,
-  userId,
-  sessionId,
-}: LogUserEventInput & { adminEmail: string }): Promise<void> {
-  try {
-    const normalizedEmail = adminEmail.trim().toLowerCase();
-    if (!normalizedEmail || !eventType.trim()) return;
+const REGISTRATION_EVENT_MAX_AGE_MS = 15 * 60_000;
 
-    const admin = createAdminClient();
-    await admin.from('user_events').insert({
-      user_id: userId ?? null,
-      user_email: normalizedEmail,
-      event_type: eventType.trim(),
-      label: label.trim(),
-      severity,
-      metadata: {
-        scope: 'admin',
-        ...(metadata ?? {}),
-      },
-      session_id: sessionId ?? null,
+/**
+ * Événements émis avant authentification (échec de login, renvoi de confirmation,
+ * inscription). Liste blanche stricte et limitation de débit : l'appelant est anonyme.
+ * Une inscription n'est journalisée que pour un compte réellement créé il y a moins de 15 min.
+ */
+export async function logAuthAttemptEvent({ email, kind, userId }: {
+  email: string;
+  kind: keyof typeof AUTH_ATTEMPT_EVENTS;
+  userId?: string | null;
+}): Promise<void> {
+  try {
+    const definition = AUTH_ATTEMPT_EVENTS[kind];
+    const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+    if (!definition || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail) || normalizedEmail.length > 254) return;
+
+    const requestHeaders = await headers();
+    const ip = requestHeaders.get('x-forwarded-for')?.split(',')[0]?.trim() ?? requestHeaders.get('x-real-ip') ?? 'unknown';
+    if (!await rateLimit(`auth-attempt-event:${ip}`, 20, 10 * 60_000)) return;
+    if (!await rateLimit(`auth-attempt-event:${kind}:${normalizedEmail}`, 5, 10 * 60_000)) return;
+
+    let verifiedUserId: string | null = null;
+    if (kind === 'user_registered') {
+      if (typeof userId !== 'string' || !userId) return;
+      const { data } = await createAdminClient().auth.admin.getUserById(userId);
+      const authUser = data?.user;
+      const createdAt = authUser?.created_at ? new Date(authUser.created_at).getTime() : 0;
+      if (!authUser || authUser.email?.toLowerCase() !== normalizedEmail || Date.now() - createdAt > REGISTRATION_EVENT_MAX_AGE_MS) return;
+      verifiedUserId = authUser.id;
+    }
+
+    await insertUserEvent({
+      email: normalizedEmail,
+      eventType: kind,
+      label: definition.label,
+      severity: definition.severity,
+      metadata: null,
+      userId: verifiedUserId,
+      coproprieteId: null,
+      sessionId: null,
     });
   } catch {
     // Journal non bloquant

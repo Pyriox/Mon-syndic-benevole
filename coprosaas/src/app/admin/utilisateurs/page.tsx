@@ -20,6 +20,7 @@ import { formatRelativeDayLabel } from '@/lib/admin-date';
 import { appendAdminFrom, buildAdminListHref } from '@/lib/admin-list-params';
 import { formatAdminDate } from '@/lib/admin-format';
 import { listAllAdminAuthUsers } from '@/lib/admin-auth-users';
+import { selectAll } from '@/lib/admin-query';
 import { RoleBadge } from '../AdminBadges';
 
 type LinkedCopro = {
@@ -65,13 +66,14 @@ export default async function AdminUtilisateursPage({
     sort?: string;
     order?: string;
     page?: string;
+    notice?: string;
   }>;
 }) {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user || !(await isAdminUser(user.id, supabase))) redirect('/dashboard');
 
-  const { q, role, verified, sort, order, page } = await searchParams;
+  const { q, role, verified, sort, order, page, notice } = await searchParams;
   const query = q?.trim().toLowerCase() ?? '';
   const roleFilter = role === 'admin' || role === 'syndic' || role === 'membre' ? role : 'all';
   const verifiedFilter = verified === 'yes' || verified === 'no' ? verified : 'all';
@@ -94,13 +96,20 @@ export default async function AdminUtilisateursPage({
     { data: sessionsData },
   ] = await Promise.all([
     listAllAdminAuthUsers(admin),
-    admin.from('coproprietes').select('id, nom, syndic_id, plan, plan_id'),
+    selectAll<{ id: string; nom: string; syndic_id: string | null; plan: string | null; plan_id: string | null }>((from, to) =>
+      admin.from('coproprietes').select('id, nom, syndic_id, plan, plan_id').order('id').range(from, to)),
     admin.from('admin_users').select('user_id'),
-    admin.from('coproprietaires').select('email, user_id, copropriete_id'),
-    admin.from('support_tickets').select('user_email, status'),
-    admin.from('profiles').select('id, last_active_at, suspended_at'),
-    // Dernière activité par user_id depuis les sessions heartbeat
-    admin.from('user_sessions').select('user_id, last_activity_at').order('last_activity_at', { ascending: false }),
+    selectAll<{ email: string | null; user_id: string | null; copropriete_id: string }>((from, to) =>
+      admin.from('coproprietaires').select('email, user_id, copropriete_id').order('id').range(from, to)),
+    selectAll<{ user_email: string | null; status: string }>((from, to) =>
+      admin.from('support_tickets').select('user_email, status').order('id').range(from, to)),
+    selectAll<{ id: string; last_active_at: string | null; suspended_at: string | null }>((from, to) =>
+      admin.from('profiles').select('id, last_active_at, suspended_at').order('id').range(from, to)),
+    // Dernière activité par user_id depuis les sessions heartbeat (fenêtre 90 jours, repli sur profiles au-delà)
+    selectAll<{ user_id: string; last_activity_at: string }>((from, to) =>
+      admin.from('user_sessions').select('user_id, last_activity_at')
+        .gte('last_activity_at', new Date(Date.now() - 90 * 86400000).toISOString())
+        .order('last_activity_at', { ascending: false }).order('id').range(from, to)),
   ]);
 
   const adminUserIds = new Set((adminRows ?? []).map((r) => r.user_id as string));
@@ -186,7 +195,7 @@ export default async function AdminUtilisateursPage({
     return Math.floor((Date.now() - new Date(activityRef).getTime()) / 86400000) >= 30;
   }).length;
   const ticketUserCount = Object.keys(ticketCount).length;
-  const hasActiveFilters = Boolean(query) || roleFilter !== 'all' || verifiedFilter !== 'all' || sortBy !== 'created' || sortOrder !== 'desc';
+  const hasActiveFilters = Boolean(query) || roleFilter !== 'all' || verifiedFilter !== 'all' || sortBy !== 'last_active' || sortOrder !== 'desc';
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const coprosTyped = (coproprietes ?? []) as any[];
@@ -245,7 +254,7 @@ export default async function AdminUtilisateursPage({
     {
       role: 'all',
       verified: 'all',
-      sort: 'created',
+      sort: 'last_active',
       order: 'desc',
       page: '1',
     },
@@ -273,6 +282,13 @@ export default async function AdminUtilisateursPage({
         </div>
         <Suspense><AdminSearch placeholder="Rechercher par email ou nom…" defaultValue={q ?? ''} /></Suspense>
       </div>
+
+      {notice === 'erasure_incomplete' && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          Compte supprimé, mais l’effacement des données personnelles liées (journaux, e-mails, tickets) est incomplet.
+          Consultez les logs serveur (« Effacement incomplet ») et relancez l’effacement manuellement.
+        </div>
+      )}
 
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 text-xs">
         <div className="flex items-center gap-1.5 flex-wrap">

@@ -9,7 +9,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { isAdminUser } from '@/lib/admin-config';
 import { findAdminAuthUserByEmail } from '@/lib/admin-auth-users';
 import { getClientIp, rateLimit } from '@/lib/rate-limit';
-import { logAdminAction } from '@/lib/actions/log-user-event';
+import { logAdminAction } from '@/lib/user-event-log';
 
 export async function POST(request: NextRequest) {
   const supabase = await createClient();
@@ -19,8 +19,13 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Non autorisé' }, { status: 403 });
   }
 
-  const body = await request.json() as { email?: string };
-  const normalizedEmail = body.email?.trim().toLowerCase();
+  let body: { email?: string };
+  try {
+    body = await request.json() as { email?: string };
+  } catch {
+    return NextResponse.json({ error: 'Requête invalide' }, { status: 400 });
+  }
+  const normalizedEmail = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
 
   if (!normalizedEmail) {
     return NextResponse.json({ error: 'Email invalide' }, { status: 400 });
@@ -33,7 +38,11 @@ export async function POST(request: NextRequest) {
 
   // Empêcher l'impersonation d'un autre administrateur
   const targetUser = await findAdminAuthUserByEmail(admin, normalizedEmail);
-  if (targetUser?.id && await isAdminUser(targetUser.id, admin)) {
+  // generateLink créerait un compte pour une adresse inconnue : on refuse.
+  if (!targetUser) {
+    return NextResponse.json({ error: 'Aucun compte pour cet e-mail' }, { status: 404 });
+  }
+  if (await isAdminUser(targetUser.id, admin)) {
     return NextResponse.json({ error: 'Email invalide ou protégé' }, { status: 400 });
   }
 

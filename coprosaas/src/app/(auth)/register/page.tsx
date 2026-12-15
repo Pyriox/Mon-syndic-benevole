@@ -44,13 +44,8 @@ async function trackRegisterSuccess(params: { role: string; method: string }) {
 }
 
 async function logRegisteredEmailEvent(payload: { email: string; userId: string | null }) {
-  const { logEventForEmail } = await import('@/lib/actions/log-user-event');
-  return logEventForEmail({
-    email: payload.email,
-    eventType: 'user_registered',
-    label: 'Inscription du compte',
-    userId: payload.userId,
-  });
+  const { logAuthAttemptEvent } = await import('@/lib/actions/log-user-event');
+  return logAuthAttemptEvent({ email: payload.email, kind: 'user_registered', userId: payload.userId });
 }
 
 // ---- Formulaire (utilise useSearchParams → doit être dans Suspense) ----

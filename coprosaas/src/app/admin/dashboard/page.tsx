@@ -18,6 +18,7 @@ import {
 import { isAdminUser } from '@/lib/admin-config';
 import { getSupportAttentionSummary } from '@/lib/admin-support';
 import { listAllAdminAuthUsers } from '@/lib/admin-auth-users';
+import { selectAll } from '@/lib/admin-query';
 import { formatRelativeDayLabel } from '@/lib/admin-date';
 import { formatAdminCurrency } from '@/lib/admin-format';
 import { buildEstimatedRevenueMetrics, countActiveAddonCopros, summarizeStripeBilling } from '@/lib/admin-dashboard';
@@ -69,13 +70,14 @@ export default async function AdminDashboardPage() {
     admin.from('assemblees_generales').select('id', { count: 'exact', head: true }),
     admin.from('incidents').select('id', { count: 'exact', head: true }).in('statut', ['ouvert', 'en_cours']),
     admin.from('appels_de_fonds').select('id', { count: 'exact', head: true }),
-    admin.from('coproprietes').select('id, nom, plan, plan_id, stripe_customer_id, plan_period_end, created_at, syndic_id').order('created_at', { ascending: false }),
+    selectAll<{ id: string; nom: string; plan: string | null; plan_id: string | null; stripe_customer_id: string | null; plan_period_end: string | null; created_at: string; syndic_id: string | null }>((from, to) =>
+      admin.from('coproprietes').select('id, nom, plan, plan_id, stripe_customer_id, plan_period_end, created_at, syndic_id').order('created_at', { ascending: false }).order('id').range(from, to)),
     listAllAdminAuthUsers(admin),
     admin.from('invitations').select('id, email, statut, expires_at, created_at').order('created_at', { ascending: false }).limit(100),
     admin.from('support_tickets').select('id, user_name, user_email, subject, status, updated_at').in('status', ['ouvert', 'en_cours']).order('updated_at', { ascending: false }).limit(8),
-    admin.from('lots').select('copropriete_id'),
-    admin.from('coproprietaires').select('copropriete_id'),
-    admin.from('assemblees_generales').select('copropriete_id'),
+    selectAll<{ copropriete_id: string }>((from, to) => admin.from('lots').select('copropriete_id').order('id').range(from, to)),
+    selectAll<{ copropriete_id: string }>((from, to) => admin.from('coproprietaires').select('copropriete_id').order('id').range(from, to)),
+    selectAll<{ copropriete_id: string }>((from, to) => admin.from('assemblees_generales').select('copropriete_id').order('id').range(from, to)),
     admin.from('copro_addons').select('copropriete_id, addon_key, status, current_period_end, cancel_at_period_end').eq('addon_key', 'charges_speciales'),
     getSupportAttentionSummary(admin),
   ]);
@@ -91,18 +93,22 @@ export default async function AdminDashboardPage() {
   let stripeStatus: 'ok' | 'warning' = 'ok';
   let stripeStatusMessage = 'Stripe est synchronisé : les encaissements et renouvellements affichés sont à jour.';
   try {
+    // Fenêtres bornées + pagination automatique : sans elles, Stripe ne renvoie que 100 objets
+    // et les KPI annuels sont silencieusement tronqués.
+    const invoicesSince = Math.floor(new Date(today.getFullYear(), 0, 1).getTime() / 1000) - 7 * 86400;
+    const chargesSince = Math.floor(todayTs / 1000) - 30 * 86400;
     const [chargesList, invoicesList] = await Promise.all([
-      stripe.charges.list({ limit: 100 }),
-      stripe.invoices.list({ limit: 100, status: 'paid' }),
+      stripe.charges.list({ limit: 100, created: { gte: chargesSince } }).autoPagingToArray({ limit: 2000 }),
+      stripe.invoices.list({ limit: 100, status: 'paid', created: { gte: invoicesSince } }).autoPagingToArray({ limit: 5000 }),
     ]);
-    stripeCharges = chargesList.data.map((c) => ({
+    stripeCharges = chargesList.map((c) => ({
       id: c.id,
       amount: c.amount / 100,
       status: c.status,
       customerId: typeof c.customer === 'string' ? c.customer : null,
       created: c.created,
     }));
-    stripeInvoices = invoicesList.data.map((inv) => ({
+    stripeInvoices = invoicesList.map((inv) => ({
       id: inv.id,
       amount_paid: inv.amount_paid / 100,
       status: inv.status ?? 'paid',

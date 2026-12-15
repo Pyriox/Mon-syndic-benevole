@@ -11,7 +11,7 @@ import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { isAdminUser } from '@/lib/admin-config';
 import { findAdminAuthUserByEmail } from '@/lib/admin-auth-users';
-import { logAdminAction } from '@/lib/actions/log-user-event';
+import { logAdminAction } from '@/lib/user-event-log';
 
 async function checkAdmin() {
   const supabase = await createClient();
@@ -49,12 +49,14 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: `Aucun compte trouvé pour ${newEmail.trim()}` }, { status: 404 });
     }
 
-    const { error: updErr } = await admin
+    const { data: reassigned, error: updErr } = await admin
       .from('coproprietes')
       .update({ syndic_id: target.id })
-      .eq('id', coproId);
+      .eq('id', coproId)
+      .select('id');
 
     if (updErr) return NextResponse.json({ error: updErr.message }, { status: 500 });
+    if (!reassigned?.length) return NextResponse.json({ error: 'Copropriété introuvable' }, { status: 404 });
     void logAdminAction({
       adminEmail: requester.email ?? '',
       eventType: 'admin_syndic_reassigned',

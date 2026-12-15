@@ -6,7 +6,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { isSubscribed } from '@/lib/subscription';
 import { trackEmailDelivery } from '@/lib/email-delivery';
 import { pushNotification } from '@/lib/notification-center';
-import { logEventForEmail } from '@/lib/actions/log-user-event';
+import { logEventForEmail } from '@/lib/user-event-log';
 import { buildPvPdfDisplayName } from '@/lib/pdf-filenames';
 import { formatDate, getParisYear } from '@/lib/utils';
 import { buildPVPdfAttachment } from '@/lib/ag-email-pdf';

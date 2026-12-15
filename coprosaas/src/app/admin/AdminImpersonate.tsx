@@ -22,11 +22,18 @@ export default function AdminImpersonate({ email, iconOnly = false }: Props) {
     setLoading(true);
     setError('');
 
-    const response = await fetch('/api/admin/impersonate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email }),
-    });
+    let response: Response;
+    try {
+      response = await fetch('/api/admin/impersonate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email }),
+      });
+    } catch {
+      setLoading(false);
+      setError('Erreur réseau.');
+      return;
+    }
 
     setLoading(false);
     if (response.ok) {
@@ -35,7 +42,7 @@ export default function AdminImpersonate({ email, iconOnly = false }: Props) {
       return;
     }
 
-    const { error: apiError } = await response.json() as { error?: string };
+    const { error: apiError } = await response.json().catch(() => ({})) as { error?: string };
     setError(apiError ?? 'Impossible de générer le lien.');
   };
 

@@ -11,6 +11,7 @@ import {
 
 import AdminPagination from '../AdminPagination';
 import AdminEmailRetryButton from '../AdminEmailRetryButton';
+import { isRetryableEmailTemplate } from '@/lib/email-retry';
 import AdminSearch from '../AdminSearch';
 import AdminStatCard from '../AdminStatCard';
 import { isAdminUser } from '@/lib/admin-config';
@@ -362,7 +363,7 @@ export default async function AdminEmailsPage({
                 </div>
                 <div className="flex shrink-0 flex-col items-end gap-1.5">
                   <span className="text-xs text-gray-500">{formatDateTime(row.created_at)}</span>
-                  {row.status === 'failed' && <AdminEmailRetryButton deliveryId={row.id} />}
+                  {row.status === 'failed' && isRetryableEmailTemplate(row.template_key) && <AdminEmailRetryButton deliveryId={row.id} />}
                 </div>
               </div>
             ))}

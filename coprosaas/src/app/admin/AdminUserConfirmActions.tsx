@@ -18,18 +18,31 @@ export default function AdminUserConfirmActions({ userId, userEmail }: Props) {
   const [forceDone, setForceDone] = useState(false);
   const [welcomeLoading, setWelcomeLoading] = useState(false);
   const [welcomeDone, setWelcomeDone] = useState(false);
-  const [welcomeError, setWelcomeError] = useState('');
+  const [error, setError] = useState('');
+
+  // Retourne true si l'API a répondu OK ; sinon renseigne le message d'erreur.
+  const postUserAction = async (body: Record<string, unknown>): Promise<boolean> => {
+    setError('');
+    try {
+      const res = await fetch('/api/admin/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (res.ok) return true;
+      const data = await res.json().catch(() => ({})) as { error?: string };
+      setError(data.error ?? 'Erreur inconnue');
+    } catch {
+      setError('Erreur réseau');
+    }
+    return false;
+  };
 
   const handleResend = async () => {
     if (resendLoading) return;
     setResendLoading(true);
     try {
-      await fetch('/api/admin/users', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'resend_confirmation', email: userEmail }),
-      });
-      setResendDone(true);
+      if (await postUserAction({ action: 'resend_confirmation', email: userEmail })) setResendDone(true);
     } finally {
       setResendLoading(false);
     }
@@ -38,12 +51,7 @@ export default function AdminUserConfirmActions({ userId, userEmail }: Props) {
   const handleForceConfirm = async () => {
     setConfirmLoading(true);
     try {
-      await fetch('/api/admin/users', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'force_confirm', userId }),
-      });
-      setForceDone(true);
+      if (await postUserAction({ action: 'force_confirm', userId })) setForceDone(true);
     } finally {
       setConfirmLoading(false);
       setConfirmOpen(false);
@@ -53,19 +61,8 @@ export default function AdminUserConfirmActions({ userId, userEmail }: Props) {
   const handleResendWelcome = async () => {
     if (welcomeLoading) return;
     setWelcomeLoading(true);
-    setWelcomeError('');
     try {
-      const res = await fetch('/api/admin/users', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'resend_welcome', email: userEmail, userId }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({})) as { error?: string };
-        setWelcomeError(data.error ?? 'Erreur inconnue');
-      } else {
-        setWelcomeDone(true);
-      }
+      if (await postUserAction({ action: 'resend_welcome', email: userEmail, userId })) setWelcomeDone(true);
     } finally {
       setWelcomeLoading(false);
     }
@@ -108,7 +105,7 @@ export default function AdminUserConfirmActions({ userId, userEmail }: Props) {
         {welcomeLoading ? <Loader2 size={12} className="animate-spin" /> : <MailOpen size={12} />}
         {welcomeDone ? 'Bienvenue envoyé' : 'Renvoyer bienvenue'}
       </button>
-      {welcomeError && <span className="text-xs text-red-600">{welcomeError}</span>}
+      {error && <span className="text-xs text-red-600">{error}</span>}
 
       <AdminConfirmDialog
         isOpen={confirmOpen}

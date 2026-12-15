@@ -13,7 +13,7 @@ import Input from '@/components/ui/Input';
 import SiteLogo from '@/components/ui/SiteLogo';
 import { ArrowRight, MailCheck, Shield, Clock, MessageCircle, Loader2 } from 'lucide-react';
 import { trackAnonymousEvent, trackConsentAwareEvent } from '@/lib/gtag';
-import { logEventForEmail } from '@/lib/actions/log-user-event';
+import { logAuthAttemptEvent, logCurrentUserEvent } from '@/lib/actions/log-user-event';
 
 const REASSURANCES = [
   { icon: Shield,      text: 'Données sécurisées et hébergées en Europe' },
@@ -119,12 +119,7 @@ function LoginForm() {
       } else {
         setError('Email ou mot de passe incorrect. Vérifiez vos identifiants ou utilisez "Mot de passe oublié".');
         trackAnonymousEvent('login_error', { error: 'invalid_credentials' });
-        void logEventForEmail({
-          email: normalizedEmail,
-          eventType: 'login_failed',
-          severity: 'warning',
-          label: 'Échec de connexion (identifiants invalides)',
-        }).catch(() => undefined);
+        void logAuthAttemptEvent({ email: normalizedEmail, kind: 'login_failed' }).catch(() => undefined);
       }
       setLoading(false);
       return;
@@ -159,11 +154,9 @@ function LoginForm() {
       anonymousEvent: 'login_anonymous',
       params: { method: 'email' },
     });
-    void logEventForEmail({
-      email: normalizedEmail,
+    void logCurrentUserEvent({
       eventType: 'login_success',
       label: 'Connexion réussie',
-      userId: data.user.id,
     }).catch(() => undefined);
     setRedirecting(true);
     redirectToDashboard();
@@ -177,11 +170,7 @@ function LoginForm() {
     const { error: resendError } = await supabase.auth.resend({ type: 'signup', email: normalizedEmail });
     setResendLoading(false);
     if (!resendError) {
-      void logEventForEmail({
-        email: normalizedEmail,
-        eventType: 'email_confirmation_resent',
-        label: 'Email de confirmation renvoyé',
-      }).catch(() => undefined);
+      void logAuthAttemptEvent({ email: normalizedEmail, kind: 'email_confirmation_resent' }).catch(() => undefined);
     }
     setResendSent(true);
   };

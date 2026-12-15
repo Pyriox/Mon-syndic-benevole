@@ -5,7 +5,7 @@ import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 
 import { isAdminUser } from '@/lib/admin-config';
-import { logAdminAction } from '@/lib/actions/log-user-event';
+import { logAdminAction } from '@/lib/user-event-log';
 
 async function checkAdmin() {
   const supabase = await createClient();

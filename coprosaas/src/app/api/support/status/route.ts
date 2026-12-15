@@ -7,6 +7,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 
 import { isAdminUser } from '@/lib/admin-config';
+import { logAdminAction } from '@/lib/user-event-log';
 
 export async function PATCH(req: NextRequest) {
   const supabase = await createClient();
@@ -38,6 +39,13 @@ export async function PATCH(req: NextRequest) {
   if (error) {
     return NextResponse.json({ message: 'Erreur base de données' }, { status: 500 });
   }
+
+  void logAdminAction({
+    adminEmail: user.email ?? '',
+    eventType: 'admin_support_status_changed',
+    label: `Statut du ticket support modifié → ${status} — ${ticketId.trim()}`,
+    metadata: { ticketId: ticketId.trim(), status },
+  });
 
   return NextResponse.json({ message: 'Statut mis à jour' });
 }

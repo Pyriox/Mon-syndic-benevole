@@ -10,8 +10,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { isAdminUser } from '@/lib/admin-config';
-import { logAdminAction } from '@/lib/actions/log-user-event';
+import { logAdminAction } from '@/lib/user-event-log';
 import { eraseUserPersonalData } from '@/lib/erase-user-data';
+import { findAdminAuthUserByEmail } from '@/lib/admin-auth-users';
 
 async function checkAdmin() {
   const supabase = await createClient();
@@ -40,7 +41,7 @@ export async function DELETE(request: NextRequest) {
   const admin = createAdminClient();
 
   const [{ data: targetAdmin }, { count: adminCount }, { data: linkedCoproprietaires, error: linkedCoproprietairesError }] = await Promise.all([
-    admin.from('admin_users').select('user_id').eq('user_id', userId).maybeSingle(),
+    admin.from('admin_users').select('user_id, role').eq('user_id', userId).maybeSingle(),
     admin.from('admin_users').select('user_id', { count: 'exact', head: true }),
     admin.from('coproprietaires').select('id').eq('user_id', userId),
   ]);
@@ -54,6 +55,35 @@ export async function DELETE(request: NextRequest) {
   }
 
   const linkedCoproprietaireIds = (linkedCoproprietaires ?? []).map((row) => row.id as string);
+
+  // Résilier les abonnements Stripe des copropriétés gérées : sans cela, la facturation
+  // continuerait pour une copropriété devenue orpheline (syndic_id → NULL).
+  const { data: managedCopros, error: managedCoprosError } = await admin
+    .from('coproprietes')
+    .select('id, stripe_subscription_id')
+    .eq('syndic_id', userId)
+    .not('stripe_subscription_id', 'is', null);
+  if (managedCoprosError) {
+    return NextResponse.json({ error: managedCoprosError.message }, { status: 500 });
+  }
+  const subscriptionIds = [...new Set((managedCopros ?? []).map((row) => row.stripe_subscription_id as string))];
+  if (subscriptionIds.length > 0) {
+    const { getStripe } = await import('@/lib/stripe');
+    const stripeClient = getStripe();
+    for (const subscriptionId of subscriptionIds) {
+      try {
+        await stripeClient.subscriptions.cancel(subscriptionId);
+      } catch (err) {
+        const code = (err as { code?: string } | null)?.code;
+        if (code === 'resource_missing') continue; // déjà supprimé côté Stripe
+        console.error('[admin/users] Résiliation Stripe impossible', subscriptionId, err);
+        return NextResponse.json(
+          { error: `Résiliation de l’abonnement Stripe ${subscriptionId} impossible : le compte n’a pas été supprimé.` },
+          { status: 502 },
+        );
+      }
+    }
+  }
 
   // Délier les fiches coproprietaires avant suppression
   if (linkedCoproprietaireIds.length > 0) {
@@ -85,7 +115,7 @@ export async function DELETE(request: NextRequest) {
   const { error } = await admin.auth.admin.deleteUser(userId);
   if (error) {
     if (removedAdminRole) {
-      const { error: restoreAdminError } = await admin.from('admin_users').insert({ user_id: userId });
+      const { error: restoreAdminError } = await admin.from('admin_users').insert({ user_id: userId, role: targetAdmin?.role ?? 'super_admin' });
       if (restoreAdminError) {
         console.error('[admin/users] restore admin role error:', restoreAdminError.message);
       }
@@ -105,7 +135,7 @@ export async function DELETE(request: NextRequest) {
   }
 
   // Compte supprimé : effacer journaux, e-mails et tickets liés (RGPD art. 17)
-  const erasure = await eraseUserPersonalData(admin, { userId, email: targetEmail, reason: 'user_request' });
+  const erasure = await eraseUserPersonalData(admin, { userId, email: targetEmail, reason: 'admin_deletion' });
   if (!erasure.ok) {
     console.error('[admin/users] Effacement incomplet', userId, erasure.errors);
   }
@@ -202,6 +232,11 @@ export async function POST(request: NextRequest) {
     if (!email) return NextResponse.json({ error: 'email requis' }, { status: 400 });
     const normalizedEmail = email.trim().toLowerCase();
 
+    // generateLink créerait un compte pour une adresse inconnue : on refuse.
+    if (!await findAdminAuthUserByEmail(admin, normalizedEmail)) {
+      return NextResponse.json({ error: 'Aucun compte pour cet e-mail' }, { status: 404 });
+    }
+
     const { data: linkData, error: linkError } = await admin.auth.admin.generateLink({
       type: 'magiclink',
       email: normalizedEmail,
@@ -287,16 +322,53 @@ export async function POST(request: NextRequest) {
   // Envoyer un email de réinitialisation de mot de passe
   if (action === 'reset_password') {
     if (!email) return NextResponse.json({ error: 'email requis' }, { status: 400 });
-    const { error } = await admin.auth.admin.generateLink({
+    const normalizedEmail = email.trim().toLowerCase();
+
+    // generateLink ne fait que créer le lien : l'envoi est à notre charge.
+    const { data: linkData, error } = await admin.auth.admin.generateLink({
       type: 'recovery',
-      email,
+      email: normalizedEmail,
     });
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    if (error || !linkData?.properties) {
+      return NextResponse.json({ error: error?.message ?? 'Erreur génération lien' }, { status: 500 });
+    }
+
+    const { RESET_PASSWORD_SUBJECT, buildResetPasswordEmail } = await import('@/lib/emails/reset-password');
+    const { trackResendSendResult } = await import('@/lib/email-delivery');
+    const { Resend } = await import('resend');
+    const { getCanonicalSiteUrl } = await import('@/lib/site-url');
+
+    const props = linkData.properties as { hashed_token?: string; action_link: string };
+    const resetLink = props.hashed_token
+      ? `${getCanonicalSiteUrl()}/auth/confirm?token_hash=${encodeURIComponent(props.hashed_token)}&type=recovery`
+      : props.action_link;
+
+    const resendClient = new Resend(process.env.RESEND_API_KEY);
+    const FROM_ADDR = `Mon Syndic Bénévole <${process.env.EMAIL_FROM ?? 'noreply@mon-syndic-benevole.fr'}>`;
+    const result = await resendClient.emails.send({
+      from: FROM_ADDR,
+      to: normalizedEmail,
+      subject: RESET_PASSWORD_SUBJECT,
+      html: buildResetPasswordEmail(resetLink),
+    });
+
+    const tracked = await trackResendSendResult(result, {
+      templateKey: 'password_reset',
+      recipientEmail: normalizedEmail,
+      subject: RESET_PASSWORD_SUBJECT,
+      legalEventType: 'password_reset',
+      legalReference: normalizedEmail,
+      payload: { flow: 'admin_reset_password' },
+    });
+    if (!tracked.ok) {
+      return NextResponse.json({ error: tracked.errorMessage ?? 'Erreur envoi' }, { status: 500 });
+    }
+
     void logAdminAction({
       adminEmail: requester.email ?? '',
       eventType: 'admin_reset_password',
-      label: `Email de réinitialisation de mot de passe envoyé — ${email}`,
-      metadata: { targetEmail: email.toLowerCase() },
+      label: `Email de réinitialisation de mot de passe envoyé — ${normalizedEmail}`,
+      metadata: { targetEmail: normalizedEmail },
     });
     return NextResponse.json({ success: true });
   }
@@ -353,7 +425,7 @@ export async function POST(request: NextRequest) {
       });
       return NextResponse.json({ success: true, isAdmin: false });
     } else {
-      const { error } = await admin.from('admin_users').insert({ user_id: userId });
+      const { error } = await admin.from('admin_users').insert({ user_id: userId, role: 'super_admin' });
       if (error) return NextResponse.json({ error: error.message }, { status: 500 });
       void logAdminAction({
         adminEmail: requester.email ?? '',

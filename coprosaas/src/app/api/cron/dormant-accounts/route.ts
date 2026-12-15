@@ -151,12 +151,33 @@ export async function GET(req: NextRequest) {
 
   const candidateIds = candidateAuthUsers.map((u) => u.id);
 
-  // ── 4. Charger les profils correspondants ──────────────────────────────────────
-  const { data: profileRows } = await admin
-    .from('profiles')
-    .select('id, email, full_name, prenom, last_active_at, created_at')
-    .in('id', candidateIds);
+  // Les listes d'ids sont découpées : un .in() de plusieurs milliers d'UUID dépasse la taille d'URL
+  // admise par PostgREST. Toute erreur interrompt la section B : sans ces données, un compte actif
+  // ou sous abonnement pourrait être pris pour dormant puis supprimé.
+  const IN_CHUNK_SIZE = 100;
+  async function selectByIds<T>(
+    fetchChunk: (ids: string[]) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
+  ): Promise<{ rows: T[]; error: string | null }> {
+    const rows: T[] = [];
+    for (let i = 0; i < candidateIds.length; i += IN_CHUNK_SIZE) {
+      const { data, error } = await fetchChunk(candidateIds.slice(i, i + IN_CHUNK_SIZE));
+      if (error) return { rows, error: error.message };
+      rows.push(...(data ?? []));
+    }
+    return { rows, error: null };
+  }
 
+  // ── 4. Charger les profils correspondants ──────────────────────────────────────
+  const { rows: profileRows, error: profilesError } = await selectByIds((ids) =>
+    admin
+      .from('profiles')
+      .select('id, email, full_name, prenom, last_active_at, created_at')
+      .in('id', ids),
+  );
+  if (profilesError) {
+    console.error('[dormant-accounts] Lecture des profils impossible, section B ignorée:', profilesError);
+    return NextResponse.json({ ok: false, error: 'profiles_unavailable', unverified_deleted: unverifiedDeleted }, { status: 500 });
+  }
   type ProfileRow = {
     id: string;
     email: string | null;
@@ -169,14 +190,20 @@ export async function GET(req: NextRequest) {
   for (const p of (profileRows ?? []) as ProfileRow[]) profileMap.set(p.id, p);
 
   // ── 5. Récupérer les copropriétés actives/essai par syndic ────────────────────
-  const { data: activeCoproRows } = await admin
-    .from('coproprietes')
-    .select('syndic_id')
-    .in('syndic_id', candidateIds)
-    .in('plan', ['actif', 'essai']);
+  const { rows: activeCoproRows, error: activeCoproError } = await selectByIds((ids) =>
+    admin
+      .from('coproprietes')
+      .select('syndic_id')
+      .in('syndic_id', ids)
+      .in('plan', ['actif', 'essai']),
+  );
+  if (activeCoproError) {
+    console.error('[dormant-accounts] Lecture des copropriétés impossible, section B ignorée:', activeCoproError);
+    return NextResponse.json({ ok: false, error: 'coproprietes_unavailable', unverified_deleted: unverifiedDeleted }, { status: 500 });
+  }
 
   const activeSyndicIds = new Set(
-    (activeCoproRows ?? []).map((r: { syndic_id: string | null }) => r.syndic_id).filter(Boolean) as string[],
+    activeCoproRows.map((r: { syndic_id: string | null }) => r.syndic_id).filter(Boolean) as string[],
   );
 
   // ── 6. Calculer l'activité effective et classer les candidats ─────────────────

@@ -19,7 +19,7 @@ import { buildMilestoneAppelPublieSubject, buildMilestoneAppelPublieEmail } from
 import { isSubscribed } from '@/lib/subscription';
 import { trackEmailDelivery } from '@/lib/email-delivery';
 import { pushNotification } from '@/lib/notification-center';
-import { logEventForEmail } from '@/lib/actions/log-user-event';
+import { logEventForEmail } from '@/lib/user-event-log';
 
 const resend = new Resend(process.env.RESEND_API_KEY);
 const FROM = `Mon Syndic Bénévole <${process.env.EMAIL_FROM ?? 'noreply@mon-syndic-benevole.fr'}>`;

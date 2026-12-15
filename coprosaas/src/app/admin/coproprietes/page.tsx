@@ -19,6 +19,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { isAdminUser } from '@/lib/admin-config';
+import { selectAll } from '@/lib/admin-query';
 import { appendAdminFrom, buildAdminListHref } from '@/lib/admin-list-params';
 import { formatAdminCurrency, formatAdminDate } from '@/lib/admin-format';
 import { PlanBadge } from '../AdminBadges';
@@ -109,7 +110,8 @@ export default async function AdminCopropietesPage({
   const hasClientOnlyFilters = filterOrphaned || filterNoLots || filterNoMembers || filterRisk || !sortIsServerNative;
 
   const [{ data: coproStatsRows }, { data: adminRows }] = await Promise.all([
-    admin.from('coproprietes').select('id, nom, plan, plan_id, stripe_customer_id, plan_period_end'),
+    selectAll<Pick<CoproRow, 'id' | 'nom' | 'plan' | 'plan_id' | 'stripe_customer_id' | 'plan_period_end'>>((from, to) =>
+      admin.from('coproprietes').select('id, nom, plan, plan_id, stripe_customer_id, plan_period_end').order('id').range(from, to)),
     admin.from('admin_users').select('user_id'),
   ]);
 
@@ -132,8 +134,9 @@ export default async function AdminCopropietesPage({
   } else {
     const baseQuery = admin.from('coproprietes').select(baseSelect);
     const dataQuery = applyServerFilters(baseQuery);
-    const { data } = await dataQuery.order('created_at', { ascending: false });
-    coproprietes = (data ?? []) as CoproRow[];
+    const { data } = await selectAll<CoproRow>((from, to) =>
+      dataQuery.order('created_at', { ascending: false }).order('id').range(from, to));
+    coproprietes = data;
     serverTotalCount = coproprietes.length;
   }
 
@@ -166,18 +169,21 @@ export default async function AdminCopropietesPage({
     return qBuilder;
   };
 
+  const scopedRows = <T,>(table: string, columns: string) =>
+    selectAll<T>((from, to) => scopeByCoproId(admin.from(table).select(columns)).order('id').range(from, to));
+
   const [l, cp, ag, dep, inc] = await Promise.all([
-    scopeByCoproId(admin.from('lots').select('copropriete_id')),
-    scopeByCoproId(admin.from('coproprietaires').select('copropriete_id')),
-    scopeByCoproId(admin.from('assemblees_generales').select('copropriete_id')),
-    scopeByCoproId(admin.from('depenses').select('copropriete_id, montant')),
-    scopeByCoproId(admin.from('incidents').select('copropriete_id, statut')),
+    scopedRows<{ copropriete_id: string }>('lots', 'copropriete_id'),
+    scopedRows<{ copropriete_id: string }>('coproprietaires', 'copropriete_id'),
+    scopedRows<{ copropriete_id: string }>('assemblees_generales', 'copropriete_id'),
+    scopedRows<{ copropriete_id: string; montant: number }>('depenses', 'copropriete_id, montant'),
+    scopedRows<{ copropriete_id: string; statut: string }>('incidents', 'copropriete_id, statut'),
   ]);
-  lotsParCopro = l.data ?? [];
-  coproprietairesData = cp.data ?? [];
-  agParCopro = ag.data ?? [];
-  depParCopro = dep.data ?? [];
-  incidentsParCopro = inc.data ?? [];
+  lotsParCopro = l.data;
+  coproprietairesData = cp.data;
+  agParCopro = ag.data;
+  depParCopro = dep.data;
+  incidentsParCopro = inc.data;
 
   // ── Lookup maps (onglet coproprietes) ──
   const lotsCount: Record<string, number> = {};

@@ -27,6 +27,7 @@ import {
 import { isAdminUser } from '@/lib/admin-config';
 import { getGa4AdminAnalytics } from '@/lib/ga4-admin';
 import { formatRelativeDayLabel } from '@/lib/admin-date';
+import { selectAll } from '@/lib/admin-query';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import {
@@ -312,19 +313,22 @@ export default async function AdminAnalyticsPage() {
   ] = await Promise.all([
     getGa4AdminAnalytics(),
     // Acquisition events 30j
-    admin.from('user_events')
+    selectAll<UserEventRow>((from, to) => admin.from('user_events')
       .select('event_type, created_at, user_email, user_id')
       .in('event_type', ['user_registered', 'begin_checkout', 'trial_started', 'subscription_created'])
-      .gte('created_at', last30dIso),
+      .gte('created_at', last30dIso)
+      .order('created_at', { ascending: false }).order('id').range(from, to)),
     // Billing alerts 30j (payants + essais abandonnés)
-    admin.from('user_events')
+    selectAll<UserEventRow>((from, to) => admin.from('user_events')
       .select('event_type, created_at, user_email, user_id')
       .in('event_type', ['payment_failed', 'subscription_cancelled', 'trial_cancelled'])
-      .gte('created_at', last30dIso),
+      .gte('created_at', last30dIso)
+      .order('created_at', { ascending: false }).order('id').range(from, to)),
     // Copros créées 30j
-    admin.from('coproprietes')
+    selectAll<CoproActivityRow>((from, to) => admin.from('coproprietes')
       .select('created_at, syndic_id')
-      .gte('created_at', last30dIso),
+      .gte('created_at', last30dIso)
+      .order('created_at', { ascending: false }).order('id').range(from, to)),
     // Profils actifs 14j (pour tendances 7j vs 7j prec.) — limite réduite, total 30j via count
     admin.from('profiles')
       .select('id, last_active_at')
@@ -340,13 +344,14 @@ export default async function AdminAnalyticsPage() {
       .not('last_active_at', 'is', null)
       .gte('last_active_at', last30dIso),
     // Plan actif pour MRR
-    admin.from('coproprietes').select('plan_id, syndic_id').eq('plan', 'actif'),
+    selectAll<PlanDistributionRow>((from, to) => admin.from('coproprietes').select('plan_id, syndic_id').eq('plan', 'actif').order('id').range(from, to)),
     // Essais actifs
     admin.from('coproprietes').select('id', { count: 'exact', head: true }).eq('plan', 'essai'),
     // Sessions 7j
-    admin.from('user_sessions')
+    selectAll<SessionRow>((from, to) => admin.from('user_sessions')
       .select('started_at, ended_at, last_activity_at, user_id')
-      .gte('started_at', last7dIso),
+      .gte('started_at', last7dIso)
+      .order('id').range(from, to)),
     // Feed événements clés (conversions + alertes) — séparé des inscriptions
     admin.from('user_events')
       .select('event_type, created_at, user_email, user_id, label, severity')
@@ -360,13 +365,15 @@ export default async function AdminAnalyticsPage() {
       .order('created_at', { ascending: false })
       .limit(15),
     // All-time : emails ayant eu subscription_created (pour reclassifier les anciens subscription_cancelled)
-    admin.from('user_events')
+    selectAll<{ user_email: string | null }>((from, to) => admin.from('user_events')
       .select('user_email')
-      .eq('event_type', 'subscription_created'),
+      .eq('event_type', 'subscription_created')
+      .order('id').range(from, to)),
     // All-time : syndic_id de toutes les copropriétés (pour bloqués à l'onboarding exact)
-    admin.from('coproprietes')
+    selectAll<{ syndic_id: string | null }>((from, to) => admin.from('coproprietes')
       .select('syndic_id')
-      .not('syndic_id', 'is', null),
+      .not('syndic_id', 'is', null)
+      .order('id').range(from, to)),
   ]);
 
   const activeUsersCount = activeUsersCountResult.count ?? recentProfiles?.length ?? 0;

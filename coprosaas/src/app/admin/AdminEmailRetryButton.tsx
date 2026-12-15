@@ -51,7 +51,7 @@ export default function AdminEmailRetryButton({ deliveryId }: Props) {
     <button
       onClick={handleRetry}
       disabled={loading}
-      title="Remettre en file d'envoi"
+      title="Relancer au prochain passage du cron (7 h UTC)"
       className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-xs font-medium text-amber-700 transition-colors hover:bg-amber-100 disabled:opacity-50"
     >
       {loading ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}

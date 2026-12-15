@@ -141,7 +141,8 @@ export default function AdminUserActionsDetail({ userId, userEmail, fullName, is
     setPendingAction(null);
     if (response.ok) {
       if (action === 'delete') {
-        router.push('/admin/utilisateurs');
+        const data = await response.json().catch(() => ({})) as { erasureComplete?: boolean };
+        router.push(data.erasureComplete === false ? '/admin/utilisateurs?notice=erasure_incomplete' : '/admin/utilisateurs');
         return;
       }
       if (action === 'toggle_role') {

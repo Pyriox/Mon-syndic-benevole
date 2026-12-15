@@ -41,7 +41,8 @@ vi.mock('@/lib/gtag', () => ({
 }));
 
 vi.mock('@/lib/actions/log-user-event', () => ({
-  logEventForEmail: vi.fn(() => Promise.resolve()),
+  logAuthAttemptEvent: vi.fn(() => Promise.resolve()),
+  logCurrentUserEvent: vi.fn(() => Promise.resolve()),
 }));
 
 vi.mock('@/lib/auth-redirect', () => ({

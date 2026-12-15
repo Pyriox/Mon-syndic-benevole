@@ -13,6 +13,7 @@ import {
   mapStripeSubscriptionStatus,
 } from '@/lib/stripe';
 import { syncCoproAddonsFromSnapshot } from '@/lib/stripe-addon-management';
+import { logAdminAction } from '@/lib/user-event-log';
 
 export async function POST(req: NextRequest) {
   // Auth admin
@@ -41,6 +42,12 @@ export async function POST(req: NextRequest) {
   }
 
   const stripeClient = getStripe();
+  const logSync = (before: string | null, after: string) => logAdminAction({
+    adminEmail: user.email ?? '',
+    eventType: 'admin_stripe_sync',
+    label: `Synchronisation Stripe — ${copro.nom} (${before ?? '∅'} → ${after})`,
+    metadata: { coproId, before, after },
+  });
 
   // Cas 1 : on a un stripe_subscription_id → sync directe
   if (copro.stripe_subscription_id) {
@@ -51,17 +58,22 @@ export async function POST(req: NextRequest) {
       const snapshot = extractStripeSubscriptionSnapshot(sub);
       const newPlan = mapStripeSubscriptionStatus(snapshot.status, snapshot.currentPeriodEnd);
 
-      await admin
+      const { error: updateError } = await admin
         .from('coproprietes')
         .update({
           plan: newPlan,
           plan_id: snapshot.planId,
           plan_period_end: snapshot.currentPeriodEnd,
           plan_cancel_at_period_end: snapshot.cancelAtPeriodEnd,
+          trial_used: true,
         })
         .eq('id', coproId);
+      if (updateError) {
+        return NextResponse.json({ message: `Mise à jour impossible : ${updateError.message}` }, { status: 500 });
+      }
 
       await syncCoproAddonsFromSnapshot(coproId, snapshot);
+      void logSync(copro.plan, newPlan);
 
       return NextResponse.json({
         ok: true,
@@ -74,10 +86,14 @@ export async function POST(req: NextRequest) {
       const msg = err instanceof Error ? err.message : String(err);
       // Abonnement supprimé côté Stripe
       if (msg.includes('No such subscription')) {
-        await admin
+        const { error: resetError } = await admin
           .from('coproprietes')
-          .update({ plan: 'inactif', plan_cancel_at_period_end: false })
+          .update({ plan: 'inactif', plan_cancel_at_period_end: false, stripe_subscription_id: null })
           .eq('id', coproId);
+        if (resetError) {
+          return NextResponse.json({ message: `Mise à jour impossible : ${resetError.message}` }, { status: 500 });
+        }
+        void logSync(copro.plan, 'inactif');
         return NextResponse.json({ ok: true, coproNom: copro.nom, before: copro.plan, after: 'inactif', note: 'Abonnement Stripe introuvable' });
       }
       return NextResponse.json({ message: `Erreur Stripe : ${msg}` }, { status: 502 });
@@ -107,7 +123,7 @@ export async function POST(req: NextRequest) {
       const snapshot = extractStripeSubscriptionSnapshot(fullSub);
       const newPlan = mapStripeSubscriptionStatus(fullSub.status, snapshot.currentPeriodEnd);
 
-      await admin
+      const { error: updateError } = await admin
         .from('coproprietes')
         .update({
           stripe_subscription_id: activeSub.id,
@@ -115,10 +131,15 @@ export async function POST(req: NextRequest) {
           plan_id: snapshot.planId,
           plan_period_end: snapshot.currentPeriodEnd,
           plan_cancel_at_period_end: snapshot.cancelAtPeriodEnd,
+          trial_used: true,
         })
         .eq('id', coproId);
+      if (updateError) {
+        return NextResponse.json({ message: `Mise à jour impossible : ${updateError.message}` }, { status: 500 });
+      }
 
       await syncCoproAddonsFromSnapshot(coproId, snapshot);
+      void logSync(copro.plan, newPlan);
 
       return NextResponse.json({
         ok: true,

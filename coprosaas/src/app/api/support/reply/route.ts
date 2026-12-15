@@ -16,6 +16,7 @@ import { getCanonicalSiteUrl } from '@/lib/site-url';
 const resend = new Resend(process.env.RESEND_API_KEY);
 const FROM  = `Mon Syndic Bénévole <${process.env.EMAIL_FROM ?? 'noreply@mon-syndic-benevole.fr'}>`;
 import { isAdminUser } from '@/lib/admin-config';
+import { logAdminAction } from '@/lib/user-event-log';
 const SITE_URL = getCanonicalSiteUrl();
 
 export async function POST(req: NextRequest) {
@@ -74,6 +75,13 @@ export async function POST(req: NextRequest) {
       .update({ status: 'en_cours' })
       .eq('id', ticket.id);
   }
+
+  void logAdminAction({
+    adminEmail: user.email ?? '',
+    eventType: 'admin_support_reply',
+    label: `Réponse support envoyée — ticket ${ticket.id}`,
+    metadata: { ticketId: ticket.id },
+  });
 
   // Envoyer l'email de notification au client
   const ticketUrl = `${SITE_URL}/aide?ticket=${ticket.id}`;

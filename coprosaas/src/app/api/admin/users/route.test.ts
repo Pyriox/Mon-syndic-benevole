@@ -1,25 +1,76 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NextRequest } from 'next/server';
 
-const { createClient, createAdminClient, isAdminUser } = vi.hoisted(() => ({
+const { createClient, createAdminClient, isAdminUser, sendEmail, trackResendSendResult } = vi.hoisted(() => ({
   createClient: vi.fn(),
   createAdminClient: vi.fn(),
   isAdminUser: vi.fn(),
+  sendEmail: vi.fn(),
+  trackResendSendResult: vi.fn(),
 }));
 vi.mock('@/lib/supabase/server', () => ({ createClient }));
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient }));
 vi.mock('@/lib/admin-config', () => ({ isAdminUser }));
-vi.mock('@/lib/actions/log-user-event', () => ({ logAdminAction: vi.fn() }));
+vi.mock('@/lib/user-event-log', () => ({ logAdminAction: vi.fn() }));
+vi.mock('@/lib/email-delivery', () => ({ trackResendSendResult }));
+vi.mock('resend', () => ({ Resend: class { emails = { send: sendEmail }; } }));
 
-import { PATCH } from './route';
+import { PATCH, POST } from './route';
 
-function request(body: object) {
+function request(body: object, method = 'PATCH') {
   return new Request('http://localhost/api/admin/users', {
-    method: 'PATCH',
+    method,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   }) as NextRequest;
 }
+
+describe('POST /api/admin/users', () => {
+  const generateLink = vi.fn();
+  const insertAdmin = vi.fn();
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    createClient.mockResolvedValue({ auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: 'admin', email: 'admin@example.fr' } } }) } });
+    isAdminUser.mockResolvedValue(true);
+    sendEmail.mockResolvedValue({ data: { id: 'msg-1' }, error: null });
+    trackResendSendResult.mockResolvedValue({ ok: true, errorMessage: null });
+    generateLink.mockResolvedValue({ data: { properties: { hashed_token: 'hash-1', action_link: 'https://supabase/verify' } }, error: null });
+    insertAdmin.mockResolvedValue({ error: null });
+    createAdminClient.mockReturnValue({
+      auth: { admin: { generateLink } },
+      from: (table: string) => {
+        if (table !== 'admin_users') throw new Error(`Unexpected table ${table}`);
+        return {
+          select: vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ maybeSingle: vi.fn().mockResolvedValue({ data: null }) }) }),
+          insert: insertAdmin,
+        };
+      },
+    });
+  });
+
+  it('envoie réellement l’e-mail de réinitialisation du mot de passe', async () => {
+    const response = await POST(request({ action: 'reset_password', email: ' Alice@Example.fr ' }, 'POST'));
+    expect(response.status).toBe(200);
+    expect(generateLink).toHaveBeenCalledWith({ type: 'recovery', email: 'alice@example.fr' });
+    expect(sendEmail).toHaveBeenCalledWith(expect.objectContaining({
+      to: 'alice@example.fr',
+      html: expect.stringContaining('/auth/confirm?token_hash=hash-1&type=recovery'),
+    }));
+  });
+
+  it('renvoie une erreur quand l’envoi du mot de passe échoue', async () => {
+    trackResendSendResult.mockResolvedValue({ ok: false, errorMessage: 'Resend indisponible' });
+    const response = await POST(request({ action: 'reset_password', email: 'alice@example.fr' }, 'POST'));
+    expect(response.status).toBe(500);
+  });
+
+  it('renseigne le rôle lors de l’attribution des droits admin', async () => {
+    const response = await POST(request({ action: 'toggle_admin', userId: 'target' }, 'POST'));
+    expect(response.status).toBe(200);
+    expect(insertAdmin).toHaveBeenCalledWith({ user_id: 'target', role: 'super_admin' });
+  });
+});
 
 describe('PATCH /api/admin/users', () => {
   const updateUserById = vi.fn();

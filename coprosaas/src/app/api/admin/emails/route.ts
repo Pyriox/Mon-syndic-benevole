@@ -1,13 +1,14 @@
 // ============================================================
 // API Admin — gestion des emails
 // POST /api/admin/emails { action: 'retry', deliveryId }
-//   → Remet un email_delivery en statut 'queued' pour retry
+//   → Rend un email_delivery en échec éligible à la relance des crons
 // ============================================================
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { isAdminUser } from '@/lib/admin-config';
-import { logAdminAction } from '@/lib/actions/log-user-event';
+import { logAdminAction } from '@/lib/user-event-log';
+import { isRetryableEmailTemplate } from '@/lib/email-retry';
 
 async function checkAdmin() {
   const supabase = await createClient();
@@ -36,7 +37,7 @@ export async function POST(request: NextRequest) {
     // Verify the delivery exists and is in a retryable state
     const { data: delivery, error: fetchError } = await admin
       .from('email_deliveries')
-      .select('id, status, recipient_email, email_type')
+      .select('id, status, recipient_email, template_key')
       .eq('id', deliveryId)
       .maybeSingle();
 
@@ -48,26 +49,34 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: `Statut non retryable : ${delivery.status}` }, { status: 400 });
     }
 
-    const { error: updateError } = await admin
+    if (!isRetryableEmailTemplate(delivery.template_key)) {
+      return NextResponse.json({ error: 'Ce type d’e-mail ne peut pas être relancé automatiquement.' }, { status: 400 });
+    }
+
+    // Les crons relancent les échecs dont next_retry_at est échu et retry_count < 3 :
+    // on garde le statut « failed » et on rend l'envoi éligible au prochain passage.
+    const { data: updated, error: updateError } = await admin
       .from('email_deliveries')
       .update({
-        status: 'queued',
-        failed_at: null,
-        last_error: null,
-        next_retry_at: null,
+        retry_count: 0,
+        next_retry_at: new Date().toISOString(),
       })
       .eq('id', deliveryId)
-      .eq('status', 'failed');
+      .eq('status', 'failed')
+      .select('id');
 
     if (updateError) {
       return NextResponse.json({ error: updateError.message }, { status: 500 });
+    }
+    if (!updated?.length) {
+      return NextResponse.json({ error: 'Le statut de cet e-mail a changé entre-temps.' }, { status: 409 });
     }
 
     void logAdminAction({
       adminEmail: requester.email ?? '',
       eventType: 'admin_email_retry',
-      label: `Retry email — ${delivery.email_type ?? ''} → ${delivery.recipient_email ?? ''}`,
-      metadata: { deliveryId, emailType: delivery.email_type, recipient: delivery.recipient_email },
+      label: `Retry email — ${delivery.template_key ?? ''} → ${delivery.recipient_email ?? ''}`,
+      metadata: { deliveryId, templateKey: delivery.template_key, recipient: delivery.recipient_email },
     });
 
     return NextResponse.json({ success: true });

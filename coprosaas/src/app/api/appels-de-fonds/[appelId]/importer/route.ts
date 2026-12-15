@@ -12,7 +12,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { parseBudgetPostesFromDescription, repartitionParPostes } from '@/lib/utils';
 import { isSubscribed } from '@/lib/subscription';
-import { logEventForEmail } from '@/lib/actions/log-user-event';
+import { logEventForEmail } from '@/lib/user-event-log';
 
 export async function POST(
   _req: NextRequest,
