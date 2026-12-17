@@ -5,6 +5,7 @@ import { isAdminUser } from '@/lib/admin-config';
 import { ADMIN_MRR_PRICES, ADMIN_ARR_PRICES, buildEstimatedRevenueMetrics } from '@/lib/admin-dashboard';
 import { formatAdminCurrency, formatAdminDate } from '@/lib/admin-format';
 import { filterVisibleStripeCharges } from '@/lib/admin-date';
+import { fetchSubscriptionLabelsByPaymentIntent } from '@/lib/admin-stripe-charges';
 import { selectAll } from '@/lib/admin-query';
 import { stripe } from '@/lib/stripe';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -28,6 +29,8 @@ type StripeCharge = {
   created: number;
   customerId: string | null;
   description: string | null;
+  paymentIntentId: string | null;
+  subscriptionLabel: string | null;
 };
 
 const PLAN_CARDS = [
@@ -110,8 +113,18 @@ export default async function AdminAbonnementsPage() {
         created: c.created,
         customerId: typeof c.customer === 'string' ? c.customer : null,
         description: c.description ?? null,
+        paymentIntentId: typeof c.payment_intent === 'string' ? c.payment_intent : null,
+        subscriptionLabel: null,
       })),
     );
+    const subscriptionLabels = await fetchSubscriptionLabelsByPaymentIntent(
+      stripe,
+      stripeCharges.flatMap((c) => (c.paymentIntentId ? [c.paymentIntentId] : [])),
+    );
+    stripeCharges = stripeCharges.map((c) => ({
+      ...c,
+      subscriptionLabel: c.paymentIntentId ? (subscriptionLabels[c.paymentIntentId] ?? null) : null,
+    }));
     if (stripeCharges.length === 0) {
       stripeStatus = 'warning';
       stripeStatusMessage =
@@ -309,6 +322,7 @@ export default async function AdminAbonnementsPage() {
                 <tr className="border-b border-gray-100 bg-gray-50">
                   <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">ID Stripe</th>
                   <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide hidden md:table-cell">Copropriété</th>
+                  <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Abonnement</th>
                   <th className="text-right px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Montant</th>
                   <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide hidden lg:table-cell">Date</th>
                   <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Statut</th>
@@ -336,6 +350,9 @@ export default async function AdminAbonnementsPage() {
                       </td>
                       <td className="px-4 py-3 text-xs text-gray-600 hidden md:table-cell">
                         {coproNom ?? <span className="text-gray-300">—</span>}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-gray-700">
+                        {ch.subscriptionLabel ?? <span className="text-gray-300">—</span>}
                       </td>
                       <td className="px-4 py-3 text-right">
                         <span className={`text-sm font-bold ${isFailed ? 'text-red-600' : 'text-gray-800'}`}>
