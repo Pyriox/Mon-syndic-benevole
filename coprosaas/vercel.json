@@ -9,6 +9,10 @@
   ],
   "crons": [
     {
+      "path": "/api/cron/health-check",
+      "schedule": "30 6 * * *"
+    },
+    {
       "path": "/api/cron/rappels-appels",
       "schedule": "0 7 * * *"
     },

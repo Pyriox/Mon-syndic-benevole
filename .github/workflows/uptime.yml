@@ -1,0 +1,18 @@
+name: Uptime
+
+# Filet de sécurité indépendant de Vercel : si le site ou sa base ne répondent plus,
+# ce workflow échoue et GitHub envoie un e-mail (cas où les crons internes ne tournent plus).
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Page d'accueil
+        run: curl --fail --silent --show-error --location --max-time 20 --retry 3 --retry-delay 10 --retry-all-errors --output /dev/null https://www.mon-syndic-benevole.fr/
+      - name: Sonde de santé (application + base de données)
+        run: curl --fail --silent --show-error --max-time 20 --retry 3 --retry-delay 10 --retry-all-errors https://www.mon-syndic-benevole.fr/api/health
