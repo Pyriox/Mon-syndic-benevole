@@ -263,28 +263,6 @@ export function checkStripeWebhookEvents(admin: SupabaseLike, now: Date = new Da
   });
 }
 
-export async function checkRedis(config: { url: string | undefined; token: string | undefined }): Promise<HealthCheckResult> {
-  const result = await guarded('redis', 'Limitation de débit (Upstash Redis)', async () => {
-    if (!config.url?.trim() || !config.token?.trim()) {
-      return { status: 'warning', detail: 'Upstash Redis non configuré : limitation de débit locale uniquement.' };
-    }
-    const response = await fetch(`${config.url.trim()}/pipeline`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${config.token.trim()}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify([['PING']]),
-      cache: 'no-store',
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!response.ok) return { status: 'warning', detail: `Upstash Redis répond HTTP ${response.status} : limitation de débit dégradée.` };
-    return { status: 'ok', detail: 'Upstash Redis opérationnel.' };
-  });
-
-  // Le rate limiter retombe sur un compteur local : jamais critique.
-  return result.status === 'critical'
-    ? { ...result, status: 'warning', detail: `Upstash Redis injoignable (${result.detail}) : limitation de débit locale uniquement.` }
-    : result;
-}
-
 // ── Email d'alerte ───────────────────────────────────────────────────────────
 
 const STATUS_COLOR: Record<HealthStatus, string> = { ok: COLOR.green, warning: COLOR.amber, critical: COLOR.red };
