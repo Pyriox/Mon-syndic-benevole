@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatRelativeDayLabel } from '../admin-date';
+import { filterVisibleStripeCharges, formatRelativeDayLabel } from '../admin-date';
 import {
   formatDateTime,
   formatFrenchDateInputValue,
@@ -17,6 +17,25 @@ describe('formatRelativeDayLabel', () => {
 
   it('returns Aujourd\'hui for a date on the same calendar day', () => {
     expect(formatRelativeDayLabel('2026-04-02T01:15:00.000Z', new Date('2026-04-02T08:00:00.000Z'))).toBe("Aujourd'hui");
+  });
+});
+
+describe('filterVisibleStripeCharges', () => {
+  it('masque les paiements échoués strictement plus anciens que 60 jours', () => {
+    const now = new Date('2026-12-17T16:29:53.256Z');
+    const cutoff = Math.floor(now.getTime() / 1000) - 60 * 86400;
+    const charges = [
+      { id: 'recent', status: 'failed', created: cutoff + 1 },
+      { id: 'boundary', status: 'failed', created: cutoff },
+      { id: 'old', status: 'failed', created: cutoff - 1 },
+      { id: 'success', status: 'succeeded', created: cutoff - 100 },
+    ];
+
+    expect(filterVisibleStripeCharges(charges, now).map((charge) => charge.id)).toEqual([
+      'recent',
+      'boundary',
+      'success',
+    ]);
   });
 });
 

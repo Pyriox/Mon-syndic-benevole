@@ -4,6 +4,7 @@ import { CreditCard, TrendingUp, Banknote, BarChart3, Clock, CheckCircle2, XCirc
 import { isAdminUser } from '@/lib/admin-config';
 import { ADMIN_MRR_PRICES, ADMIN_ARR_PRICES, buildEstimatedRevenueMetrics } from '@/lib/admin-dashboard';
 import { formatAdminCurrency, formatAdminDate } from '@/lib/admin-format';
+import { filterVisibleStripeCharges } from '@/lib/admin-date';
 import { selectAll } from '@/lib/admin-query';
 import { stripe } from '@/lib/stripe';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -101,14 +102,16 @@ export default async function AdminAbonnementsPage() {
   let stripeStatusMessage = 'Données Stripe synchronisées en lecture seule.';
   try {
     const list = await stripe.charges.list({ limit: 50 });
-    stripeCharges = list.data.map((c) => ({
-      id: c.id,
-      amount: c.amount / 100,
-      status: c.status,
-      created: c.created,
-      customerId: typeof c.customer === 'string' ? c.customer : null,
-      description: c.description ?? null,
-    }));
+    stripeCharges = filterVisibleStripeCharges(
+      list.data.map((c) => ({
+        id: c.id,
+        amount: c.amount / 100,
+        status: c.status,
+        created: c.created,
+        customerId: typeof c.customer === 'string' ? c.customer : null,
+        description: c.description ?? null,
+      })),
+    );
     if (stripeCharges.length === 0) {
       stripeStatus = 'warning';
       stripeStatusMessage =
@@ -284,7 +287,7 @@ export default async function AdminAbonnementsPage() {
         <div className="flex items-center justify-between mb-3 gap-3">
           <div>
             <p className="text-sm font-semibold text-gray-900">Derniers paiements Stripe</p>
-            <p className="text-xs text-gray-400">50 les plus récents — données en lecture seule.</p>
+            <p className="text-xs text-gray-400">50 les plus récents — échecs masqués après 60 jours.</p>
           </div>
           <a
             href="https://dashboard.stripe.com/payments"

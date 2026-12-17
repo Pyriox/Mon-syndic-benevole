@@ -28,3 +28,14 @@ export function formatRelativeDayLabel(value: string | null | undefined, now: Da
   const years = Math.floor(diff / 365);
   return `Il y a ${years} an${years > 1 ? 's' : ''}`;
 }
+
+export function filterVisibleStripeCharges<T extends { status: string; created: number }>(
+  charges: T[],
+  now: Date = new Date(),
+): T[] {
+  const failedRetentionCutoff = Math.floor(now.getTime() / 1000) - 60 * 86400;
+
+  return charges.filter(
+    (charge) => charge.status !== 'failed' || charge.created >= failedRetentionCutoff,
+  );
+}
