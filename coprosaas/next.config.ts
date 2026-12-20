@@ -21,6 +21,7 @@ const CSP = [
 
 const nextConfig: NextConfig = {
   experimental: {
+    agentUpgrade: "security",
     // Tree-shake lucide-react : réduit significativement la taille du bundle JS
     optimizePackageImports: ['lucide-react'],
     // Réduit la fragmentation CSS (moins de shared chunks render-blocking)
