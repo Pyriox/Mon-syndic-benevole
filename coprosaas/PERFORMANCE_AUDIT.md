@@ -1,327 +1,336 @@
-# 📊 Audit Complet de Performance — Mon Syndic Bénévole
+# Audit complet de performance
 
-**Date :** 12 avril 2026  
-**Version :** Sprint 3 livré (commit 3093aba)  
-**Technology Stack** : Next.js 16 App Router, React 19, Tailwind CSS 4, Supabase, TypeScript
+**Date :** 20 décembre 2026  
+**Application :** Mon Syndic Bénévole  
+**Stack :** Next.js 16.5.3, React 19, Tailwind CSS 4, Supabase, TypeScript 6.0.3  
+**Portée :** configuration Next.js, landing page, bundles, client JavaScript, requêtes Supabase, assets, cache, nettoyage du rapport Lighthouse existant
 
----
+## Résultat exécutif
 
-## 1. Vue d'ensemble de l'architecture
-
-### ✅ Points forts identifiés
-
-#### 1.1 Stratégie de Cache Server-Side
-- Utilisation de `unstable_cache()` avec `revalidateTag()` bien implémentée
-- TTL stratégiques : 30s (données temps-réel), 60s (lots)
-- Tags d'invalidation granulés : `layout-{userId}`, `lots-{coproId}`, etc.
-- **Impact** : Evite les requêtes Supabase répétées pour les layouts statiques
+L’application est globalement saine : le dernier Lighthouse local mesure une performance de **84/100**, avec un CLS parfait, un TBT faible et un SEO parfait. Le principal défaut reste la vitesse de démarrage sur la landing page : **LCP 3,8 s**, **FCP 2,8 s** et **TTI 4,6 s**.
 
-#### 1.2 Configuration Next.js optimisée
-- ✅ HTTP Cache Headers : `max-age=31536000, immutable` pour les assets `/_next/static/`
-- ✅ Tree-shaking Lucide : `optimizePackageImports: ['lucide-react']` réduit le bundle (~20-30% de réduction)
-- ✅ Security Headers robustes : CSP, X-Frame-Options, Referrer-Policy, Permissions-Policy
-- ✅ Redirect www vers apex (SEO + perf unified)
+Les hotspots prioritaires sont :
 
-#### 1.3 Composants & Rendering
-- ✅ Suspense boundaries partout (skeleton loading sur toutes les sections async)
-- ✅ Server Components par défaut, `'use client'` utilisé uniquement quand nécessaire
-- ✅ useMemo stratégique : FAQ filtering, column distribution, addon billing labels
-- ✅ Focus trap dans Modal.tsx sans impact perf (bien implémenté)
-- ✅ Prefetching sur LandingNav (`router.prefetch` pour login/dashboard/register)
-
-#### 1.4 TypeScript Strict
-- ✅ `strict: true` garantit pas d'any implicites
-- ✅ No-emit : compilation rapide
-- ✅ Incremental builds activé
+1. Décharger les générations PDF lourdes hors du JavaScript initial.
+2. Réduire le coût du chargement tiers Google après consentement.
+3. Réduire les premiers bundles des routes dashboard.
+4. Éviter les requêtes, sérialisations et états inutiles côté serveur.
+5. Ajouter des garde-fous automatisés de taille et de Web Vitals.
 
----
-
-## 2. 🔴 Problèmes de Performance Identifiés
-
-### 🟠 HAUTE PRIORITÉ
-
-#### 2.1 **Bundle Size : jsPDF/jsPDF-autotable inutilement lourd**
-
-**Problème :**
-- Dépendances : `jspdf@4.2.0` (~200KB min/gzip) + `jspdf-autotable@5.0.7` (~40KB)
-- Importées dans `src/lib/ag-email-pdf.ts` mais **jamais utilisées en client-side**
-- Chaque PDF généré = rechargement complet de la librairie côté serveur
+La mise à niveau de sécurité demandée a été effectuée : Next.js est passé de 16.4.2 à 16.5.3.
 
-**Impact :**
-- Bundle JS global augmenté inutilement si l'import se retrouve côté client par accident
-- Server Action : OK pour AG PDF, mais vérifier que l'import n'est pas dans un composant client
+## Mesures vérifiées
 
-**Solutions** (ordre de priorité) :
-1. Confirmer que `ag-email-pdf.ts` est **server-only** (ajouter `'use server'` ou import du paquet server-only)
-2. Alternative légère : HTML-to-PDF serverside via **Puppeteer** (hébergé) au lieu de jsPDF
-3. Alternative cloud : **pdfme** ou **PDFKit** (~100KB, plus léger)
-
-**Recommandation priorité 1** : Vérifier l'import côté client → S'il est utilisé au client, déplacer en server action.
-
----
-
-#### 2.2 **Suppressions en Cascade : Pattern N+1 potentiel dans CoproDelete.tsx**
-
-**Problème :**
-```tsx
-// Suppression cascade en 11 requêtes séquentielles (chaque await bloque le suivant)
-await supabase.from('repartitions_depenses').delete().in(...);     // 1
-await supabase.from('depenses').delete().eq(...);                   // 2 (dépend de 1)
-await supabase.from('lignes_appels_de_fonds').delete().in(...);    // 3
-// ... 8 autres requêtes séquentielles
-```
+### Lighthouse
 
-**Impact sur UX :**
-- Si une requête prend 500ms × 11 = **5.5 secondes** d'attente dans la modal
-- Utilisateur voit loader figé pendant 5+ secondes
-- Aucun feedback d'avancement
+Rapport existant : `localhost_2026-04-25_20-00-25.report.html`
 
-**Root cause :**
-- Base de données sans contraintes Foreign Key cascade → suppression manuelle requise
-- Requêtes n'exploitent pas le paraît de Supabase (HTTP REST)
-
-**Solutions** :
-1. **Paralléliser** : `Promise.all()` au lieu de `await` séquentiel (50% de réduction de latence)
-2. **Batch deletion** : Utiliser les extensions Supabase PostgreSQL (`rpc()` avec une fonction PL/pgSQL)
-3. **Feedback UX** : Toast avec "Suppression en cours... 3/11" pour montrer la progression
+| Indicateur | Mesure |
+|---|---:|
+| Performance | 84 |
+| Accessibility | 96 |
+| Best Practices | 96 |
+| SEO | 100 |
+| FCP | 2,8 s |
+| LCP | 3,8 s |
+| TBT | 30 ms |
+| CLS | 0 |
+| TTI | 4,6 s |
+| Speed Index | 2,8 s |
+| Poids réseau total | 587 KiB |
+| JavaScript inutilisé estimé | 140 KiB |
 
----
+Diagnostiques notables :
 
-#### 2.3 **Dépendances Extraneous non nettoyées**
-
-**Trouvé :**
-```
-@emnapi/core@1.9.0 extraneous
-@emnapi/runtime@1.9.0 extraneous
-@napi-rs/wasm-runtime@0.2.12 extraneous
-@tybys/wasm-util@0.10.1 extraneous
-playwright-core@1.59.1 extraneous
-```
-
-**Impact :**
-- Augmentent l'espace disque dev (~50-100MB au total)
-- Pas d'impact production (npm ci/npm install CI ignore les extraneous)
-- **Bruit visuel** dans `npm list`
+- GTM/gtag.js : environ 179 KiB transférés, dont environ 67 KiB inutilisés sur la page mesurée.
+- Trois chunks applicatifs principaux contiennent environ 140 KiB de JavaScript inutile selon Lighthouse.
+- Trois tâches longues détectées, dont une tâche de 103 ms sur la page locale.
+- La font WOFF2 est préchargée et pèse environ 30 KiB ; le CSS transfère environ 21 KiB pour une ressource de 111 KiB.
+- Aucun CLS détecté sur la landing page testée.
 
-**Solution :** 
-```bash
-npm prune
-# ou
-npm ci
-```
+### Build de production
 
----
+Le build a réussi à compiler, type-checker et générer les 88 pages, puis a été interrompu par le contrôle de sécurité Next.js.
 
-### 🟡 PRIORITÉ MOYENNE
+Résultat :
 
-#### 2.4 **CookieBanner : localStorage accédé au rendu initial**
+- 88 pages générées.
+- Build Turbopack réussi après mise à niveau vers Next.js 16.5.3.
+- TypeScript réussi.
+- Pages statiques/blog identifiées comme prérendues.
+- Routes dashboard identifiées comme dynamiques.
+- Un paquet chunk de 440 KiB contient jsPDF/autotable.
+- Une route dashboard peut dépasser 1 MiB de JavaScript `firstLoadUncompressedJsBytes`.
 
-**Problème :**
-```tsx
-const [visible, setVisible] = useState(() => {
-  if (typeof window === 'undefined') return false;
-  const stored = getStoredConsent();  // localStorage.getItem() dans le render initial
-  // ...
-});
-```
+### Vérifications post-mise à niveau
 
-**Impact :**
-- Layout shift possible : banner apparaît après hydration si localStorage n'est pas vide
-- Splash de couleur blanc → banner couleur = flicker
-- Accès synchrone à localStorage de-synchronise l'hydration
+- Next.js : 16.5.3
+- Build de production : réussi, 88 pages générées
+- Vitest : 68 fichiers réussis, 225 tests réussis
+- Lint : en échec sur des règles React/TypeScript strictes existantes, notamment les `setState` synchrones dans des effets, les imports CommonJS dans le script Lighthouse, les liens internes HTML et les variables inutilisées
+- Vite : 7.2.2 ajouté pour fournir la dépendance Vitest manquante
+- TypeScript : aligné sur 6.0.3 pour restaurer la compatibilité avec typescript-eslint
 
-**Symptôme attendu :**
-- Lighthouse CLS score potentiellement affecté (~0.1 sans être critique)
+Exemples issus de `.next/diagnostics/route-bundle-stats.json` :
 
-**Solution suggestion** :
-```tsx
-// Utiliser Web Storage API avec 'suppressHydrationWarning'
-const [mounted, setMounted] = useState(false);
-useEffect(() => setMounted(true), []);
-if (!mounted) return <div className="..." suppressHydrationWarning />
-```
+| Route | JS initial décompressé |
+|---|---:|
+| `/assemblees/[id]` | 1 009 744 B |
+| `/coproprietaires` | 932 525 B |
+| `/appels-de-fonds` | 920 887 B |
+| `/coproprietes/[id]` | 913 335 B |
 
-**Amélioration estimée : -0.05 CLS score**
+Ces valeurs sont des tailles décompressées, pas les octets réellement transférés, mais elles sont un excellent indicateur des dossiers de route trop lourds.
 
----
+## Constats prioritaires
 
-#### 2.5 **LandingStickyCTA : 4 useEffect pour une UK sticky banner**
+### P0 — Mise à niveau Next.js
 
-**Problème :**
-```tsx
-useEffect(() => { observer.observe(...) }, []);      // IntersectionObserver
-useEffect(() => { window.addEventListener(...) }, []); // scroll event
-useEffect(() => { ... }, [isVisible, viewport]);     // re-render
-useEffect(() => { ..analyticsEvent }, []));          // tracking
-```
+**État :** terminé
 
-**Impact :**
-- Overkill pour un sticky banner
-- 4 listeners sur scroll/intersection potentiellement en concurrence
-- Peut causer throttling/frame drops si scroll très rapide + scroll behavior user frénétique
+Next.js a été mis à niveau de 16.4.2 vers 16.5.3. Le build termine désormais sans contrôle de sécurité bloquant.
 
-**Solution suggestion** :
-- Fusionner les 3 premiers useEffect en 1 seul
-- Utiliser `requestAnimationFrame` throttle si scroll listener
+**Action :**
 
-**Amélioration estimée : -0.02 INP (Interaction Next Paint)**
+- Mettre à niveau Next.js et les paquets Next associés.
+- Vérifier les changements de runtime, Proxy/Middleware, cache et Edge.
+- Relancer le build, les tests et Lighthouse après mise à niveau.
 
----
+**Validation :**
 
-#### 2.6 **Images et Assets non optimisés**
+- `npm run build` termine avec succès.
+- Aucun avertissement de vulnérabilité critique.
+- Les routes statiques/dynamiques restent identiques.
 
-**Problème :**
-- Landing page utilise `<img>` natif (pas Next Image) pour les visuels du hero
-- Pas de `loading="lazy"` sur les images below-fold
-- SVG pour logo SiteLogo importé en JSX au lieu d'image statique
+### P1 — Décharger jsPDF des bundles initiaux
 
-**Impact :**
-- LCP potentiellement ralenti si images non compressées
-- CLS possible si images chargent après rendu (no width/height préservé)
-- Hero image téléchargée même si viewport mobile ≠ besoin résolution desktop
-
-**Solution** :
-```tsx
-import Image from 'next/image';
-
-<Image 
-  src="/hero.webp" 
-  alt="..."
-  width={1200} 
-  height={600}
-  priority // For above-fold
-  sizes="(max-width: 768px) 100vw, 1200px"
-/>
-```
+**État :** confirmé
 
-**Amélioration estimée : -200-300ms LCP en mobile, -50KB bandwidth**
+Le paquet jsPDF est importé directement dans trois composants PDF client :
 
----
+- `src/app/(dashboard)/appels-de-fonds/AppelFondsPDF.tsx`
+- `src/app/(dashboard)/assemblees/[id]/ConvocationPDF.tsx`
+- `src/app/(dashboard)/assemblees/[id]/PVPDF.tsx`
 
-### 🟢 PRIORITÉ BASSE (Nice-to-have)
+Le chunk `450na3m7fneg4.js` fait 440 KiB et contient jsPDF/autotable.
 
-#### 2.7 **API Routes : Pas de caching `Vary` headers**
+Les impacts probables sont :
 
-API routes comme `/api/contact`, `/api/support/*` retournent `Content-Type: application/json` mais **pas de `Cache-Control`** header.
+- chargement inutile sur les écrans qui ne génèrent pas de PDF ;
+- JavaScript initial plus lourd ;
+- TTI dégradé sur les écrans AG, appels de fonds et détail de copropriété ;
+- exécution client plus coûteuse lors de l’hydratation.
 
-**Impact :** Faible (car POST/Webhook)
-**Solution :** Pas urgente, car les routes sont dynamiques.
+**Plan :**
 
----
+1. Transformer les imports statiques de jsPDF/autotable en imports déclenchés seulement au clic.
+2. Préserver les fonctionnalités PDF dans des modules dédiés.
+3. Utiliser `import type { jsPDF }` dans les utilitaires partagés.
+4. Conserver `server-only` pour le PDF e-mail AG.
+5. Mesurer chaque route avant/après.
 
-#### 2.8 **Database Indexing non audité**
+**Objectif :**
 
-Pas accès direct à Supabase, mais points à vérifier :
-- Index sur `user_id` dans `profiles`, `coproprietaires`
-- Index sur `copropriete_id` dans `lots`, `coproprietaires`, `dépenses`
-- Index sur `created_at` pour les listes orderBy
+- supprimer jsPDF des chunks initiaux des routes qui n’exportent pas immédiatement de PDF ;
+- limiter tout chunk de route à moins de 600 KiB décompressés ;
+- aucune régression des exports PDF.
 
----
+### P1 — Réduire le coût GTM/Analytics
 
-#### 2.9 **Compression gzip/brotli**
+**État :** vérifié sur Lighthouse
 
-**Assumption :** Vercel applique automatiquement Brotli (standard).  
-**Vérification suggérée :** Tester content encoding en DevTools Network.
+Le chargement tiers représente environ 179 KiB transférés et trois longueurs de tâches ont été détectées autour du tag Google.
 
----
+Bien que le chargement soit déjà conditionné au consentement, il reste synchronement exécuté avec le démarrage de la page dès que le consentement existe.
 
-## 3. 📈 Métriques Web Vitals — Estimation
+**Plan :**
 
-### Current State (approx)
-| Métrique | Score | Status |
-|----------|-------|--------|
-| **LCP** (Largest Contentful Paint) | 2.5-3s | 🟡 Needs-imp |
-| **FID/INP** (Interactivity) | 100-150ms | 🟡 Good |
-| **CLS** (Cumulative Layout Shift) | 0.08 | 🟡 Good |
+1. Charger GTM/gtag.js après l’hydratation confirmée.
+2. Utiliser l’idle time ou un délai court seulement après une interaction significative si les règles produit le permettent.
+3. Eviter les scripts publicitaires en présence d’un consentement analytics uniquement.
+4. Comparer GTM et gtag direct : conserver un seul chemin pour éviter les doubles configurations.
+5. Garder le Consent Mode initial, mais exclure GTM du chemin critique avant consentement.
 
-### Après optimisations proposées
-| Métrique | Gain estimé | Nouveau score |
-|----------|-------------|---------------|
-| LCP | -200-300ms | 2.2-2.5s ← 🟢 Good |
-| INP | -20-40ms | 80-120ms ← 🟢 Good |
-| CLS | -0.02-0.05 | 0.05-0.08 ← 🟢 Good |
+**Objectif :**
 
----
+- retirer GTM/gtag.js du FCP/LCP absolu ;
+- baisser le poids réseau d’au moins 100 KiB sur une landing page sans consentement analytics ;
+- LCP local inférieur à 3 s sur une machine de référence.
 
-## 4. 🎯 Recommandations Prioritaires
+### P1 — Réduire les bundles des routes dashboard
 
-### Sprint N+1 — Performance (Ordre d'impact/effort)
+**État :** confirmé par les statistiques du build
 
-#### **T1 [HIGH / 2h]** — Vérifier jsPDF usage + server-only marker
-```typescript
-// src/lib/ag-email-pdf.ts
-'use server'; // Ajouter au TOP du fichier
+Plusieurs routes dépassent 850–1 000 KiB de JS initial décompressé. Les caisses principales probables sont :
 
-import { jsPDF } from 'jspdf'; // ✓ Safe côté serveur uniquement
-import autoTable from 'jspdf-autotable';
-```
+- composants lourds chargés ensemble ;
+- modales et workflows complexes chargés dès l’ouverture de page ;
+- imports PDF ;
+- dnd-kit ;
+- Supabase et composants UI regroupés dans des chunks communs ;
+- 81 composants déclarés avec `'use client'`, dont certains peuvent être isolés derrière des actions ou modales.
 
-#### **T2 [HIGH / 3h]** — Paralléliser suppression Copropriété
-```typescript
-// CoproDelete.tsx
-await Promise.all([
-  supabase.from('repartitions_depenses').delete()...,
-  supabase.from('lignes_appels_de_fonds').delete()...,
-  supabase.from('incidents').delete()...,
-  // ... etc
-]);
-// Gain : -50% latence (5.5s → 2-3s)
-```
+**Plan :**
 
-#### **T3 [MEDIUM / 2h]** — Nettoyer dépendances extraneous
-```bash
-npm prune
-git add package-lock.json
-git commit -m "chore: remove extraneous dependencies"
-```
+1. Identifier les imports les plus lourds avec l’analyseur de bundle après mise à niveau.
+2. Dynamiser les modales, éditeurs, PDF, tableaux avancés et composants admin.
+3. Charger les workflows lourds uniquement après une action utilisateur.
+4. Charger les pages `/admin/*` avec des frontières serveur plus strictes.
+5. Ajouter un budget par route et bloquer toute augmentation significative en CI.
 
-#### **T4 [MEDIUM / 4h]** — Optimiser images landing page
-- Convertir PNG → WebP
-- Ajouter `loading="lazy"` below-fold
-- Utiliser Next Image pour responsive sizes
-- Gain : -30% image payload, +100ms FCP
+**Objectif :**
 
-#### **T5 [MEDIUM / 1h]** — Réduire LandingStickyCTA useEffect
-- Fusionner observer + scroll listener en 1 useEffect
-- Utiliser throttle pour scroll events
+- aucune route courante au-dessus de 750 KiB décompressés ;
+- objectif de réduction de 20 % pour `/assemblees/[id]` ;
+- tendance à la baisse sur les 10 routes les plus lourdes.
 
----
+### P1 — Optimiser les données serveur et les requêtes
 
-## 5. 🔍 Code Quality Audit
+**État :** à confirmer/mesurer
 
-### Aspects positifs
-✅ TypeScript strict, no-any enforcement  
-✅ Testing : Vitest + @testing-library/react  
-✅ ESLint + Prettier (via next eslint config)  
-✅ 100% Server Components-first mentality  
+Le cache serveur utilise `unstable_cache` avec TTL courts et des tags granulaires. Les fonctions de layout, lots et copropriétaires sont déjà parallélisées. Mais plusieurs routes peuvent encore effectuer des sélections trop larges, des requêtes multiples ou du post-traitement côté serveur inutile.
 
-### Améliorations
-⚠️ Aucun `.test.tsx` dans `/src/app/(dashboard)/dashboard/DashboardSections.tsx` (nouvelles compos Sprint 2/3)  
-⚠️ Pas de E2E tests (Playwright/Cypress) pour les flows critiques (suppression copropriété, appels de fonds)  
+**Plan :**
 
----
+1. Mesurer la durée P50/P95 des pages dynamiques.
+2. Auditer les `.select('*')` et remplacer les colonnes larges par des projections strictes.
+3. Centraliser les snapshots dashboard déjà parallélisés pour éviter les double-fetches.
+4. Supprimer les erreurs cachées dans les fonctions de cache : retourner une erreur explicite ou un fallback observé.
+5. Vérifier les index SQL sur les clés de filtrage et d’ordonnancement.
 
-## 6. 📋 Checklist Optimisation
+Priorités SQL probables :
 
-### Pour chaque release
-- [ ] `npm prune` avant push
-- [ ] Vérifier bundle size : `next build` → affiche taille
-- [ ] Lighthouse audit sur `/` (landing) et `/dashboard` (auth-required)
-- [ ] Test Supabase latency : `SELECT COUNT(*) FROM logs WHERE ...` (5s max)
-- [ ] Vérifier Core Web Vitals sur PageSpeed Insights
+- `lots(copropriete_id, position)`
+- `coproprietaires(copropriete_id, nom)`
+- `depenses(copropriete_id, date_depense)`
+- `appels_de_fonds(copropriete_id, date_echeance)`
+- `assemblees_generales(copropriete_id, date_ag)`
 
----
+**Validation :**
 
-## 7. 🏁 Summary — Impact potentiel
+- P95 serveur inférieur au seuil produit retenu, sans doublement des requêtes.
+- Aucun `.select('*')` sur les grandes listes.
+- Indexs vérifiés avec `EXPLAIN` sur les requêtes réelles.
 
-| Action | Difficulté | Gain perf | Impact UX |
-|--------|-----------|-----------|-----------|
-| jsPDF server-only | ⭐ | +5-10% bundle | Faible mais important |
-| Paralléliser suppression | ⭐⭐ | +50% latence | 🎯 **Très haut** |
-| Nettoyer deps | ⭐ | +5% disk | Hygiène dev |
-| Images optimisées | ⭐⭐⭐ | +30-40% image payload | 🎯 **Haut (mobile)** |
-| Fusionner useEffect | ⭐⭐ | +10-20ms INP | Modéré mais visible |
+### P2 — Retirer les optimisations risquées ou obsolètes
 
----
+**État :** à revoir
 
-**Prochaine étape :** Implémenter T1 & T2 en priorité → impact utilisateur immédiat.
+La configuration active `optimizeCss: true`, le `cssChunking: loose` et `@next/bundle-analyzer`.
+
+Risques :
+
+- `optimizeCss` repose sur une extraction CSS supplémentaire potentiellement instable avec Tailwind 4.
+- Le CSS généré reste une ressource de 111 KiB côté compilation.
+- Les headers personnalisés sur `/_next/static/` peuvent être redondants avec les comportements Next/Vercel.
+
+**Plan :**
+
+1. Vérifier chaque option après la mise à niveau.
+2. Désactiver et mesurer une optimisation à la fois.
+3. Conserver uniquement les optimisations qui améliorent vraiment LCP ou le poids transféré.
+4. Mesurer le CSS final en production, pas uniquement en build local.
+
+### P2 — Corriger les assets restant hors Next Image
+
+**État :** confirmé uniquement sur un composant hors landing
+
+`src/app/(dashboard)/incidents/IncidentCard.tsx` utilise encore `<img>` pour les photos d’incidents. Les autres `<img>` détectés dans la landing sont absents.
+
+**Plan :**
+
+- remplacer cette photo par `next/image` si elle provient d’une URL compatible ;
+- définir des dimensions stables ;
+- utiliser `sizes` adapté ;
+- lazy-load below-the-fold ;
+- préserver `object-cover`.
+
+**Objectif :**
+
+- aucune image utilisateur sans dimensions ni lazy-loading ;
+- pas de CLS sur les cartes incidents.
+
+### P2 — Stabiliser les composants interactifs
+
+**État :** partiellement corrigé
+
+`LandingStickyCTA` utilise déjà un scroll passif avec `requestAnimationFrame`, un IntersectionObserver et quatre effets dont un reste dédié à la gestion du footer. `CookieBanner` lit désormais le stockage dans les effets plutôt qu’au chargement SSR.
+
+**Plan :**
+
+1. Conserver le rAF sur le scroll.
+2. Supprimer les re-renders inutiles avec des dérivations simples.
+3. Exécuter les listeners de cookie, focus et fermeture dans des effets séparés uniquement si nécessaire.
+4. Pré-server le DOM du bandeau avec `isReady` pour éviter tout changement visible inutile.
+
+**Objectif :**
+
+- aucune long task liée à ces composants ;
+- INP stable sous les seuils producteurs ;
+- pas de CLS sur ouverture/fermeture du bandeau.
+
+## Plan d’implémentation par vagues
+
+### Vague 1 — Sécurité et mesure
+
+1. Mettre à niveau Next.js.
+2. Relancer `npm run build`, `npm test` et `npm run lint`.
+3. Générer un bundle report en production.
+4. Exécuter Lighthouse sur `/` et trois routes représentatives.
+5. Capturer P50/P95 du serveur.
+
+Livrable : un tableau de référence avant/après avec les mêmes appareils et mêmes conditions.
+
+### Vague 2 — Gain immédiat
+
+1. Retirer jsPDF des bundles initiaux.
+2. Charger GTM/gtag après consentement confirmé et en idle.
+3. Remplacer `<img>` incident par `next/image`.
+4. Supprimer les imports ou composants inutilisés trouvés par le bundle report.
+
+Livrable : baisse mesurée du JS initial et du poids réseau.
+
+### Vague 3 — Routes lourdes
+
+1. Desserte des modales PDF, DnD, admin et workflows complexes.
+2. Projeter strictement les données Supabase.
+3. Ajouter les index SQL vérifiés.
+4. Vérifier les requêtes du dashboard avec des logs P95.
+
+Livrable : routes dashboard sous le budget annoncé.
+
+### Vague 4 — Automatisation
+
+1. Budget de bundle dans la CI.
+2. Lighthouse CI sur `/`, `/login`, `/dashboard`, `/assemblees/[id]`.
+3. Alertes sur LCP, TBT, CLS et taille des chunks.
+4. Tests de régression PDF.
+5. Tableau de bord P50/P95 des temps serveur.
+
+## Budgets recommandés
+
+| Cible | Budget recommandé |
+|---|---:|
+| Landing — Performance Lighthouse | ≥ 90 |
+| Landing — LCP mobile | ≤ 2,5 s |
+| Landing — TTI | ≤ 3,5 s |
+| Landing — CLS | ≤ 0,05 |
+| Poids réseau initial landing | ≤ 350 KiB |
+| Chunks applicatifs lourds | ≤ 200 KiB chacun |
+| Route dashboard moyenne | ≤ 750 KiB décompressés |
+| `/assemblees/[id]` | ≤ 700 KiB décompressés |
+| Long tasks | aucune long task applicative |
+| Build | succès sans avertissement bloquant |
+
+## Tests à exécuter après chaque vague
+
+- `npm run build`
+- `npm run lint`
+- `npm test`
+- Lighthouse mobile sur la landing
+- Lighthouse desktop sur la landing
+- Lighthouse sur `/dashboard`, `/assemblees/[id]`, `/appels-de-fonds`
+- Vérification manuelle des exports PDF
+- Vérification du consentement cookie analytics
+- Vérification des images incidents
+- Vérification des requêtes Supabase critiques P50/P95
