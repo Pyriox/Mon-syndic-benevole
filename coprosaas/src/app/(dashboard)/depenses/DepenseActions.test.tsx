@@ -80,6 +80,9 @@ describe('DepenseActions', () => {
     expect(screen.getByText(/Chargement des clés spéciales configurées/i)).not.toBeNull();
     expect(screen.queryByText(/Aucune clé spéciale avec base affectée n’est encore configurée/i)).toBeNull();
 
+    await waitFor(() => {
+      expect(pendingLots.release).toBeDefined();
+    });
     pendingLots.release?.();
 
     await waitFor(() => {

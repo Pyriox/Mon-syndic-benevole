@@ -33,27 +33,24 @@ export default async function AGDetailPage({ params }: Props) {
   const canWrite = isSubscribed(copro?.plan);
   const db = supabase; // Les RLS policies autorisent la lecture pour les deux rôles
 
-  const { data: ag } = await db
-    .from('assemblees_generales')
-    .select('id, copropriete_id, titre, date_ag, lieu, notes, statut, quorum_atteint, convocation_envoyee_le, pv_envoye_le, coproprietes(id, nom, adresse, ville, code_postal, syndic_id)')
-    .eq('id', id)
-    .single();
+  const scopeId = selectedCoproId ?? 'none';
 
-  if (!ag || ag.copropriete_id !== selectedCoproId) notFound();
-
-  const copropriete = Array.isArray(ag.coproprietes)
-    ? (ag.coproprietes[0] ?? null)
-    : (ag.coproprietes ?? null);
-  const agWithCopropriete = { ...ag, coproprietes: copropriete };
-
-  // Toutes les données liées chargées en parallèle
+  // Une seule vague de requêtes : l'AG et ses données liées ne dépendent que de l'id d'URL
+  // et de la copropriété sélectionnée. L'appartenance de l'AG est vérifiée juste après.
   const [
+    { data: ag },
     { data: resolutions },
     { data: coproprietaires },
     { data: lotsData },
     { data: presences },
     { data: coproAddons },
+    { data: deliveries },
   ] = await Promise.all([
+    db
+      .from('assemblees_generales')
+      .select('id, copropriete_id, titre, date_ag, lieu, notes, statut, quorum_atteint, convocation_envoyee_le, pv_envoye_le, coproprietes(id, nom, adresse, ville, code_postal, syndic_id)')
+      .eq('id', id)
+      .single(),
     db
       .from('resolutions')
       .select('id, ag_id, numero, titre, description, statut, majorite, voix_pour, voix_contre, voix_abstention, type_resolution, budget_postes, fonds_travaux_montant, designation_resultats, date_fin_mandat, montant_travaux, devis_url')
@@ -63,13 +60,13 @@ export default async function AGDetailPage({ params }: Props) {
     db
       .from('coproprietaires')
       .select('id, nom, prenom, email')
-      .eq('copropriete_id', ag.copropriete_id)
+      .eq('copropriete_id', scopeId)
       .order('nom'),
     // Lots et tantièmes de la copropriété (pour le calcul légal des votes)
     db
       .from('lots')
       .select('tantiemes, coproprietaire_id')
-      .eq('copropriete_id', ag.copropriete_id),
+      .eq('copropriete_id', scopeId),
     // Feuille de présence pour cette AG
     db
       .from('ag_presences')
@@ -78,8 +75,22 @@ export default async function AGDetailPage({ params }: Props) {
     db
       .from('copro_addons')
       .select('addon_key, status, current_period_end, cancel_at_period_end')
-      .eq('copropriete_id', ag.copropriete_id),
+      .eq('copropriete_id', scopeId),
+    // Statuts e-mail (convocation / PV) : réservés au syndic
+    isSyndic
+      ? db
+          .from('email_deliveries')
+          .select('recipient_email, status, template_key')
+          .eq('ag_id', id)
+      : Promise.resolve({ data: null }),
   ]);
+
+  if (!ag || ag.copropriete_id !== selectedCoproId) notFound();
+
+  const copropriete = Array.isArray(ag.coproprietes)
+    ? (ag.coproprietes[0] ?? null)
+    : (ag.coproprietes ?? null);
+  const agWithCopropriete = { ...ag, coproprietes: copropriete };
 
   // Calcul des tantièmes (utilisé pour quorum et votes)
   const totalTantiemes = (lotsData ?? []).reduce((s, l) => s + (l.tantiemes ?? 0), 0);
@@ -111,10 +122,6 @@ export default async function AGDetailPage({ params }: Props) {
   const pvStatusByEmail: Record<string, AgEmailStatut> = {};
   if (isSyndic) {
     const CONVOCATION_KEYS = ['ag_convocation', 'ag_convocation_reminder_j14', 'ag_convocation_reminder_j7', 'ag_convocation_unopened_relance'];
-    const { data: deliveries } = await db
-      .from('email_deliveries')
-      .select('recipient_email, status, template_key')
-      .eq('ag_id', id);
     for (const d of deliveries ?? []) {
       if (!d.recipient_email || !d.template_key) continue;
       const email = d.recipient_email.toLowerCase();

@@ -8,7 +8,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { createClient } from '@/lib/supabase/client';
+import { createClient } from '@/lib/supabase/lazy-client';
 import { revalidateCoproFinance } from '@/lib/actions/revalidate-copro-finance';
 import { applyCoproprietaireBalanceDelta, resolveAppelBalanceAccountType } from '@/lib/coproprietaire-balance';
 import { formatEuros, LABELS_CATEGORIE, parseBudgetPostesFromDescription, repartitionParPostesDetailed } from '@/lib/utils';

@@ -16,7 +16,7 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { createClient } from '@/lib/supabase/client';
+import { createClient } from '@/lib/supabase/lazy-client';
 import Badge from '@/components/ui/Badge';
 import Card from '@/components/ui/Card';
 import { CoproprietaireEdit, CoproprietaireDelete, CoproprietaireInvite, type CoproprietaireListItem } from './CoproprietaireActions';

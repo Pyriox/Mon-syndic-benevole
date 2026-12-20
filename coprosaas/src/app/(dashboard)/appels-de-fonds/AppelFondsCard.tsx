@@ -14,7 +14,7 @@ import {
   repartitionParPostes,
   repartitionParPostesDetailed,
 } from '@/lib/utils';
-import { createClient } from '@/lib/supabase/client';
+import { createClient } from '@/lib/supabase/lazy-client';
 import { revalidateCoproFinance } from '@/lib/actions/revalidate-copro-finance';
 import { buildAvisAppelFondsPdfDisplayName, buildAvisAppelFondsPdfFileName } from '@/lib/pdf-filenames';
 import dynamic from 'next/dynamic';

@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
-import { createClient } from '@/lib/supabase/client';
+import { createClient } from '@/lib/supabase/lazy-client';
 import { buildCoproStorageDownloadHref, extractStorageBasename } from '@/lib/storage-path';
 import Button from '@/components/ui/Button';
 import Modal from '@/components/ui/Modal';

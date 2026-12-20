@@ -7,7 +7,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { createClient } from '@/lib/supabase/client';
+import { createClient } from '@/lib/supabase/lazy-client';
 import { CheckCircle, XCircle, MinusCircle, Plus, Trash2 } from 'lucide-react';
 import { formatEuros, formatRepartitionScope } from '@/lib/utils';
 

@@ -6,7 +6,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { createClient } from '@/lib/supabase/client';
+import { createClient } from '@/lib/supabase/lazy-client';
 import { buildCoproStorageDownloadHref } from '@/lib/storage-path';
 import Badge from '@/components/ui/Badge';
 import Button from '@/components/ui/Button';

@@ -7,7 +7,7 @@
 
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { createClient } from '@/lib/supabase/client';
+import { createClient } from '@/lib/supabase/lazy-client';
 import Button from '@/components/ui/Button';
 import { Save, SkipForward, Plus, Trash2, CheckCircle2, Pencil, Users, AlertTriangle, Zap } from 'lucide-react';
 import { formatEuros, TYPES_RESOLUTION } from '@/lib/utils';

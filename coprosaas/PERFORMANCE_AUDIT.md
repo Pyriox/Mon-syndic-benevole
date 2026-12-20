@@ -11,7 +11,7 @@ L’application est globalement saine : le dernier Lighthouse local mesure une p
 
 Les hotspots prioritaires sont :
 
-1. Décharger les générations PDF lourdes hors du JavaScript initial.
+1. Espace client : aligner la région Vercel sur Supabase, réduire les cascades de requêtes et retirer Supabase navigateur du JS initial.
 2. Réduire le coût du chargement tiers Google après consentement.
 3. Réduire les premiers bundles des routes dashboard.
 4. Éviter les requêtes, sérialisations et états inutiles côté serveur.
@@ -59,8 +59,19 @@ Résultat :
 - TypeScript réussi.
 - Pages statiques/blog identifiées comme prérendues.
 - Routes dashboard identifiées comme dynamiques.
-- Un paquet chunk de 440 KiB contient jsPDF/autotable.
-- Une route dashboard peut dépasser 1 MiB de JavaScript `firstLoadUncompressedJsBytes`.
+- Une route dashboard peut approcher 1 MiB de JavaScript `firstLoadUncompressedJsBytes` (environ 400 KiB de socle React/Next, 252 KiB de Supabase navigateur, le reste en code applicatif).
+
+### Corrections appliquées à l’espace client
+
+| Route | JS initial avant | JS initial après |
+|---|---:|---:|
+| `/assemblees/[id]` | 989 KiB | 736 KiB |
+| `/coproprietaires` | 911 KiB | 661 KiB |
+| `/appels-de-fonds` | 899 KiB | 650 KiB |
+
+- `src/lib/supabase/lazy-client.ts` : client Supabase navigateur chargé au premier `await`, utilisé par 21 composants d’actions du dashboard. Plus aucune route du dashboard n’embarque supabase-js dans son JS initial.
+- Page détail AG : une seule vague de requêtes parallèles au lieu de quatre attentes successives.
+- Page copropriétaires : seul le dernier mouvement de solde par copropriétaire est transmis au client (l’historique complet est chargé à l’ouverture de la modale) ; suppression de `revalidate = 60`, sans effet sur une page dynamique.
 
 ### Vérifications post-mise à niveau
 
@@ -102,38 +113,24 @@ Next.js a été mis à niveau de 16.4.2 vers 16.5.3. Le build termine désormais
 - Aucun avertissement de vulnérabilité critique.
 - Les routes statiques/dynamiques restent identiques.
 
-### P1 — Décharger jsPDF des bundles initiaux
+### jsPDF — déjà chargé à la demande (aucune action)
 
-**État :** confirmé
+**État :** vérifié, correction d’une version précédente de cet audit
 
-Le paquet jsPDF est importé directement dans trois composants PDF client :
+jsPDF/autotable sont déjà isolés dans des chunks dynamiques : `next/dynamic` dans `AppelFondsCard.tsx` et `assemblees/[id]/PDFButtons.tsx`, `import()` au clic ailleurs. Aucun des chunks de `firstLoadChunkPaths` des 38 routes ne contient jsPDF.
 
-- `src/app/(dashboard)/appels-de-fonds/AppelFondsPDF.tsx`
-- `src/app/(dashboard)/assemblees/[id]/ConvocationPDF.tsx`
-- `src/app/(dashboard)/assemblees/[id]/PVPDF.tsx`
+### P1 — Supabase navigateur dans le JS initial du dashboard
 
-Le chunk `450na3m7fneg4.js` fait 440 KiB et contient jsPDF/autotable.
+**État :** vérifié
 
-Les impacts probables sont :
-
-- chargement inutile sur les écrans qui ne génèrent pas de PDF ;
-- JavaScript initial plus lourd ;
-- TTI dégradé sur les écrans AG, appels de fonds et détail de copropriété ;
-- exécution client plus coûteuse lors de l’hydratation.
+Un chunk de 252 KiB (`supabase-js` + GoTrue) fait partie du JS initial de 23 des 38 routes : il est tiré par les composants client d’actions (`*Actions.tsx`, `*Card.tsx`, `CoproDelete.tsx`, etc.) qui appellent `createClient()` dès le rendu.
 
 **Plan :**
 
-1. Transformer les imports statiques de jsPDF/autotable en imports déclenchés seulement au clic.
-2. Préserver les fonctionnalités PDF dans des modules dédiés.
-3. Utiliser `import type { jsPDF }` dans les utilitaires partagés.
-4. Conserver `server-only` pour le PDF e-mail AG.
-5. Mesurer chaque route avant/après.
+1. Charger `@/lib/supabase/client` à la demande dans les handlers (`const { createClient } = await import(...)`) ou dynamiser les modales d’actions.
+2. À terme, déplacer les écritures vers des Server Actions : plus sûr et plus léger côté navigateur.
 
-**Objectif :**
-
-- supprimer jsPDF des chunks initiaux des routes qui n’exportent pas immédiatement de PDF ;
-- limiter tout chunk de route à moins de 600 KiB décompressés ;
-- aucune régression des exports PDF.
+**Objectif :** retirer ~250 KiB du JS initial des routes dashboard.
 
 ### P1 — Réduire le coût GTM/Analytics
 
@@ -165,7 +162,6 @@ Plusieurs routes dépassent 850–1 000 KiB de JS initial décompressé. Les cai
 
 - composants lourds chargés ensemble ;
 - modales et workflows complexes chargés dès l’ouverture de page ;
-- imports PDF ;
 - dnd-kit ;
 - Supabase et composants UI regroupés dans des chunks communs ;
 - 81 composants déclarés avec `'use client'`, dont certains peuvent être isolés derrière des actions ou modales.
@@ -283,7 +279,7 @@ Livrable : un tableau de référence avant/après avec les mêmes appareils et m
 
 ### Vague 2 — Gain immédiat
 
-1. Retirer jsPDF des bundles initiaux.
+1. Charger Supabase navigateur à la demande (voir P1 dashboard).
 2. Charger GTM/gtag après consentement confirmé et en idle.
 3. Remplacer `<img>` incident par `next/image`.
 4. Supprimer les imports ou composants inutilisés trouvés par le bundle report.

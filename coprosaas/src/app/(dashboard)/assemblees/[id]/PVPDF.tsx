@@ -10,7 +10,7 @@ import Button from '@/components/ui/Button';
 import { buildPvPdfDisplayName, buildPvPdfFileName } from '@/lib/pdf-filenames';
 import { FileDown, Send } from 'lucide-react';
 import { formatDate, formatTime, getParisYear, TYPES_RESOLUTION } from '@/lib/utils';
-import { createClient } from '@/lib/supabase/client';
+import { createClient } from '@/lib/supabase/lazy-client';
 import { addPdfFooters, drawPdfHero, drawPdfInfoCard, drawPdfSectionTitle, ensurePdfSpace, formatPdfEuros, PDF_COLORS } from '@/lib/pdf';
 
 interface Resolution {

@@ -5,7 +5,7 @@
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { createClient } from '@/lib/supabase/client';
+import { createClient } from '@/lib/supabase/lazy-client';
 import { logCurrentUserEvent } from '@/lib/actions/log-user-event';
 import { revalidateCoproFinance } from '@/lib/actions/revalidate-copro-finance';
 import Button from '@/components/ui/Button';

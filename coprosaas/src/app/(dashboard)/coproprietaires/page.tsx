@@ -5,8 +5,6 @@
 import type { Metadata } from 'next';
 export const metadata: Metadata = { title: 'Copropriétaires' };
 
-export const revalidate = 60;
-
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
 import { requireCoproAccess } from '@/lib/supabase/require-copro-access';
@@ -106,7 +104,10 @@ export default async function CoproprietairesPage({ searchParams }: { searchPara
   }));
 
   const totalTantiemes = (allLots ?? []).reduce((sum, l) => sum + (l.tantiemes ?? 0), 0);
-  const balanceEventsByCoproprietaire = (balanceEventsRows ?? []).reduce<Record<string, {
+  // Seul le dernier mouvement par copropriétaire est utile ici (date affichée dans la liste) :
+  // l'historique complet est chargé à l'ouverture de la modale via /api/coproprietaires/[id]/balance-events.
+  // Les lignes arrivent triées du plus récent au plus ancien : la première rencontrée est la bonne.
+  const balanceEventsByCoproprietaire: Record<string, {
     id: string;
     event_date: string;
     source_type: CoproprietaireBalanceSourceType;
@@ -116,10 +117,11 @@ export default async function CoproprietairesPage({ searchParams }: { searchPara
     amount: number;
     balance_after: number;
     created_at: string;
-  }[]>>((acc, row) => {
+  }[]> = {};
+  for (const row of balanceEventsRows ?? []) {
     const coproprietaireId = row.coproprietaire_id;
-    if (!coproprietaireId) return acc;
-    acc[coproprietaireId] = [...(acc[coproprietaireId] ?? []), {
+    if (!coproprietaireId || balanceEventsByCoproprietaire[coproprietaireId]) continue;
+    balanceEventsByCoproprietaire[coproprietaireId] = [{
       id: row.id,
       event_date: row.event_date,
       source_type: row.source_type as CoproprietaireBalanceSourceType,
@@ -130,8 +132,7 @@ export default async function CoproprietairesPage({ searchParams }: { searchPara
       balance_after: row.balance_after,
       created_at: row.created_at,
     }];
-    return acc;
-  }, {});
+  }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const nbInscrits = (coproprietaires ?? []).filter((c: any) => c.user_id).length;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
