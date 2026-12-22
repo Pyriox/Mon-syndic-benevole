@@ -56,7 +56,7 @@ function isoDate(d: Date): string {
 export async function GET(req: NextRequest) {
   const cronAuth = getCronAuthState(req);
   if (!cronAuth.ok) {
-    return NextResponse.json({ message: 'Unauthorized', ...cronAuth.debug }, { status: 401 });
+    return NextResponse.json({ message: 'Unauthorized' }, { status: 401 });
   }
 
   const admin = createAdminClient();

@@ -31,7 +31,7 @@ const FROM = `Mon Syndic Bénévole <${process.env.EMAIL_FROM ?? 'noreply@mon-sy
 export async function POST(req: NextRequest) {
   // Rate limiting : 3 demandes par IP par 10 minutes
   const ip = getClientIp(req);
-  if (!await rateLimit(ip, 3, 600_000)) {
+  if (!await rateLimit(`reset-password:ip:${ip}`, 3, 600_000)) {
     return NextResponse.json({ message: 'Trop de tentatives. Réessayez dans 10 minutes.' }, { status: 429 });
   }
 
@@ -45,6 +45,11 @@ export async function POST(req: NextRequest) {
   const email = body.email?.trim().toLowerCase();
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return NextResponse.json({ message: 'Adresse email invalide.' }, { status: 400 });
+  }
+
+  // Limite par adresse : empêche de saturer la boîte d'un tiers depuis plusieurs IP
+  if (!await rateLimit(`reset-password:email:${email}`, 3, 3_600_000)) {
+    return NextResponse.json({ ok: true });
   }
 
   try {
@@ -86,8 +91,9 @@ export async function POST(req: NextRequest) {
     });
 
     if (!tracked.ok) {
+      // Réponse identique à un compte inexistant : pas d'énumération via l'échec d'envoi
       console.error('[reset-password] Resend error:', tracked.errorMessage);
-      return NextResponse.json({ message: 'Erreur lors de l\'envoi de l\'e-mail. Réessayez.' }, { status: 500 });
+      return NextResponse.json({ ok: true });
     }
 
     // Log événement (après envoi réussi, fire-and-forget)

@@ -14,6 +14,7 @@ import { useState, useEffect, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
+import { PASSWORD_HINT, PASSWORD_MIN_LENGTH, getPasswordPolicyError } from '@/lib/password-policy';
 import Button from '@/components/ui/Button';
 import Input from '@/components/ui/Input';
 import SiteLogo from '@/components/ui/SiteLogo';
@@ -86,8 +87,9 @@ function ResetPasswordForm() {
     e.preventDefault();
     setError('');
 
-    if (password.length < 8) {
-      setError('Le mot de passe doit contenir au moins 8 caractères.');
+    const passwordError = getPasswordPolicyError(password);
+    if (passwordError) {
+      setError(passwordError);
       return;
     }
     if (password !== confirm) {
@@ -204,7 +206,8 @@ function ResetPasswordForm() {
                   type="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="8 caractères minimum"
+                  placeholder={`${PASSWORD_MIN_LENGTH} caractères minimum`}
+                  hint={PASSWORD_HINT}
                   required
                   autoComplete="new-password"
                 />

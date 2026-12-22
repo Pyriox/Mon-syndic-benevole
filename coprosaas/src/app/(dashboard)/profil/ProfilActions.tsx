@@ -12,6 +12,7 @@ import { createClient } from '@/lib/supabase/lazy-client';
 import Button from '@/components/ui/Button';
 import Input from '@/components/ui/Input';
 import Modal from '@/components/ui/Modal';
+import { PASSWORD_HINT, PASSWORD_MIN_LENGTH, getPasswordPolicyError } from '@/lib/password-policy';
 import { Pencil, Home, Mail, Lock, Check, X, Trash2, AlertTriangle, CheckCircle2 } from 'lucide-react';
 
 /** Normalise un numéro de téléphone français au format XX XX XX XX XX */
@@ -479,8 +480,9 @@ export function SecurityActions({ currentEmail }: { currentEmail: string }) {
       setPwLoading(false);
       return;
     }
-    if (newPassword.length < 8) {
-      setPwError('Le mot de passe doit contenir au moins 8 caractères.');
+    const passwordPolicyError = getPasswordPolicyError(newPassword);
+    if (passwordPolicyError) {
+      setPwError(passwordPolicyError);
       setPwLoading(false);
       return;
     }
@@ -543,7 +545,7 @@ export function SecurityActions({ currentEmail }: { currentEmail: string }) {
       <Modal isOpen={pwOpen} onClose={closePw} title="Changer de mot de passe">
         <form onSubmit={handlePasswordChange} className="space-y-4">
           <Input label="Mot de passe actuel" type="password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} required />
-          <Input label="Nouveau mot de passe" type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} required placeholder="8 caractères minimum" />
+          <Input label="Nouveau mot de passe" type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} required placeholder={`${PASSWORD_MIN_LENGTH} caractères minimum`} hint={PASSWORD_HINT} />
           <Input label="Confirmer le nouveau mot de passe" type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} required />
           {pwError && <p className="text-sm text-red-600">{pwError}</p>}
           {pwSuccess && <p className="text-sm text-green-600">{pwSuccess}</p>}

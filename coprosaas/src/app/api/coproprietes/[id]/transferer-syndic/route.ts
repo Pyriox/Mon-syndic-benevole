@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { createServerClient } from '@supabase/ssr';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { rateLimit } from '@/lib/rate-limit';
 
 function makeSupabase(cookieStore: Awaited<ReturnType<typeof cookies>>) {
   return createServerClient(
@@ -27,11 +28,25 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: 'Non autorisé' }, { status: 401 });
 
-  const body = await request.json();
-  const { email } = body as { email: string };
+  if (!await rateLimit(`transfer-syndic:${user.id}`, 5, 10 * 60_000)) {
+    return NextResponse.json({ error: 'Trop de tentatives. Réessayez dans 10 minutes.' }, { status: 429 });
+  }
 
-  if (!email) {
-    return NextResponse.json({ error: 'Email requis' }, { status: 400 });
+  const body = await request.json().catch(() => null) as { email?: unknown; password?: unknown } | null;
+  const email = typeof body?.email === 'string' ? body.email.trim() : '';
+  const password = typeof body?.password === 'string' ? body.password : '';
+
+  if (!email || !password) {
+    return NextResponse.json({ error: 'Email et mot de passe requis' }, { status: 400 });
+  }
+
+  // Ré-authentification : une session volée ne suffit pas à céder une copropriété
+  const { error: passwordError } = await supabase.auth.signInWithPassword({
+    email: user.email ?? '',
+    password,
+  });
+  if (passwordError) {
+    return NextResponse.json({ error: 'Mot de passe incorrect.' }, { status: 401 });
   }
 
   // Vérifier que la copropriété appartient bien à l'utilisateur connecté

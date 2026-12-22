@@ -19,7 +19,7 @@ const SITE_URL      = getCanonicalSiteUrl();
 export async function POST(req: NextRequest) {
   // Rate limit : 20 messages par IP par minute
   const ip = getClientIp(req);
-  if (!await rateLimit(ip, 20, 60_000)) {
+  if (!await rateLimit(`support-client-reply:${ip}`, 20, 60_000)) {
     return NextResponse.json({ message: 'Trop de tentatives. Réessayez dans une minute.' }, { status: 429 });
   }
 

@@ -7,6 +7,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getClientIp, rateLimit } from '@/lib/rate-limit';
+import { getPasswordPolicyError } from '@/lib/password-policy';
 
 export async function POST(request: NextRequest) {
   const ip = getClientIp(request);
@@ -14,20 +15,24 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Trop de tentatives. Réessayez dans 10 minutes.' }, { status: 429 });
   }
 
-  const body = await request.json() as {
+  const body = await request.json().catch(() => null) as {
     token?: string;
     password?: string;
     prenom?: string;
     nom?: string;
-  };
+  } | null;
+  if (!body) {
+    return NextResponse.json({ error: 'Requête invalide' }, { status: 400 });
+  }
 
   const { token, password, prenom, nom } = body;
 
-  if (!token || !password) {
+  if (typeof token !== 'string' || typeof password !== 'string' || !token || !password) {
     return NextResponse.json({ error: 'token et password requis' }, { status: 400 });
   }
-  if (password.length < 8) {
-    return NextResponse.json({ error: 'Le mot de passe doit contenir au moins 8 caractères.' }, { status: 400 });
+  const passwordError = getPasswordPolicyError(password);
+  if (passwordError) {
+    return NextResponse.json({ error: passwordError }, { status: 400 });
   }
 
   const admin = createAdminClient();
@@ -49,6 +54,18 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Ce lien est invalide ou a expiré.' }, { status: 410 });
   }
 
+  // Réserver l'invitation de façon atomique : deux requêtes simultanées ne peuvent pas la consommer toutes les deux
+  const { data: claimed } = await admin
+    .from('invitations')
+    .update({ statut: 'acceptee' })
+    .eq('token', token)
+    .neq('statut', 'acceptee')
+    .select('token');
+  if (!claimed?.length) {
+    return NextResponse.json({ error: 'Ce lien a déjà été utilisé' }, { status: 410 });
+  }
+  const releaseInvitation = () => admin.from('invitations').update({ statut: invitation.statut }).eq('token', token);
+
   const fullName = `${prenom ?? ''} ${nom ?? ''}`.trim();
 
   // Créer le compte avec email déjà confirmé (pas d'email Supabase envoyé)
@@ -65,6 +82,7 @@ export async function POST(request: NextRequest) {
   });
 
   if (createError) {
+    await releaseInvitation();
     // Email déjà utilisé ou autre erreur
     if (createError.message.toLowerCase().includes('already')) {
       return NextResponse.json({
@@ -74,7 +92,8 @@ export async function POST(request: NextRequest) {
       }, { status: 409 });
     }
 
-    return NextResponse.json({ error: createError.message }, { status: 400 });
+    console.error('[invitations/register] createUser error:', createError.message);
+    return NextResponse.json({ error: 'Impossible de créer le compte. Vérifiez le mot de passe et réessayez.' }, { status: 400 });
   }
 
   const userId = created.user.id;
@@ -104,9 +123,6 @@ export async function POST(request: NextRequest) {
       solde: 0,
     });
   }
-
-  // Marquer l'invitation comme acceptée
-  await admin.from('invitations').update({ statut: 'acceptee' }).eq('token', token);
 
   await Promise.all([
     admin.from('user_events').insert({

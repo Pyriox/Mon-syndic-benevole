@@ -14,7 +14,7 @@ export async function POST(req: NextRequest) {
     if (!user) return NextResponse.json({ error: 'Non authentifié' }, { status: 401 });
 
     // Rate limiting : 10 tentatives de checkout par utilisateur par minute
-    if (!await rateLimit(user.id, 10, 60_000)) {
+    if (!await rateLimit(`stripe-checkout:${user.id}`, 10, 60_000)) {
       return NextResponse.json({ error: 'Trop de tentatives. Réessayez dans une minute.' }, { status: 429 });
     }
 
@@ -174,8 +174,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ url: session.url });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Erreur interne';
-    console.error('[stripe/checkout]', message);
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error('[stripe/checkout]', err instanceof Error ? err.message : 'Erreur interne');
+    return NextResponse.json({ error: 'Impossible de démarrer le paiement. Réessayez.' }, { status: 500 });
   }
 }

@@ -4,6 +4,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { extractStoragePath } from '@/lib/storage-path';
 
 const STORAGE_BUCKET = 'documents';
+const INCIDENT_PHOTO_PATH = /^incidents\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-\d+\.[a-z]+$/i;
 
 export async function GET(request: NextRequest) {
   const supabase = await createClient();
@@ -31,6 +32,23 @@ export async function GET(request: NextRequest) {
   ]);
 
   if (!asSyndic && !asOwner) {
+    return NextResponse.json({ error: 'Accès refusé' }, { status: 403 });
+  }
+
+  // Le fichier doit appartenir à la copropriété dont l'accès vient d'être vérifié :
+  // soit sous son préfixe `<coproId>/`, soit une photo d'incident rattachée à cette copropriété.
+  const incidentPhoto = storagePath.match(INCIDENT_PHOTO_PATH);
+  let belongsToCopro = storagePath.startsWith(`${coproId}/`);
+  if (!belongsToCopro && incidentPhoto) {
+    const { data: incident } = await admin
+      .from('incidents')
+      .select('id')
+      .eq('id', incidentPhoto[1])
+      .eq('copropriete_id', coproId)
+      .maybeSingle();
+    belongsToCopro = Boolean(incident);
+  }
+  if (!belongsToCopro) {
     return NextResponse.json({ error: 'Accès refusé' }, { status: 403 });
   }
 

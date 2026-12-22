@@ -17,6 +17,7 @@ export default function TransfertSyndic({ coproprieteId, coproprieteNom }: Trans
   const [isOpen, setIsOpen] = useState(false);
   const [email, setEmail] = useState('');
   const [confirm, setConfirm] = useState('');
+  const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -26,6 +27,7 @@ export default function TransfertSyndic({ coproprieteId, coproprieteNom }: Trans
     setIsOpen(false);
     setEmail('');
     setConfirm('');
+    setPassword('');
     setError('');
   };
 
@@ -43,7 +45,7 @@ export default function TransfertSyndic({ coproprieteId, coproprieteNom }: Trans
     const res = await fetch(`/api/coproprietes/${coproprieteId}/transferer-syndic`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: email.trim() }),
+        body: JSON.stringify({ email: email.trim(), password }),
     });
 
     const data = await res.json();
@@ -121,6 +123,20 @@ export default function TransfertSyndic({ coproprieteId, coproprieteNom }: Trans
             </p>
           </div>
 
+          {/* Ré-authentification */}
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              Votre mot de passe
+            </label>
+            <Input
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+              autoComplete="current-password"
+            />
+          </div>
+
           {error && (
             <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
               {error}
@@ -134,7 +150,7 @@ export default function TransfertSyndic({ coproprieteId, coproprieteNom }: Trans
             <Button
               type="submit"
               loading={loading}
-              disabled={!email || confirm.trim() !== CONFIRM_TEXT}
+              disabled={!email || !password || confirm.trim() !== CONFIRM_TEXT}
               className="bg-amber-600 hover:bg-amber-700 text-white"
             >
               <ArrowRightLeft size={14} /> Transférer la gestion

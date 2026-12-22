@@ -15,6 +15,7 @@ import Input from '@/components/ui/Input';
 import SiteLogo from '@/components/ui/SiteLogo';
 import { Lock, ArrowRight, Building2, Users, FileText, CalendarDays } from 'lucide-react';
 import { getCanonicalSiteUrl } from '@/lib/site-url';
+import { PASSWORD_HINT, PASSWORD_MIN_LENGTH, getPasswordPolicyError } from '@/lib/password-policy';
 import { buildInvitationLoginHref, getInvitationAcceptanceState } from '@/lib/invitation-acceptance';
 
 const BENEFITS = [
@@ -188,9 +189,9 @@ function RegisterForm() {
       void trackAnonymousRegisterEvent({ error: 'password_mismatch' });
       return;
     }
-    if (formData.password.length < 8) {
-      const errMsg = 'Le mot de passe doit contenir au moins 8 caractères.';
-      setError(errMsg);
+    const passwordError = getPasswordPolicyError(formData.password);
+    if (passwordError) {
+      setError(passwordError);
       void trackAnonymousRegisterEvent({ error: 'password_too_short' });
       return;
     }
@@ -509,10 +510,10 @@ function RegisterForm() {
               autoComplete="new-password"
               value={formData.password}
               onChange={handleChange}
-              placeholder="Minimum 8 caractères"
+              placeholder={`Minimum ${PASSWORD_MIN_LENGTH} caractères`}
               required
-              hint={!formData.password || formData.password.length >= 8 ? 'Au moins 8 caractères' : undefined}
-              error={formData.password && formData.password.length < 8 ? 'Au moins 8 caractères requis.' : undefined}
+              hint={!formData.password || [...formData.password].length >= PASSWORD_MIN_LENGTH ? PASSWORD_HINT : undefined}
+              error={formData.password && [...formData.password].length < PASSWORD_MIN_LENGTH ? `Au moins ${PASSWORD_MIN_LENGTH} caractères requis.` : undefined}
             />
 
             <Input

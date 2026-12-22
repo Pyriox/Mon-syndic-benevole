@@ -12,10 +12,10 @@ async function getAuthorizedIncident(incidentId: string, userId: string) {
 
   const { data: incident } = await admin
     .from('incidents')
-    .select('id, copropriete_id, photo_url')
+    .select('id, copropriete_id, photo_url, declare_par')
     .eq('id', incidentId)
     .maybeSingle();
-  if (!incident) return { admin, incident: null };
+  if (!incident) return { admin, incident: null, isSyndic: false };
 
   const [{ data: copro }, { data: coproprietaire }] = await Promise.all([
     admin
@@ -32,9 +32,9 @@ async function getAuthorizedIncident(incidentId: string, userId: string) {
       .maybeSingle(),
   ]);
 
-  if (!copro && !coproprietaire) return { admin, incident: null };
+  if (!copro && !coproprietaire) return { admin, incident: null, isSyndic: false };
 
-  return { admin, incident };
+  return { admin, incident, isSyndic: Boolean(copro) };
 }
 
 export async function GET(
@@ -71,8 +71,12 @@ export async function POST(
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: 'Non autorisé' }, { status: 401 });
 
-  const { admin, incident } = await getAuthorizedIncident(incidentId, user.id);
+  const { admin, incident, isSyndic } = await getAuthorizedIncident(incidentId, user.id);
   if (!incident) return NextResponse.json({ error: 'Accès refusé' }, { status: 403 });
+  // Seuls le syndic et le déclarant peuvent remplacer la photo d'un incident
+  if (!isSyndic && incident.declare_par !== user.id) {
+    return NextResponse.json({ error: 'Accès refusé' }, { status: 403 });
+  }
 
   // Lire la pièce jointe
   const formData = await req.formData();

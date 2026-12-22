@@ -1,4 +1,11 @@
 import type { NextRequest } from 'next/server';
+import { timingSafeEqual } from 'node:crypto';
+
+function safeEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  return bufA.length === bufB.length && timingSafeEqual(bufA, bufB);
+}
 
 export function extractCronSecretCandidate(value: string | null | undefined): string | null {
   if (!value) return null;
@@ -17,7 +24,7 @@ export function isValidCronSecret(
   const normalizedExpected = extractCronSecretCandidate(expected);
   const normalizedProvided = extractCronSecretCandidate(provided);
 
-  return Boolean(normalizedExpected && normalizedProvided && normalizedExpected === normalizedProvided);
+  return Boolean(normalizedExpected && normalizedProvided && safeEqual(normalizedExpected, normalizedProvided));
 }
 
 function getConfiguredCronSecrets(): string[] {

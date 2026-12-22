@@ -103,6 +103,19 @@ export async function POST(request: NextRequest) {
 
   let token: string;
 
+  // Le lot doit appartenir à cette copropriété (sinon il serait rattaché à un autre lot à l'inscription)
+  if (lot_id) {
+    const { data: lot } = await supabase
+      .from('lots')
+      .select('id')
+      .eq('id', lot_id)
+      .eq('copropriete_id', copropriete_id)
+      .maybeSingle();
+    if (!lot) {
+      return NextResponse.json({ error: 'Lot invalide pour cette copropriété' }, { status: 400 });
+    }
+  }
+
   if (existing) {
     // Réutiliser l'invitation existante
     token = existing.token;

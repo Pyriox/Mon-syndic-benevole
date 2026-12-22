@@ -85,10 +85,7 @@ export async function GET(req: NextRequest) {
   // Protection par secret partagé (Vercel ajoute Authorization: Bearer <CRON_SECRET>)
   const cronAuth = getCronAuthState(req);
   if (!cronAuth.ok) {
-    return NextResponse.json({
-      message: 'Unauthorized',
-      ...cronAuth.debug,
-    }, { status: 401 });
+    return NextResponse.json({ message: 'Unauthorized' }, { status: 401 });
   }
 
   const onboardingOnly = req.nextUrl.searchParams.get('onboarding_only') === '1';
