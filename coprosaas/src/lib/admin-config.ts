@@ -16,10 +16,15 @@ export const ADMIN_EMAIL = (process.env.ADMIN_EMAIL ?? 'tpn.fabien@gmail.com').t
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function isAdminUser(userId: string, supabase: any): Promise<boolean> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('admin_users')
     .select('user_id')
     .eq('user_id', userId)
     .maybeSingle();
+  // Fail-closed : une erreur de lecture ne doit jamais être interprétée comme un accès accordé ni masquée.
+  if (error) {
+    console.error('[admin-config] Lecture admin_users impossible, accès refusé:', error.message);
+    return false;
+  }
   return !!data;
 }

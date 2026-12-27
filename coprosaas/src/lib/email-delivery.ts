@@ -286,9 +286,16 @@ export type EmailDeliverySyncCandidate = {
   status: EmailDeliveryStatus;
 };
 
-export async function syncEmailDeliveriesWithResend(rows: EmailDeliverySyncCandidate[]): Promise<void> {
+// Resend limite le débit de l'API : on interroge les envois par petits lots espacés.
+const SYNC_BATCH_SIZE = 2;
+const SYNC_BATCH_PAUSE_MS = 1_000;
+
+export async function syncEmailDeliveriesWithResend(
+  rows: EmailDeliverySyncCandidate[],
+): Promise<{ updated: number; failed: number }> {
+  const summary = { updated: 0, failed: 0 };
   const apiKey = process.env.RESEND_API_KEY;
-  if (!apiKey || rows.length === 0) return;
+  if (!apiKey || rows.length === 0) return summary;
 
   const resend = new Resend(apiKey);
   const admin = createAdminClient();
@@ -302,27 +309,39 @@ export async function syncEmailDeliveriesWithResend(rows: EmailDeliverySyncCandi
     return true;
   });
 
-  await Promise.allSettled(candidates.map(async (row) => {
+  const refresh = async (row: EmailDeliverySyncCandidate) => {
     const providerMessageId = normalizeProviderMessageId(row.providerMessageId);
     if (!providerMessageId) return;
 
     const result = await resend.emails.get(providerMessageId);
-    if (result.error) return;
+    if (result.error) {
+      summary.failed += 1;
+      return;
+    }
 
     const nextStatus = mapProviderEventToStatus(result.data?.last_event ?? '');
     if (!nextStatus || !shouldApplyProviderStatus(row.status, nextStatus)) return;
 
-    await admin.from('email_deliveries').update({
+    const { error } = await admin.from('email_deliveries').update({
       ...buildStatusUpdate(nextStatus),
       subject: result.data?.subject ?? null,
       payload: (result.data ?? {}) as unknown as Record<string, unknown>,
     }).eq('id', row.id);
-  }));
+    if (error) summary.failed += 1;
+    else summary.updated += 1;
+  };
+
+  for (let index = 0; index < candidates.length; index += SYNC_BATCH_SIZE) {
+    if (index > 0) await new Promise((resolve) => setTimeout(resolve, SYNC_BATCH_PAUSE_MS));
+    const results = await Promise.allSettled(candidates.slice(index, index + SYNC_BATCH_SIZE).map(refresh));
+    summary.failed += results.filter((result) => result.status === 'rejected').length;
+  }
+
+  return summary;
 }
 
 export async function backfillEmailDeliveriesFromResend(options: {
   limit?: number;
-  searchQuery?: string;
 } = {}): Promise<number> {
   const apiKey = process.env.RESEND_API_KEY;
   if (!apiKey) return 0;
@@ -333,21 +352,10 @@ export async function backfillEmailDeliveriesFromResend(options: {
 
   const result = await resend.emails.list({ limit });
   if (result.error) {
-    console.error('[email-delivery] resend.emails.list error:', result.error.message);
-    return 0;
+    throw new Error(`resend.emails.list : ${result.error.message}`);
   }
 
-  const needle = options.searchQuery?.trim().toLowerCase() ?? '';
-  const providerEmails = (result.data?.data ?? []).filter((email) => {
-    if (!needle) return true;
-    const haystack = [
-      email.id ?? '',
-      email.subject ?? '',
-      ...(Array.isArray(email.to) ? email.to : []),
-    ].join(' ').toLowerCase();
-    return haystack.includes(needle);
-  });
-
+  const providerEmails = result.data?.data ?? [];
   if (providerEmails.length === 0) return 0;
 
   const providerIds = providerEmails
@@ -383,8 +391,7 @@ export async function backfillEmailDeliveriesFromResend(options: {
     .upsert(rowsToInsert, { onConflict: 'provider_message_id', ignoreDuplicates: true });
 
   if (error) {
-    console.error('[email-delivery] backfillEmailDeliveriesFromResend upsert error:', error.message);
-    return 0;
+    throw new Error(`Import des e-mails Resend : ${error.message}`);
   }
 
   return rowsToInsert.length;

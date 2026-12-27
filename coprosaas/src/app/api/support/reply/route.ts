@@ -16,6 +16,7 @@ import { getCanonicalSiteUrl } from '@/lib/site-url';
 const resend = new Resend(process.env.RESEND_API_KEY);
 const FROM  = `Mon Syndic Bénévole <${process.env.EMAIL_FROM ?? 'noreply@mon-syndic-benevole.fr'}>`;
 import { isAdminUser } from '@/lib/admin-config';
+import { asTrimmedString, isUuid, readJsonObject } from '@/lib/api-body';
 import { logAdminAction } from '@/lib/user-event-log';
 const SITE_URL = getCanonicalSiteUrl();
 
@@ -28,16 +29,15 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ message: 'Non autorisé' }, { status: 403 });
   }
 
-  let body: { ticketId?: string; message?: string };
-  try {
-    body = await req.json();
-  } catch {
+  const body = await readJsonObject(req);
+  if (!body) {
     return NextResponse.json({ message: 'Invalid JSON' }, { status: 400 });
   }
 
-  const { ticketId, message } = body;
+  const ticketId = asTrimmedString(body.ticketId);
+  const message = asTrimmedString(body.message);
 
-  if (!ticketId?.trim() || !message?.trim()) {
+  if (!isUuid(ticketId) || !message) {
     return NextResponse.json({ message: 'Champs manquants' }, { status: 422 });
   }
   if (message.length > 10000) {
@@ -50,7 +50,7 @@ export async function POST(req: NextRequest) {
   const { data: ticket, error: ticketErr } = await admin
     .from('support_tickets')
     .select('id, user_email, user_name, subject, status')
-    .eq('id', ticketId.trim())
+    .eq('id', ticketId)
     .single();
 
   if (ticketErr || !ticket) {
@@ -61,7 +61,7 @@ export async function POST(req: NextRequest) {
   const { error: msgErr } = await admin.from('support_messages').insert({
     ticket_id: ticket.id,
     author:    'admin',
-    content:   message.trim(),
+    content:   message,
   });
   if (msgErr) {
     console.error('[support/reply] insert message error:', msgErr);
@@ -76,7 +76,7 @@ export async function POST(req: NextRequest) {
       .eq('id', ticket.id);
   }
 
-  void logAdminAction({
+  await logAdminAction({
     adminEmail: user.email ?? '',
     eventType: 'admin_support_reply',
     label: `Réponse support envoyée — ticket ${ticket.id}`,
@@ -88,7 +88,7 @@ export async function POST(req: NextRequest) {
   const html = buildSupportReplyEmail({
     userName:     ticket.user_name,
     subject:      ticket.subject,
-    adminMessage: message.trim(),
+    adminMessage: message,
     ticketUrl,
   });
 

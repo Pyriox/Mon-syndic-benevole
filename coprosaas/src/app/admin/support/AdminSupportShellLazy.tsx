@@ -1,6 +1,7 @@
 'use client';
 
 import dynamic from 'next/dynamic';
+import type { AdminSupportShellProps } from './AdminSupportShell';
 
 const AdminSupportShell = dynamic(() => import('./AdminSupportShell'), {
   ssr: false,
@@ -11,11 +12,6 @@ const AdminSupportShell = dynamic(() => import('./AdminSupportShell'), {
   ),
 });
 
-export default function AdminSupportShellLazy(props: {
-  initialTickets: unknown[];
-  initialSearch?: string;
-  initialFilterStatus?: 'all' | 'ouvert' | 'en_cours' | 'resolu';
-  initialTicketId?: string | null;
-}) {
-  return <AdminSupportShell {...(props as any)} />;
+export default function AdminSupportShellLazy(props: AdminSupportShellProps) {
+  return <AdminSupportShell {...props} />;
 }

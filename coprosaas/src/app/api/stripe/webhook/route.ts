@@ -19,6 +19,7 @@ import {
 } from '@/lib/emails/subscription';
 import { trackResendSendResult } from '@/lib/email-delivery';
 import { getCanonicalSiteUrl } from '@/lib/site-url';
+import { invalidateAdminStripeCache } from '@/lib/admin-stripe-cache';
 
 const resend = new Resend(process.env.RESEND_API_KEY);
 const FROM = `Mon Syndic Bénévole <${process.env.EMAIL_FROM ?? 'noreply@mon-syndic-benevole.fr'}>`;
@@ -244,6 +245,9 @@ export async function POST(req: NextRequest) {
     console.error('[Stripe webhook] Erreur reserve event:', message);
     return NextResponse.json({ error: 'Erreur interne webhook.' }, { status: 500 });
   }
+
+  // Les pages admin mettent les lectures Stripe en cache : un nouvel événement les périme.
+  invalidateAdminStripeCache();
 
   try {
     switch (event.type) {

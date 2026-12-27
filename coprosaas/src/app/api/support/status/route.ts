@@ -7,6 +7,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 
 import { isAdminUser } from '@/lib/admin-config';
+import { asTrimmedString, isUuid, readJsonObject } from '@/lib/api-body';
 import { logAdminAction } from '@/lib/user-event-log';
 
 export async function PATCH(req: NextRequest) {
@@ -17,34 +18,33 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ message: 'Non autorisé' }, { status: 403 });
   }
 
-  let body: { ticketId?: string; status?: string };
-  try {
-    body = await req.json();
-  } catch {
+  const body = await readJsonObject(req);
+  if (!body) {
     return NextResponse.json({ message: 'Invalid JSON' }, { status: 400 });
   }
 
   const VALID = ['ouvert', 'en_cours', 'resolu'];
-  const { ticketId, status } = body;
+  const ticketId = asTrimmedString(body.ticketId);
+  const status = asTrimmedString(body.status);
 
-  if (!ticketId?.trim() || !status || !VALID.includes(status)) {
+  if (!isUuid(ticketId) || !VALID.includes(status)) {
     return NextResponse.json({ message: 'Données invalides' }, { status: 422 });
   }
 
   const { error } = await admin
     .from('support_tickets')
     .update({ status })
-    .eq('id', ticketId.trim());
+    .eq('id', ticketId);
 
   if (error) {
     return NextResponse.json({ message: 'Erreur base de données' }, { status: 500 });
   }
 
-  void logAdminAction({
+  await logAdminAction({
     adminEmail: user.email ?? '',
     eventType: 'admin_support_status_changed',
-    label: `Statut du ticket support modifié → ${status} — ${ticketId.trim()}`,
-    metadata: { ticketId: ticketId.trim(), status },
+    label: `Statut du ticket support modifié → ${status} — ${ticketId}`,
+    metadata: { ticketId, status },
   });
 
   return NextResponse.json({ message: 'Statut mis à jour' });

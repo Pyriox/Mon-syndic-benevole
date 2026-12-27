@@ -1,12 +1,6 @@
 ﻿import { ADMIN_EMAIL } from '@/lib/admin-config';
+import { ADMIN_MRR_PRICES, buildEstimatedRevenueMetrics } from '@/lib/admin-dashboard';
 import type { Ga4AdminAnalytics } from '@/lib/ga4-admin';
-
-/** Prix mensuel par plan (abonnement annuel / 12). */
-const PLAN_MONTHLY_PRICE: Record<string, number> = {
-  essentiel: 30,
-  confort: 45,
-  illimite: 80,
-};
 
 // ── Types d'entrée ──────────────────────────────────────────────
 
@@ -74,6 +68,8 @@ export type AdminAnalyticsMetrics = {
   arrEstimate: number;
   mrrEstimate: number;
   activeSubscriptions: number;
+  /** Abonnements actifs dont le plan_id n'a pas de tarif connu : exclus du MRR/ARR plutôt que facturés au tarif Essentiel. */
+  unpricedSubscriptions: number;
   activeTrials: number;
   trialToPaidRate30d: number | null;
   paymentFailed7d: number;
@@ -173,6 +169,51 @@ function isLegacyAdminEmail(email: string | null | undefined) {
   return (email ?? '').trim().toLowerCase() === ADMIN_EMAIL;
 }
 
+type IdentifiedEvent = Pick<UserEventRow, 'created_at' | 'user_email' | 'user_id'>;
+
+/** Clés d'identité d'un événement : user_id et/ou email (tous les événements n'ont pas les deux). */
+function identityKeys(event: IdentifiedEvent): string[] {
+  const keys: string[] = [];
+  if (event.user_id) keys.push(`id:${event.user_id}`);
+  const email = (event.user_email ?? '').trim().toLowerCase();
+  if (email) keys.push(`mail:${email}`);
+  return keys;
+}
+
+/**
+ * Taux de conversion par cohorte : part des utilisateurs entrés dans l'étape `starts`
+ * depuis `sinceMs` qui ont ensuite un événement `ends` (même utilisateur, date >= entrée).
+ * Contrairement à un rapport de volumes bruts, le résultat reste dans [0, 100].
+ */
+function cohortConversionRate(starts: IdentifiedEvent[], ends: IdentifiedEvent[], sinceMs: number): number | null {
+  const endTimesByKey = new Map<string, number[]>();
+  for (const end of ends) {
+    const ts = end.created_at ? Date.parse(end.created_at) : Number.NaN;
+    if (!Number.isFinite(ts)) continue;
+    for (const key of identityKeys(end)) {
+      const list = endTimesByKey.get(key);
+      if (list) list.push(ts);
+      else endTimesByKey.set(key, [ts]);
+    }
+  }
+
+  const cohort = new Map<string, { ts: number; keys: string[] }>();
+  for (const start of starts) {
+    const ts = start.created_at ? Date.parse(start.created_at) : Number.NaN;
+    const keys = identityKeys(start);
+    if (!Number.isFinite(ts) || ts < sinceMs || keys.length === 0) continue;
+    const existing = cohort.get(keys[0]);
+    if (!existing || ts < existing.ts) cohort.set(keys[0], { ts, keys });
+  }
+  if (cohort.size === 0) return null;
+
+  let converted = 0;
+  for (const { ts, keys } of cohort.values()) {
+    if (keys.some((key) => (endTimesByKey.get(key) ?? []).some((endTs) => endTs >= ts))) converted += 1;
+  }
+  return Math.round((converted / cohort.size) * 100);
+}
+
 // ── Fonction principale ─────────────────────────────────────────
 
 export function buildAdminAnalyticsMetrics({
@@ -211,6 +252,7 @@ export function buildAdminAnalyticsMetrics({
   const last24hMs = nowMs - 24 * 60 * 60 * 1000;
   const last7dMs = nowMs - 7 * 24 * 60 * 60 * 1000;
   const last14dMs = nowMs - 14 * 24 * 60 * 60 * 1000;
+  const last30dMs = nowMs - 30 * 24 * 60 * 60 * 1000;
   const adminUserIds = new Set(adminRows.map((row) => row.user_id));
 
   const filterAdmins = <T extends { user_id: string | null; user_email: string | null }>(rows: T[]) =>
@@ -226,24 +268,23 @@ export function buildAdminAnalyticsMetrics({
   const filteredCopros = recentCopros.filter((copro) => !copro.syndic_id || !adminUserIds.has(copro.syndic_id));
   const activeProfiles = recentProfiles.filter((profile) => !adminUserIds.has(profile.id) && !!profile.last_active_at);
 
-  // Revenue (hors comptes admin)
+  // Revenue (hors comptes admin) — mêmes tarifs que le dashboard et /admin/abonnements.
+  // Un plan_id inconnu n'est plus compté au tarif Essentiel : il est isolé dans unpricedSubscriptions.
   const filteredPlanRows = activePlanRows.filter((row) => {
     if (!row.syndic_id) return true;
     return !adminUserIds.has(row.syndic_id);
   });
-  const PLAN_ANNUAL_PRICE: Record<string, number> = {
-    essentiel: 360,
-    confort: 540,
-    illimite: 960,
-  };
-  const mrrEstimate = filteredPlanRows.reduce((sum, row) => {
-    const price = PLAN_MONTHLY_PRICE[row.plan_id ?? ''] ?? PLAN_MONTHLY_PRICE.essentiel;
-    return sum + price;
-  }, 0);
-  const arrEstimate = filteredPlanRows.reduce((sum, row) => {
-    const price = PLAN_ANNUAL_PRICE[row.plan_id ?? ''] ?? PLAN_ANNUAL_PRICE.essentiel;
-    return sum + price;
-  }, 0);
+  const planBreakdown: Record<string, number> = {};
+  for (const row of filteredPlanRows) {
+    const planId = row.plan_id ?? '';
+    planBreakdown[planId] = (planBreakdown[planId] ?? 0) + 1;
+  }
+  const revenue = buildEstimatedRevenueMetrics(planBreakdown, []);
+  const mrrEstimate = revenue.baseMrr;
+  const arrEstimate = revenue.baseArr;
+  const unpricedSubscriptions = Object.entries(planBreakdown)
+    .filter(([planId]) => ADMIN_MRR_PRICES[planId] === undefined)
+    .reduce((sum, [, count]) => sum + count, 0);
   const activeSubscriptions = filteredPlanRows.length;
   const activeTrials = activeTrialsCount;
 
@@ -334,18 +375,30 @@ export function buildAdminAnalyticsMetrics({
   const gaOnboarding7d = analytics.businessEvents7d.onboarding_complete ?? 0;
   const gaOnboarding30d = analytics.businessEvents30d.onboarding_complete ?? 0;
 
-  // Funnel
-  const trialToPaidRate30d = stripeTrials30d > 0 ? Math.round((stripeSubscriptions30d / stripeTrials30d) * 100) : null;
-  const conversionCheckoutToTrial7d = internalCheckouts7d > 0 ? Math.round((stripeTrials7d / internalCheckouts7d) * 100) : null;
+  // Funnel : taux par cohorte (un utilisateur n'est compté qu'une fois, résultat borné à 100 %)
+  const trialToPaidRate30d = cohortConversionRate(trialEvents, subscriptionEvents, last30dMs);
+  const conversionCheckoutToTrial7d = cohortConversionRate(checkoutEvents, trialEvents, last7dMs);
   const conversionTrialToPaid30d = trialToPaidRate30d;
-  const conversionSignupToOnboarding7d = internalRegistrations7d > 0 ? Math.round((internalOnboarding7d / internalRegistrations7d) * 100) : null;
-  const conversionOnboardingToTrial7d = internalOnboarding7d > 0 ? Math.round((stripeTrials7d / internalOnboarding7d) * 100) : null;
+  const registrations7dWithUserId = registrationEvents.filter(
+    (e) => !!e.user_id && e.created_at && Date.parse(e.created_at) >= last7dMs,
+  );
+  const conversionSignupToOnboarding7d = registrations7dWithUserId.length > 0
+    ? Math.round((registrations7dWithUserId.filter((e) => syndicIdsWithCopro.has(e.user_id!)).length / registrations7dWithUserId.length) * 100)
+    : null;
+  const conversionOnboardingToTrial7d = cohortConversionRate(
+    filteredCopros.map((copro) => ({ created_at: copro.created_at, user_id: copro.syndic_id, user_email: null })),
+    trialEvents,
+    last7dMs,
+  );
 
   // Retention & friction
-  // Dénominateur = stock début de période = actifs maintenant + ceux qui ont résilié sur 30j
-  const churnBase30d = activeSubscriptions + subscriptionCancelled30d;
-  const churnRate30d = churnBase30d > 0
-    ? Math.round((subscriptionCancelled30d / churnBase30d) * 100)
+  // Stock d'abonnements au début de la fenêtre = actifs maintenant − créés sur 30j + résiliés sur 30j.
+  // Le numérateur exclut les abonnements créés ET résiliés dans la fenêtre (absents du stock de départ).
+  const createdKeys = new Set(subscriptionEvents.flatMap(identityKeys));
+  const cancelledFromNewCount = cancelledEvents.filter((e) => identityKeys(e).some((key) => createdKeys.has(key))).length;
+  const churnStartStock30d = Math.max(0, activeSubscriptions - stripeSubscriptions30d + subscriptionCancelled30d);
+  const churnRate30d = churnStartStock30d > 0
+    ? Math.min(100, Math.round(((subscriptionCancelled30d - cancelledFromNewCount) / churnStartStock30d) * 100))
     : null;
   // Inscrits 30j sans copropriété (jamais) : calcul exact par user_id
   // Remplace l'approximation inscrits30j - copros30j qui était fausse
@@ -394,6 +447,7 @@ export function buildAdminAnalyticsMetrics({
     arrEstimate,
     mrrEstimate,
     activeSubscriptions,
+    unpricedSubscriptions,
     activeTrials,
     trialToPaidRate30d,
     paymentFailed7d,

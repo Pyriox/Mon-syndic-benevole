@@ -66,6 +66,19 @@ export async function findAdminAuthUserByEmail(
   const normalizedEmail = email.trim().toLowerCase();
   if (!normalizedEmail) return null;
 
+  // Chemin rapide : lookup indexé en base (au lieu de parcourir toutes les pages Auth).
+  // Toute erreur retombe sur le parcours paginé ci-dessous.
+  try {
+    const { data: userId, error: rpcError } = await admin.rpc('find_auth_user_id_by_email', { user_email: normalizedEmail });
+    if (!rpcError) {
+      if (typeof userId !== 'string') return null;
+      const { data: byId, error: byIdError } = await admin.auth.admin.getUserById(userId);
+      if (!byIdError && byId?.user) return byId.user;
+    }
+  } catch {
+    // RPC indisponible : repli sur le parcours paginé
+  }
+
   let page = 1;
   let total = 0;
   let pagesFetched = 0;

@@ -1,6 +1,8 @@
-﻿// ============================================================
+// ============================================================
 // Admin — Copropriétés (vue opérationnelle : lots, incidents, dépenses)
 // La vue financière (abonnements) est sur /admin/abonnements
+// Filtres, tri, pagination, score de santé et compteurs sont calculés en base
+// (RPC admin_copros_overview) : aucune table n'est chargée en entier.
 // ============================================================
 import { createAdminClient } from '@/lib/supabase/admin';
 import { redirect } from 'next/navigation';
@@ -19,7 +21,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { isAdminUser } from '@/lib/admin-config';
-import { selectAll } from '@/lib/admin-query';
+import { fetchAdminCoprosOverview, type AdminCoproRow } from '@/lib/admin-overview';
 import { appendAdminFrom, buildAdminListHref } from '@/lib/admin-list-params';
 import { formatAdminCurrency, formatAdminDate } from '@/lib/admin-format';
 import { PlanBadge } from '../AdminBadges';
@@ -29,24 +31,19 @@ function trialEndEstimate(createdAt: string): string {
   return new Date(new Date(createdAt).getTime() + 14 * 86400 * 1000).toISOString();
 }
 
-type CoproRow = {
-  id: string;
-  nom: string;
-  adresse: string | null;
-  code_postal: string | null;
-  ville: string | null;
-  nombre_lots: number | null;
-  plan: string | null;
-  plan_id: string | null;
-  syndic_id: string | null;
-  stripe_customer_id: string | null;
-  stripe_subscription_id: string | null;
-  plan_period_end: string | null;
-  plan_cancel_at_period_end: boolean | null;
-  created_at: string;
-  profiles: { full_name?: string; email?: string } | null;
-};
+function getHealthDetails(c: AdminCoproRow): string[] {
+  const details: string[] = [];
+  if (c.lots_count === 0) details.push('0 lot');
+  if (c.members_count === 0) details.push('0 copropriétaire');
+  if (c.open_incidents > 0) details.push(`${c.open_incidents} incident${c.open_incidents > 1 ? 's' : ''} ouvert${c.open_incidents > 1 ? 's' : ''}`);
+  if (c.plan === 'passe_du') details.push('plan impayé');
+  if (c.plan === 'inactif') details.push('plan inactif');
+  if (c.plan === 'resilie') details.push('plan résilié');
+  return details.length > 0 ? details : ['Aucun signal'];
+}
 
+const PLAN_FILTERS = ['essai', 'actif', 'inactif', 'resilie', 'passe_du'];
+const SORT_KEYS = ['name', 'health', 'incidents', 'depenses', 'lots', 'members', 'renewal', 'created'];
 
 export default async function AdminCopropietesPage({
   searchParams,
@@ -81,240 +78,52 @@ export default async function AdminCopropietesPage({
   const query = q?.trim().toLowerCase() ?? '';
   const currentPage = Math.max(1, Number(page) || 1);
   const PAGE_SIZE = 20;
-  const sortBy = sort === 'name' || sort === 'health' || sort === 'incidents' || sort === 'depenses' || sort === 'lots' || sort === 'members' || sort === 'renewal' || sort === 'created'
-    ? sort
-    : 'status';
+  const sortBy = sort && SORT_KEYS.includes(sort) ? sort : 'status';
   const sortOrder = order === 'asc' ? 'asc' : 'desc';
   const filterOrphaned = orphaned === '1';
   const filterNoLots = no_lots === '1';
   const filterNoMembers = no_members === '1';
   const filterRisk = risk === 'high';
+  const safePlanFilter = planFilter && PLAN_FILTERS.includes(planFilter) ? planFilter : '';
 
   const admin = createAdminClient();
+  const overviewParams = {
+    plan: safePlanFilter,
+    search: query,
+    orphaned: filterOrphaned,
+    noLots: filterNoLots,
+    noMembers: filterNoMembers,
+    risk: filterRisk,
+    sort: sortBy,
+    order: sortOrder,
+    limit: PAGE_SIZE,
+  } as const;
 
-  const baseSelect = 'id, nom, adresse, code_postal, ville, nombre_lots, plan, plan_id, syndic_id, stripe_customer_id, stripe_subscription_id, plan_period_end, plan_cancel_at_period_end, created_at, profiles!coproprietes_syndic_id_fkey(full_name, email)';
-  const applyServerFilters = <T,>(queryBuilder: T) => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let qBuilder = queryBuilder as any;
-    if (planFilter) {
-      if (planFilter === 'essai') qBuilder = qBuilder.or('plan.is.null,plan.eq.essai');
-      else qBuilder = qBuilder.eq('plan', planFilter);
-    }
-    if (query) {
-      qBuilder = qBuilder.or(`nom.ilike.%${query}%,ville.ilike.%${query}%,code_postal.ilike.%${query}%`);
-    }
-    return qBuilder;
-  };
-
-  const sortIsServerNative = sortBy === 'created' || sortBy === 'name';
-  const hasClientOnlyFilters = filterOrphaned || filterNoLots || filterNoMembers || filterRisk || !sortIsServerNative;
-
-  const [{ data: coproStatsRows }, { data: adminRows }] = await Promise.all([
-    selectAll<Pick<CoproRow, 'id' | 'nom' | 'plan' | 'plan_id' | 'stripe_customer_id' | 'plan_period_end'>>((from, to) =>
-      admin.from('coproprietes').select('id, nom, plan, plan_id, stripe_customer_id, plan_period_end').order('id').range(from, to)),
-    admin.from('admin_users').select('user_id'),
-  ]);
-
-  let coproprietes: CoproRow[] = [];
-  let serverTotalCount = 0;
-
-  if (!hasClientOnlyFilters) {
-    const countQuery = applyServerFilters(admin.from('coproprietes').select('id', { count: 'exact', head: true }));
-    const { count } = await countQuery;
-    serverTotalCount = count ?? 0;
-
-    const rangeStart = (currentPage - 1) * PAGE_SIZE;
-    const rangeEnd = rangeStart + PAGE_SIZE - 1;
-    const orderCol = sortBy === 'name' ? 'nom' : 'created_at';
-    const dataQuery = applyServerFilters(admin.from('coproprietes').select(baseSelect))
-      .order(orderCol, { ascending: sortOrder === 'asc' })
-      .range(rangeStart, rangeEnd);
-    const { data } = await dataQuery;
-    coproprietes = (data ?? []) as CoproRow[];
-  } else {
-    const baseQuery = admin.from('coproprietes').select(baseSelect);
-    const dataQuery = applyServerFilters(baseQuery);
-    const { data } = await selectAll<CoproRow>((from, to) =>
-      dataQuery.order('created_at', { ascending: false }).order('id').range(from, to));
-    coproprietes = data;
-    serverTotalCount = coproprietes.length;
-  }
-
-  const adminUserIds = new Set((adminRows ?? []).map((r) => r.user_id as string));
-
-  const coprosTyped = coproprietes;
-  const coprosStatsTyped = (coproStatsRows ?? []) as Pick<CoproRow, 'id' | 'nom' | 'plan' | 'plan_id' | 'stripe_customer_id' | 'plan_period_end'>[];
-  const nbCoproprietes = coprosStatsTyped.length;
-  const nbActifs  = coprosStatsTyped.filter((c) => c.plan === 'actif').length;
-  const nbEssai   = coprosStatsTyped.filter((c) => !c.plan || c.plan === 'essai').length;
-  const nbInactif = coprosStatsTyped.filter((c) => c.plan === 'inactif').length;
-  const nbResilie = coprosStatsTyped.filter((c) => c.plan === 'resilie').length;
-  const nbPasseDu = coprosStatsTyped.filter((c) => c.plan === 'passe_du').length;
-
-  // ── Données opérationnelles ──
-  let lotsParCopro: { copropriete_id: string }[] = [];
-  let coproprietairesData: { copropriete_id: string }[] = [];
-  let agParCopro: { copropriete_id: string }[] = [];
-  let depParCopro: { copropriete_id: string; montant: number }[] = [];
-  let incidentsParCopro: { copropriete_id: string; statut: string }[] = [];
-
-  const scopedCoproIds = !hasClientOnlyFilters ? coprosTyped.map((copro) => copro.id) : [];
-
-  const scopeByCoproId = <T,>(queryBuilder: T) => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let qBuilder = queryBuilder as any;
-    if (scopedCoproIds.length > 0) {
-      qBuilder = qBuilder.in('copropriete_id', scopedCoproIds);
-    }
-    return qBuilder;
-  };
-
-  const scopedRows = <T,>(table: string, columns: string) =>
-    selectAll<T>((from, to) => scopeByCoproId(admin.from(table).select(columns)).order('id').range(from, to));
-
-  const [l, cp, ag, dep, inc] = await Promise.all([
-    scopedRows<{ copropriete_id: string }>('lots', 'copropriete_id'),
-    scopedRows<{ copropriete_id: string }>('coproprietaires', 'copropriete_id'),
-    scopedRows<{ copropriete_id: string }>('assemblees_generales', 'copropriete_id'),
-    scopedRows<{ copropriete_id: string; montant: number }>('depenses', 'copropriete_id, montant'),
-    scopedRows<{ copropriete_id: string; statut: string }>('incidents', 'copropriete_id, statut'),
-  ]);
-  lotsParCopro = l.data;
-  coproprietairesData = cp.data;
-  agParCopro = ag.data;
-  depParCopro = dep.data;
-  incidentsParCopro = inc.data;
-
-  // ── Lookup maps (onglet coproprietes) ──
-  const lotsCount: Record<string, number> = {};
-  for (const l of lotsParCopro) lotsCount[l.copropriete_id] = (lotsCount[l.copropriete_id] ?? 0) + 1;
-  const coproCount: Record<string, number> = {};
-  for (const cp of coproprietairesData) coproCount[cp.copropriete_id] = (coproCount[cp.copropriete_id] ?? 0) + 1;
-  const agCount: Record<string, number> = {};
-  for (const a of agParCopro) agCount[a.copropriete_id] = (agCount[a.copropriete_id] ?? 0) + 1;
-  const depCount: Record<string, number> = {};
-  for (const d of depParCopro) depCount[d.copropriete_id] = (depCount[d.copropriete_id] ?? 0) + d.montant;
-  const incidentCount: Record<string, number> = {};
-  for (const i of incidentsParCopro) {
-    if (i.statut !== 'resolu') incidentCount[i.copropriete_id] = (incidentCount[i.copropriete_id] ?? 0) + 1;
-  }
-
-  const getHealthScore = (c: CoproRow): number => {
-    let score = 100;
-    const openInc = incidentCount[c.id] ?? 0;
-    const lots = lotsCount[c.id] ?? 0;
-    const members = coproCount[c.id] ?? 0;
-
-    if (c.plan === 'passe_du') score -= 35;
-    else if (c.plan === 'inactif') score -= 20;
-    else if (c.plan === 'resilie') score -= 15;
-    score -= Math.min(openInc * 10, 40);
-    if (lots === 0) score -= 15;
-    if (members === 0) score -= 10;
-
-    return Math.max(0, Math.min(100, score));
-  };
-
-  const getHealthDetails = (c: CoproRow): string[] => {
-    const details: string[] = [];
-    const openInc = incidentCount[c.id] ?? 0;
-    const lots = lotsCount[c.id] ?? 0;
-    const members = coproCount[c.id] ?? 0;
-
-    if (lots === 0) details.push('0 lot');
-    if (members === 0) details.push('0 copropriétaire');
-    if (openInc > 0) details.push(`${openInc} incident${openInc > 1 ? 's' : ''} ouvert${openInc > 1 ? 's' : ''}`);
-    if (c.plan === 'passe_du') details.push('plan impayé');
-    if (c.plan === 'inactif') details.push('plan inactif');
-    if (c.plan === 'resilie') details.push('plan résilié');
-
-    return details.length > 0 ? details : ['Aucun signal'];
-  };
-
-  const displayedCopros = coprosTyped.filter((c) => {
-        if (planFilter) {
-          if (planFilter === 'essai') {
-            if (c.plan && c.plan !== 'essai') return false;
-          } else if (c.plan !== planFilter) {
-            return false;
-          }
-        }
-
-        if (hasClientOnlyFilters && query) {
-          const haystack = `${c.nom ?? ''} ${c.ville ?? ''} ${c.code_postal ?? ''}`.toLowerCase();
-          if (!haystack.includes(query)) return false;
-        }
-
-        if (filterOrphaned && !!c.syndic_id) return false;
-        if (filterNoLots && (lotsCount[c.id] ?? 0) > 0) return false;
-        if (filterNoMembers && (coproCount[c.id] ?? 0) > 0) return false;
-        if (filterRisk && getHealthScore(c) > 59) return false;
-
-        return true;
-      });
-
-  const planGroup = (plan: string | null) =>
-    plan === 'actif' ? 0 : (!plan || plan === 'essai') ? 1 : 2;
-
-  const sortedCopros = [...displayedCopros].sort((a, b) => {
-    if (sortBy === 'status') {
-      const ga = planGroup(a.plan);
-      const gb = planGroup(b.plan);
-      if (ga !== gb) return ga - gb;
-      // Inactives: sort by health descending (best first)
-      if (ga === 2) return getHealthScore(b) - getHealthScore(a);
-      return 0;
-    }
-    if (sortBy === 'health') {
-      const av = getHealthScore(a);
-      const bv = getHealthScore(b);
-      return sortOrder === 'asc' ? av - bv : bv - av;
-    }
-    if (sortBy === 'incidents') {
-      const av = incidentCount[a.id] ?? 0;
-      const bv = incidentCount[b.id] ?? 0;
-      return sortOrder === 'asc' ? av - bv : bv - av;
-    }
-    if (sortBy === 'depenses') {
-      const av = depCount[a.id] ?? 0;
-      const bv = depCount[b.id] ?? 0;
-      return sortOrder === 'asc' ? av - bv : bv - av;
-    }
-    if (sortBy === 'lots') {
-      const av = lotsCount[a.id] ?? 0;
-      const bv = lotsCount[b.id] ?? 0;
-      return sortOrder === 'asc' ? av - bv : bv - av;
-    }
-    if (sortBy === 'members') {
-      const av = coproCount[a.id] ?? 0;
-      const bv = coproCount[b.id] ?? 0;
-      return sortOrder === 'asc' ? av - bv : bv - av;
-    }
-    if (sortBy === 'name') {
-      return sortOrder === 'asc' ? a.nom.localeCompare(b.nom) : b.nom.localeCompare(a.nom);
-    }
-    if (sortBy === 'renewal') {
-      const av = (a.plan === 'actif' || a.plan === 'essai' || !a.plan) && a.plan_period_end ? new Date(a.plan_period_end).getTime() : Number.POSITIVE_INFINITY;
-      const bv = (b.plan === 'actif' || b.plan === 'essai' || !b.plan) && b.plan_period_end ? new Date(b.plan_period_end).getTime() : Number.POSITIVE_INFINITY;
-
-      if (!Number.isFinite(av) && !Number.isFinite(bv)) return 0;
-      if (!Number.isFinite(av)) return 1;
-      if (!Number.isFinite(bv)) return -1;
-
-      return sortOrder === 'asc' ? av - bv : bv - av;
-    }
-    const av = new Date(a.created_at).getTime();
-    const bv = new Date(b.created_at).getTime();
-    return sortOrder === 'asc' ? av - bv : bv - av;
-  });
-
-  const totalItems = !hasClientOnlyFilters ? serverTotalCount : sortedCopros.length;
+  const firstPage = await fetchAdminCoprosOverview(admin, { ...overviewParams, offset: (currentPage - 1) * PAGE_SIZE });
+  const totalItems = firstPage.data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(totalItems / PAGE_SIZE));
   const safePage = Math.min(currentPage, totalPages);
-  const start = (safePage - 1) * PAGE_SIZE;
-  const pagedCopros = !hasClientOnlyFilters
-    ? sortedCopros
-    : sortedCopros.slice(start, start + PAGE_SIZE);
+  // Page demandée au-delà de la dernière : on recharge la dernière page existante.
+  const pageResult = safePage !== currentPage && firstPage.data
+    ? await fetchAdminCoprosOverview(admin, { ...overviewParams, offset: (safePage - 1) * PAGE_SIZE })
+    : firstPage;
+
+  const overview = pageResult.data;
+  const pagedCopros = overview?.rows ?? [];
+  const stats = overview?.stats;
+  const summary = overview?.summary;
+
+  // Les comptes admin ne sont pas impersonables : on ne lit que les syndics de la page
+  const pageSyndicIds = [...new Set(pagedCopros.flatMap((c) => (c.syndic_id ? [c.syndic_id] : [])))];
+  const { data: adminRows } = pageSyndicIds.length > 0
+    ? await admin.from('admin_users').select('user_id').in('user_id', pageSyndicIds)
+    : { data: [] };
+  const adminUserIds = new Set((adminRows ?? []).map((r) => r.user_id as string));
+
+  const orphanedCount = summary?.orphaned ?? 0;
+  const withoutLotsCount = summary?.no_lots ?? 0;
+  const withoutMembersCount = summary?.no_members ?? 0;
+  const criticalRiskCount = summary?.critical ?? 0;
 
   const hrefWith = (next: Partial<{ plan: string; q: string; page: string; sort: string; order: string; orphaned: string; no_lots: string; no_members: string; risk: string }>) => buildAdminListHref(
     '/admin/coproprietes',
@@ -352,10 +161,6 @@ export default async function AdminCopropietesPage({
     no_members: '0',
     risk: '',
   });
-  const orphanedCount = displayedCopros.filter((c) => !c.syndic_id).length;
-  const withoutLotsCount = displayedCopros.filter((c) => (lotsCount[c.id] ?? 0) === 0).length;
-  const withoutMembersCount = displayedCopros.filter((c) => (coproCount[c.id] ?? 0) === 0).length;
-  const criticalRiskCount = displayedCopros.filter((c) => getHealthScore(c) <= 59).length;
   const activeOperationalFilters = [planFilter, query, filterOrphaned ? 'orphaned' : '', filterNoLots ? 'no-lots' : '', filterNoMembers ? 'no-members' : '', filterRisk ? 'risk' : '']
     .filter(Boolean)
     .length;
@@ -374,12 +179,18 @@ export default async function AdminCopropietesPage({
         </div>
       </div>
 
+      {pageResult.error && (
+        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+          Impossible de charger la liste des copropriétés. Vérifiez que la migration 20261227_admin_aggregates est appliquée, puis rechargez la page.
+        </div>
+      )}
+
       {/* ── Filters, stats, table ── */}
       <Suspense><AdminSearch placeholder="Rechercher une copropriete, ville, CP..." defaultValue={q ?? ''} /></Suspense>
 
           {/* ── Stats ── */}
           <div className="flex items-center gap-4 flex-wrap">
-            <AdminStatCard label="Total copropriétés" value={nbCoproprietes} color="bg-blue-100 text-blue-600" icon={Building2} />
+            <AdminStatCard label="Total copropriétés" value={stats ? stats.total : '—'} color="bg-blue-100 text-blue-600" icon={Building2} />
             <Link
               href="/admin/abonnements"
               className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-600 hover:text-indigo-800 hover:underline"
@@ -392,14 +203,14 @@ export default async function AdminCopropietesPage({
           <Suspense>
             <AdminCoproFilters
               counts={{
-                essai: nbEssai,
-                actif: nbActifs,
-                inactif: nbInactif,
-                resilie: nbResilie,
-                passe_du: nbPasseDu,
-                total: nbCoproprietes,
-                lots: lotsParCopro.length,
-                coproprietaires: coproprietairesData.length,
+                essai: stats?.essai ?? 0,
+                actif: stats?.actif ?? 0,
+                inactif: stats?.inactif ?? 0,
+                resilie: stats?.resilie ?? 0,
+                passe_du: stats?.passe_du ?? 0,
+                total: stats?.total ?? 0,
+                lots: stats?.lots ?? 0,
+                coproprietaires: stats?.members ?? 0,
               }}
               activePlan={planFilter ?? ''}
             />
@@ -454,7 +265,7 @@ export default async function AdminCopropietesPage({
               })}
             </div>
             <p className="text-gray-500">
-              {totalItems} résultat{totalItems > 1 ? 's' : ''} · {hasClientOnlyFilters ? 'analyse avancée' : 'pagination optimisée'}
+              {totalItems} résultat{totalItems > 1 ? 's' : ''}
             </p>
           </div>
 
@@ -462,7 +273,7 @@ export default async function AdminCopropietesPage({
             <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
               <div>
                 <p className="text-sm font-semibold text-slate-800">
-                  {hasClientOnlyFilters ? 'Mode analyse avancée' : 'Mode pagination optimisée'}
+                  {activeOperationalFilters > 0 ? 'Vue filtrée' : 'Vue globale des copropriétés'}
                 </p>
                 <p className="text-xs text-slate-500 mt-1">
                   {totalItems} copropriété(s) correspondent aux filtres. {criticalRiskCount} présentent un risque élevé et {orphanedCount} sont sans syndic assigné.
@@ -498,12 +309,11 @@ export default async function AdminCopropietesPage({
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {pagedCopros.length === 0 && (
-                  <tr><td colSpan={9} className="px-4 py-8 text-center text-sm text-gray-400">Aucune copropriété pour ce filtre</td></tr>
+                  <tr><td colSpan={9} className="px-4 py-8 text-center text-sm text-gray-400">{pageResult.error ? 'Liste indisponible' : 'Aucune copropriété pour ce filtre'}</td></tr>
                 )}
                 {pagedCopros.map((c) => {
-                  const profile = c.profiles as { full_name?: string; email?: string } | null;
-                  const openInc = incidentCount[c.id] ?? 0;
-                  const health = getHealthScore(c);
+                  const openInc = c.open_incidents;
+                  const health = c.health;
                   const healthDetails = getHealthDetails(c);
                   const healthCls = health >= 80
                     ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
@@ -523,8 +333,8 @@ export default async function AdminCopropietesPage({
                         <p className="text-xs text-gray-400">{c.ville}</p>
                       </td>
                       <td className="px-4 py-3 hidden md:table-cell">
-                        <p className="text-xs text-gray-700 truncate max-w-[130px]">{profile?.full_name ?? '—'}</p>
-                        <p className="text-xs text-gray-400 truncate max-w-[130px]">{profile?.email ?? ''}</p>
+                        <p className="text-xs text-gray-700 truncate max-w-[130px]">{c.syndic_name ?? '—'}</p>
+                        <p className="text-xs text-gray-400 truncate max-w-[130px]">{c.syndic_email ?? ''}</p>
                         {c.syndic_id ? (
                           <Link
                             href={appendAdminFrom(`/admin/utilisateurs/${c.syndic_id}`, currentListHref)}
@@ -538,16 +348,16 @@ export default async function AdminCopropietesPage({
                       </td>
                       <td className="px-4 py-3 text-center">
                         <span className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-indigo-50 text-indigo-700 text-xs font-bold">
-                          {lotsCount[c.id] ?? 0}
+                          {c.lots_count}
                         </span>
                       </td>
                       <td className="px-4 py-3 text-center hidden md:table-cell">
-                        <span className="text-xs text-gray-600 font-medium">{coproCount[c.id] ?? 0}</span>
+                        <span className="text-xs text-gray-600 font-medium">{c.members_count}</span>
                       </td>
                       <td className="px-4 py-3 hidden lg:table-cell">
                         <div className="space-y-0.5">
                           <p className="text-xs text-gray-700">
-                            {agCount[c.id] ?? 0} AG · {formatAdminCurrency(depCount[c.id] ?? 0)} dépenses
+                            {c.ag_count} AG · {formatAdminCurrency(c.depenses_total)} dépenses
                           </p>
                           {openInc > 0 ? (
                             <p className="text-xs font-medium text-red-600">
@@ -585,8 +395,8 @@ export default async function AdminCopropietesPage({
                       <td className="px-4 py-3">
                         <div className="flex flex-col items-end gap-1">
                           <div className="flex items-center gap-1 justify-end">
-                            {typeof profile?.email === 'string' && profile.email.length > 0 && (!c.syndic_id || !adminUserIds.has(c.syndic_id)) && (
-                              <AdminImpersonate email={profile.email} iconOnly />
+                            {typeof c.syndic_email === 'string' && c.syndic_email.length > 0 && (!c.syndic_id || !adminUserIds.has(c.syndic_id)) && (
+                              <AdminImpersonate email={c.syndic_email} iconOnly />
                             )}
                             <AdminCoproActions coproId={c.id} coproNom={c.nom} isOrphaned={!c.syndic_id} adresse={c.adresse} codePostal={c.code_postal} ville={c.ville} nombreLots={c.nombre_lots} contextHref={currentListHref} />
                           </div>

@@ -4,10 +4,8 @@ import { CreditCard, TrendingUp, Banknote, BarChart3, Clock, CheckCircle2, XCirc
 import { isAdminUser } from '@/lib/admin-config';
 import { ADMIN_MRR_PRICES, ADMIN_ARR_PRICES, buildEstimatedRevenueMetrics } from '@/lib/admin-dashboard';
 import { formatAdminCurrency, formatAdminDate } from '@/lib/admin-format';
-import { filterVisibleStripeCharges } from '@/lib/admin-date';
-import { fetchSubscriptionLabelsByPaymentIntent } from '@/lib/admin-stripe-charges';
+import { formatStripeFetchedAt, getCachedRecentStripeCharges } from '@/lib/admin-stripe-cache';
 import { selectAll } from '@/lib/admin-query';
-import { stripe } from '@/lib/stripe';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import { PlanBadge } from '../AdminBadges';
@@ -20,17 +18,6 @@ type CoproRow = {
   stripe_customer_id: string | null;
   plan_period_end: string | null;
   syndic_id: string | null;
-};
-
-type StripeCharge = {
-  id: string;
-  amount: number;
-  status: string;
-  created: number;
-  customerId: string | null;
-  description: string | null;
-  paymentIntentId: string | null;
-  subscriptionLabel: string | null;
 };
 
 const PLAN_CARDS = [
@@ -100,31 +87,13 @@ export default async function AdminAbonnementsPage() {
     if (c.stripe_customer_id) customerToCopro[c.stripe_customer_id] = c.nom;
   }
 
-  let stripeCharges: StripeCharge[] = [];
+  let stripeCharges: Awaited<ReturnType<typeof getCachedRecentStripeCharges>>['charges'] = [];
   let stripeStatus: 'ok' | 'warning' = 'ok';
-  let stripeStatusMessage = 'Données Stripe synchronisées en lecture seule.';
+  let stripeStatusMessage = '';
   try {
-    const list = await stripe.charges.list({ limit: 50 });
-    stripeCharges = filterVisibleStripeCharges(
-      list.data.map((c) => ({
-        id: c.id,
-        amount: c.amount / 100,
-        status: c.status,
-        created: c.created,
-        customerId: typeof c.customer === 'string' ? c.customer : null,
-        description: c.description ?? null,
-        paymentIntentId: typeof c.payment_intent === 'string' ? c.payment_intent : null,
-        subscriptionLabel: null,
-      })),
-    );
-    const subscriptionLabels = await fetchSubscriptionLabelsByPaymentIntent(
-      stripe,
-      stripeCharges.flatMap((c) => (c.paymentIntentId ? [c.paymentIntentId] : [])),
-    );
-    stripeCharges = stripeCharges.map((c) => ({
-      ...c,
-      subscriptionLabel: c.paymentIntentId ? (subscriptionLabels[c.paymentIntentId] ?? null) : null,
-    }));
+    const recent = await getCachedRecentStripeCharges();
+    stripeCharges = recent.charges;
+    stripeStatusMessage = `Données Stripe de ${formatStripeFetchedAt(recent.fetchedAt)} (lecture seule, actualisées au plus toutes les 5 min).`;
     if (stripeCharges.length === 0) {
       stripeStatus = 'warning';
       stripeStatusMessage =

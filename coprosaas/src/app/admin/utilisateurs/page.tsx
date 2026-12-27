@@ -2,6 +2,7 @@
 // Admin — Gestion des utilisateurs
 // Table unifiée syndics + membres, avec rôle, copropriétés,
 // journal d'activité et raccourcis support.
+// Filtres, tri, pagination et KPI sont calculés en base (RPC admin_users_*).
 // ============================================================
 import { createAdminClient } from '@/lib/supabase/admin';
 import { redirect } from 'next/navigation';
@@ -19,8 +20,7 @@ import { isAdminUser } from '@/lib/admin-config';
 import { formatRelativeDayLabel } from '@/lib/admin-date';
 import { appendAdminFrom, buildAdminListHref } from '@/lib/admin-list-params';
 import { formatAdminDate } from '@/lib/admin-format';
-import { listAllAdminAuthUsers } from '@/lib/admin-auth-users';
-import { selectAll } from '@/lib/admin-query';
+import { fetchAdminUsersKpis, fetchAdminUsersOverview, type AdminUserRow } from '@/lib/admin-overview';
 import { RoleBadge } from '../AdminBadges';
 
 type LinkedCopro = {
@@ -83,163 +83,78 @@ export default async function AdminUtilisateursPage({
   const PAGE_SIZE = 25;
 
   const admin = createAdminClient();
-  const startOf30Days = new Date(Date.now() - 30 * 86400000).toISOString();
-  const startOf7Days  = new Date(Date.now() - 7  * 86400000).toISOString();
+  const overviewParams = { search: query, role: roleFilter, verified: verifiedFilter, sort: sortBy, order: sortOrder, limit: PAGE_SIZE } as const;
 
-  const [
-    { users: authUsers, total: totalAuthUsers, truncated: authUsersTruncated, pagesFetched },
-    { data: coproprietes },
-    { data: adminRows },
-    { data: coproprietairesData },
-    { data: supportTicketsData },
-    { data: profilesData },
-    { data: sessionsData },
-  ] = await Promise.all([
-    listAllAdminAuthUsers(admin),
-    selectAll<{ id: string; nom: string; syndic_id: string | null; plan: string | null; plan_id: string | null }>((from, to) =>
-      admin.from('coproprietes').select('id, nom, syndic_id, plan, plan_id').order('id').range(from, to)),
-    admin.from('admin_users').select('user_id'),
-    selectAll<{ email: string | null; user_id: string | null; copropriete_id: string }>((from, to) =>
-      admin.from('coproprietaires').select('email, user_id, copropriete_id').order('id').range(from, to)),
-    selectAll<{ user_email: string | null; status: string }>((from, to) =>
-      admin.from('support_tickets').select('user_email, status').order('id').range(from, to)),
-    selectAll<{ id: string; last_active_at: string | null; suspended_at: string | null }>((from, to) =>
-      admin.from('profiles').select('id, last_active_at, suspended_at').order('id').range(from, to)),
-    // Dernière activité par user_id depuis les sessions heartbeat (fenêtre 90 jours, repli sur profiles au-delà)
-    selectAll<{ user_id: string; last_activity_at: string }>((from, to) =>
-      admin.from('user_sessions').select('user_id, last_activity_at')
-        .gte('last_activity_at', new Date(Date.now() - 90 * 86400000).toISOString())
-        .order('last_activity_at', { ascending: false }).order('id').range(from, to)),
+  const [firstPage, kpisResult] = await Promise.all([
+    fetchAdminUsersOverview(admin, { ...overviewParams, offset: (currentPage - 1) * PAGE_SIZE }),
+    fetchAdminUsersKpis(admin),
   ]);
 
-  const adminUserIds = new Set((adminRows ?? []).map((r) => r.user_id as string));
-
-  // userId → last_active_at (profiles)
-  const lastActiveById: Record<string, string | null> = {};
-  const suspendedById: Record<string, boolean> = {};
-  for (const p of profilesData ?? []) {
-    const typed = p as { id: string; last_active_at: string | null; suspended_at: string | null };
-    lastActiveById[typed.id] = typed.last_active_at;
-    suspendedById[typed.id] = !!typed.suspended_at;
-  }
-
-  // userId → last_activity_at from user_sessions (most recent, overrides profiles if more recent)
-  const seenSessionUser = new Set<string>();
-  for (const s of (sessionsData ?? []) as { user_id: string; last_activity_at: string }[]) {
-    if (seenSessionUser.has(s.user_id)) continue;
-    seenSessionUser.add(s.user_id);
-    const existing = lastActiveById[s.user_id];
-    if (!existing || s.last_activity_at > existing) {
-      lastActiveById[s.user_id] = s.last_activity_at;
-    }
-  }
-
-  // copropriete_id → détails copro
-  const coproprieteById: Record<string, LinkedCopro> = {};
-  for (const c of coproprietes ?? []) {
-    const typed = c as { id: string; nom: string; plan: string | null; plan_id: string | null };
-    coproprieteById[typed.id] = {
-      id: typed.id,
-      nom: typed.nom,
-      plan: typed.plan ?? null,
-      plan_id: typed.plan_id ?? null,
-    };
-  }
-
-  // copropriétaire → copropriétés liées (priorité au user_id, fallback sur email)
-  const memberCoproLinksByUserId: Record<string, LinkedCopro[]> = {};
-  const memberCoproLinksByEmail: Record<string, LinkedCopro[]> = {};
-  for (const cp of coproprietairesData ?? []) {
-    const typed = cp as { email: string | null; user_id: string | null; copropriete_id: string };
-    const copro = coproprieteById[typed.copropriete_id];
-    if (!copro) continue;
-
-    if (typed.user_id) {
-      memberCoproLinksByUserId[typed.user_id] ??= [];
-      if (!memberCoproLinksByUserId[typed.user_id].some((item) => item.id === copro.id)) {
-        memberCoproLinksByUserId[typed.user_id].push(copro);
-      }
-    }
-
-    const email = typed.email?.toLowerCase();
-    if (email) {
-      memberCoproLinksByEmail[email] ??= [];
-      if (!memberCoproLinksByEmail[email].some((item) => item.id === copro.id)) {
-        memberCoproLinksByEmail[email].push(copro);
-      }
-    }
-  }
-
-  // email → ticket count (tickets non résolus uniquement)
-  const ticketCount: Record<string, number> = {};
-  for (const t of supportTicketsData ?? []) {
-    const row = t as { user_email: string | null; status: string };
-    if (row.status === 'resolu') continue;
-    const email = (row.user_email ?? '').toLowerCase();
-    if (email) ticketCount[email] = (ticketCount[email] ?? 0) + 1;
-  }
-
-  const nbUsers = totalAuthUsers || authUsers.length;
-  const nbUnconfirmed = authUsers.filter((u) => !u.email_confirmed_at).length;
-  const confirmedPct = authUsers.length > 0 ? Math.round(((authUsers.length - nbUnconfirmed) / authUsers.length) * 100) : 0;
-  const newUsers30 = authUsers.filter((u) => u.created_at >= startOf30Days).length;
-  const newUsers7 = authUsers.filter((u) => u.created_at >= startOf7Days).length;
-
-  const syndicCount = authUsers.filter(
-    (u) => (u.user_metadata as Record<string, string> | null)?.role !== 'copropriétaire',
-  ).length;
-  const memberCount = authUsers.length - syndicCount;
-  const inactive30Count = authUsers.filter((u) => {
-    if (adminUserIds.has(u.id)) return false;
-    const activityRef = lastActiveById[u.id] ?? u.last_sign_in_at ?? u.created_at;
-    return Math.floor((Date.now() - new Date(activityRef).getTime()) / 86400000) >= 30;
-  }).length;
-  const ticketUserCount = Object.keys(ticketCount).length;
-  const hasActiveFilters = Boolean(query) || roleFilter !== 'all' || verifiedFilter !== 'all' || sortBy !== 'last_active' || sortOrder !== 'desc';
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const coprosTyped = (coproprietes ?? []) as any[];
-
-  const filtered = authUsers.filter((u) => {
-    const meta = u.user_metadata as Record<string, string> | null;
-    const emailStr = u.email?.toLowerCase() ?? '';
-    const fullName = (meta?.full_name ?? '').toLowerCase();
-
-    if (query && !emailStr.includes(query) && !fullName.includes(query)) return false;
-
-    const isMember = meta?.role === 'copropriétaire';
-    const isAdmin = adminUserIds.has(u.id);
-    const effectiveRole = isAdmin ? 'admin' : isMember ? 'membre' : 'syndic';
-    if (roleFilter !== 'all' && effectiveRole !== roleFilter) return false;
-
-    if (verifiedFilter === 'yes' && !u.email_confirmed_at) return false;
-    if (verifiedFilter === 'no' && !!u.email_confirmed_at) return false;
-
-    return true;
-  });
-
-  const sorted = [...filtered].sort((a, b) => {
-    if (sortBy === 'last_active') {
-      const va = new Date(lastActiveById[a.id] ?? a.last_sign_in_at ?? 0).getTime();
-      const vb = new Date(lastActiveById[b.id] ?? b.last_sign_in_at ?? 0).getTime();
-      return sortOrder === 'asc' ? va - vb : vb - va;
-    }
-
-    if (sortBy === 'tickets') {
-      const ta = ticketCount[(a.email ?? '').toLowerCase()] ?? 0;
-      const tb = ticketCount[(b.email ?? '').toLowerCase()] ?? 0;
-      return sortOrder === 'asc' ? ta - tb : tb - ta;
-    }
-
-    const ca = new Date(a.created_at).getTime();
-    const cb = new Date(b.created_at).getTime();
-    return sortOrder === 'asc' ? ca - cb : cb - ca;
-  });
-
-  const totalPages = Math.max(1, Math.ceil(sorted.length / PAGE_SIZE));
+  const total = firstPage.data?.total ?? 0;
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const safePage = Math.min(currentPage, totalPages);
-  const start = (safePage - 1) * PAGE_SIZE;
-  const pagedUsers = sorted.slice(start, start + PAGE_SIZE);
+  // Page demandée au-delà de la dernière : on recharge la dernière page existante.
+  const pageResult = safePage !== currentPage && firstPage.data
+    ? await fetchAdminUsersOverview(admin, { ...overviewParams, offset: (safePage - 1) * PAGE_SIZE })
+    : firstPage;
+  const pagedUsers: AdminUserRow[] = pageResult.data?.rows ?? [];
+  const dataError = pageResult.error ?? kpisResult.error;
+  const kpiData = kpisResult.data;
+
+  // Copropriétés liées, uniquement pour les comptes de la page affichée
+  const memberUsers = pagedUsers.filter((u) => u.meta_role === 'copropriétaire');
+  const syndicIds = pagedUsers.filter((u) => u.meta_role !== 'copropriétaire').map((u) => u.id);
+  const memberEmails = [...new Set(memberUsers.flatMap((u) => (u.email ? [u.email, u.email.toLowerCase()] : [])))];
+
+  const [syndicCoprosResult, memberByUserResult, memberByEmailResult] = await Promise.all([
+    syndicIds.length > 0
+      ? admin.from('coproprietes').select('id, nom, plan, plan_id, syndic_id').in('syndic_id', syndicIds)
+      : Promise.resolve({ data: [], error: null }),
+    memberUsers.length > 0
+      ? admin.from('coproprietaires').select('user_id, email, copropriete_id').in('user_id', memberUsers.map((u) => u.id))
+      : Promise.resolve({ data: [], error: null }),
+    memberEmails.length > 0
+      ? admin.from('coproprietaires').select('user_id, email, copropriete_id').in('email', memberEmails)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+
+  const memberLinks = [...(memberByUserResult.data ?? []), ...(memberByEmailResult.data ?? [])] as Array<{ user_id: string | null; email: string | null; copropriete_id: string }>;
+  const memberCoproIds = [...new Set(memberLinks.map((link) => link.copropriete_id))];
+  const memberCoprosResult = memberCoproIds.length > 0
+    ? await admin.from('coproprietes').select('id, nom, plan, plan_id').in('id', memberCoproIds)
+    : { data: [], error: null };
+  const linksError = syndicCoprosResult.error ?? memberByUserResult.error ?? memberByEmailResult.error ?? memberCoprosResult.error;
+
+  const coproById = new Map<string, LinkedCopro>();
+  for (const c of (memberCoprosResult.data ?? []) as LinkedCopro[]) {
+    coproById.set(c.id, { id: c.id, nom: c.nom, plan: c.plan ?? null, plan_id: c.plan_id ?? null });
+  }
+
+  const coprosBySyndic: Record<string, LinkedCopro[]> = {};
+  for (const c of (syndicCoprosResult.data ?? []) as Array<LinkedCopro & { syndic_id: string | null }>) {
+    if (!c.syndic_id) continue;
+    (coprosBySyndic[c.syndic_id] ??= []).push({ id: c.id, nom: c.nom, plan: c.plan ?? null, plan_id: c.plan_id ?? null });
+  }
+
+  const coprosByUserId: Record<string, LinkedCopro[]> = {};
+  const coprosByEmail: Record<string, LinkedCopro[]> = {};
+  const pushUnique = (bucket: Record<string, LinkedCopro[]>, key: string, copro: LinkedCopro) => {
+    const list = (bucket[key] ??= []);
+    if (!list.some((item) => item.id === copro.id)) list.push(copro);
+  };
+  for (const link of memberLinks) {
+    const copro = coproById.get(link.copropriete_id);
+    if (!copro) continue;
+    if (link.user_id) pushUnique(coprosByUserId, link.user_id, copro);
+    if (link.email) pushUnique(coprosByEmail, link.email.toLowerCase(), copro);
+  }
+
+  const nbUsers = kpiData?.total ?? 0;
+  const nbUnconfirmed = kpiData?.unconfirmed ?? 0;
+  const confirmedPct = nbUsers > 0 ? Math.round(((nbUsers - nbUnconfirmed) / nbUsers) * 100) : 0;
+  const syndicCount = kpiData?.syndics ?? 0;
+  const memberCount = kpiData?.members ?? 0;
+  const hasActiveFilters = Boolean(query) || roleFilter !== 'all' || verifiedFilter !== 'all' || sortBy !== 'last_active' || sortOrder !== 'desc';
 
   const hrefWith = (next: Partial<{ q: string; role: string; verified: string; sort: string; order: string; page: string }>) => buildAdminListHref(
     '/admin/utilisateurs',
@@ -263,10 +178,10 @@ export default async function AdminUtilisateursPage({
   const currentListHref = hrefWith({ page: String(safePage) });
 
   const kpis: Array<{ label: string; value: string | number; sub: string; color: string; Icon: ElementType }> = [
-    { label: 'Total',    value: nbUsers,     sub: `+${newUsers30} ce mois`,   color: 'bg-blue-100 text-blue-600',    Icon: Users },
-    { label: 'Syndics',  value: syndicCount, sub: `${authUsers.filter((u) => (u.user_metadata as Record<string,string>|null)?.role !== 'copropriétaire' && !!u.email_confirmed_at).length} vérifiés`, color: 'bg-indigo-100 text-indigo-600', Icon: UserCheck },
-    { label: 'Membres',  value: memberCount, sub: `${authUsers.filter((u) => (u.user_metadata as Record<string,string>|null)?.role === 'copropriétaire' && !!u.email_confirmed_at).length} vérifiés`, color: 'bg-teal-100 text-teal-600', Icon: Users },
-    { label: 'Vérifiés', value: `${confirmedPct} %`, sub: `${nbUnconfirmed} en attente`, color: 'bg-green-100 text-green-600', Icon: CheckCircle2 },
+    { label: 'Total',    value: kpiData ? nbUsers : '—',     sub: `+${kpiData?.new_30d ?? 0} ce mois`,   color: 'bg-blue-100 text-blue-600',    Icon: Users },
+    { label: 'Syndics',  value: kpiData ? syndicCount : '—', sub: `${kpiData?.syndics_verified ?? 0} vérifiés`, color: 'bg-indigo-100 text-indigo-600', Icon: UserCheck },
+    { label: 'Membres',  value: kpiData ? memberCount : '—', sub: `${kpiData?.members_verified ?? 0} vérifiés`, color: 'bg-teal-100 text-teal-600', Icon: Users },
+    { label: 'Vérifiés', value: kpiData ? `${confirmedPct} %` : '—', sub: `${nbUnconfirmed} en attente`, color: 'bg-green-100 text-green-600', Icon: CheckCircle2 },
   ];
 
   return (
@@ -277,7 +192,9 @@ export default async function AdminUtilisateursPage({
         <div>
           <h1 className="text-xl font-bold text-gray-900">Utilisateurs</h1>
           <p className="text-sm text-gray-500 mt-1">
-            {nbUsers} comptes · {syndicCount} syndics · {memberCount} membres · +{newUsers7} cette semaine
+            {kpiData
+              ? `${nbUsers} comptes · ${syndicCount} syndics · ${memberCount} membres · +${kpiData.new_7d} cette semaine`
+              : 'Compteurs indisponibles'}
           </p>
         </div>
         <Suspense><AdminSearch placeholder="Rechercher par email ou nom…" defaultValue={q ?? ''} /></Suspense>
@@ -287,6 +204,14 @@ export default async function AdminUtilisateursPage({
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
           Compte supprimé, mais l’effacement des données personnelles liées (journaux, e-mails, tickets) est incomplet.
           Consultez les logs serveur (« Effacement incomplet ») et relancez l’effacement manuellement.
+        </div>
+      )}
+
+      {(dataError || linksError) && (
+        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+          {dataError
+            ? 'Impossible de charger la liste des utilisateurs : les données affichées sont incomplètes. Vérifiez que la migration 20261227_admin_aggregates est appliquée, puis rechargez la page.'
+            : 'Les copropriétés liées n’ont pas pu être chargées : les badges « Sans copro » peuvent être inexacts.'}
         </div>
       )}
 
@@ -349,23 +274,15 @@ export default async function AdminUtilisateursPage({
               {hasActiveFilters ? 'Vue d’analyse filtrée' : 'Vue globale des comptes'}
             </p>
             <p className="text-xs text-slate-500 mt-1">
-              {sorted.length} résultat(s) · {inactive30Count} inactif(s) depuis 30 jours ou plus · {ticketUserCount} utilisateur(s) avec ticket support.
+              {total} résultat(s) · {kpiData?.inactive_30d ?? 0} inactif(s) depuis 30 jours ou plus · {kpiData?.ticket_users ?? 0} utilisateur(s) avec ticket support.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-[11px]">
             <span className="rounded-full bg-white px-2 py-1 text-slate-600 border border-slate-200">
               Tri : {sortBy === 'last_active' ? 'activité' : sortBy === 'tickets' ? 'tickets support' : 'inscription'}
             </span>
-            <span className="rounded-full bg-white px-2 py-1 text-slate-600 border border-slate-200">
-              {pagesFetched} page(s) auth chargée(s)
-            </span>
           </div>
         </div>
-        {authUsersTruncated && (
-          <p className="mt-2 text-xs text-amber-700">
-            La vue a été plafonnée pour préserver les performances. Les indicateurs sont calculés sur les premiers comptes récupérés.
-          </p>
-        )}
       </div>
 
       {/* ── KPIs ── */}
@@ -380,8 +297,8 @@ export default async function AdminUtilisateursPage({
         <div className="px-4 py-3 border-b border-gray-100 bg-gray-50">
           <p className="text-sm font-semibold text-gray-700">
             {query || roleFilter !== 'all' || verifiedFilter !== 'all'
-              ? `${sorted.length} / ${nbUsers} utilisateurs`
-              : `${nbUsers} utilisateurs`}
+              ? `${total} / ${nbUsers} utilisateurs`
+              : `${total} utilisateurs`}
           </p>
         </div>
         <table className="w-full min-w-[900px] text-sm">
@@ -398,38 +315,31 @@ export default async function AdminUtilisateursPage({
             {pagedUsers.length === 0 && (
               <tr>
                 <td colSpan={5} className="px-4 py-10 text-center text-sm text-gray-400">
-                  Aucun résultat pour « {q} »
+                  {dataError ? 'Liste indisponible' : q ? `Aucun résultat pour « ${q} »` : 'Aucun résultat'}
                 </td>
               </tr>
             )}
             {pagedUsers.map((u) => {
-              const meta     = u.user_metadata as Record<string, string> | null;
               const emailKey = u.email?.toLowerCase() ?? '';
-              const isMember = meta?.role === 'copropriétaire';
-              const isAdmin  = adminUserIds.has(u.id);
-              const role: 'admin' | 'syndic' | 'membre' = isAdmin ? 'admin' : isMember ? 'membre' : 'syndic';
-
-              const userCopros = isMember
-                ? []
-                : (coprosTyped
-                    .filter((c) => c.syndic_id === u.id)
-                    .map((c) => ({ id: c.id, nom: c.nom, plan: c.plan ?? null, plan_id: c.plan_id ?? null })) as LinkedCopro[]);
+              const isMember = u.meta_role === 'copropriétaire';
+              const isAdmin  = u.is_admin;
+              const userRole: 'admin' | 'syndic' | 'membre' = isAdmin ? 'admin' : isMember ? 'membre' : 'syndic';
 
               const linkedCopros = isMember
-                ? (memberCoproLinksByUserId[u.id] ?? memberCoproLinksByEmail[emailKey] ?? [])
-                : userCopros;
+                ? (coprosByUserId[u.id] ?? coprosByEmail[emailKey] ?? [])
+                : (coprosBySyndic[u.id] ?? []);
               const hasActiveSubscription = linkedCopros.some((copro) => copro.plan === 'actif');
               const hasTrialInProgress = linkedCopros.some((copro) => !copro.plan || copro.plan === 'essai');
-              const activityRef = lastActiveById[u.id] ?? u.last_sign_in_at ?? u.created_at;
-              const inactivityBadge = role === 'admin'
+              const activityRef = u.last_active_at ?? u.last_sign_in_at ?? u.created_at;
+              const inactivityBadge = userRole === 'admin'
                 ? null
                 : getInactivityBadge(activityRef, hasActiveSubscription || hasTrialInProgress);
 
-              const avatarCls = role === 'admin'  ? 'bg-blue-100 text-blue-700'
-                              : role === 'syndic' ? 'bg-indigo-100 text-indigo-700'
+              const avatarCls = userRole === 'admin'  ? 'bg-blue-100 text-blue-700'
+                              : userRole === 'syndic' ? 'bg-indigo-100 text-indigo-700'
                               : 'bg-teal-100 text-teal-700';
 
-              const tickets = ticketCount[emailKey] ?? 0;
+              const tickets = u.tickets;
 
               return (
                 <tr key={u.id} className="hover:bg-gray-50 transition-colors">
@@ -447,12 +357,12 @@ export default async function AdminUtilisateursPage({
                         >
                           {u.email}
                         </Link>
-                        {meta?.full_name && (
+                        {u.full_name && (
                           <Link
                             href={appendAdminFrom(`/admin/utilisateurs/${u.id}`, currentListHref)}
                             className="block text-xs text-gray-400 truncate leading-tight hover:text-indigo-600 hover:underline"
                           >
-                            {meta.full_name}
+                            {u.full_name}
                           </Link>
                         )}
                         <div className="mt-1 flex flex-wrap gap-1">
@@ -485,7 +395,7 @@ export default async function AdminUtilisateursPage({
 
                   {/* Rôle */}
                   <td className="px-4 py-3 hidden sm:table-cell">
-                    <RoleBadge role={role} />
+                    <RoleBadge role={userRole} />
                   </td>
 
                   {/* Statut / alertes */}
@@ -509,13 +419,13 @@ export default async function AdminUtilisateursPage({
                         </span>
                       )}
 
-                      {!hasActiveSubscription && hasTrialInProgress && role !== 'membre' && (
+                      {!hasActiveSubscription && hasTrialInProgress && userRole !== 'membre' && (
                         <span className="inline-flex items-center gap-1 text-xs text-blue-700 bg-blue-50 border border-blue-200 rounded px-1.5 py-0.5">
                           Essai en cours
                         </span>
                       )}
 
-                      {role !== 'admin' && linkedCopros.length === 0 && (
+                      {userRole !== 'admin' && linkedCopros.length === 0 && (
                         <span className="inline-flex items-center gap-1 text-xs text-gray-600 bg-gray-50 border border-gray-200 rounded px-1.5 py-0.5">
                           Sans copro
                         </span>
@@ -548,12 +458,12 @@ export default async function AdminUtilisateursPage({
                     <AdminUserActions
                       userId={u.id}
                       userEmail={u.email ?? ''}
-                      fullName={meta?.full_name ?? ''}
+                      fullName={u.full_name}
                       isConfirmed={!!u.email_confirmed_at}
                       isSelf={u.id === user.id}
                       isAdmin={isAdmin}
-                      isSuspended={suspendedById[u.id] ?? false}
-                      userRole={role === 'admin' ? 'admin' : role}
+                      isSuspended={u.suspended}
+                      userRole={userRole}
                     />
                   </td>
                 </tr>
@@ -566,7 +476,7 @@ export default async function AdminUtilisateursPage({
       <AdminPagination
         currentPage={safePage}
         totalPages={totalPages}
-        totalItems={sorted.length}
+        totalItems={total}
         pageSize={PAGE_SIZE}
         prevHref={hrefWith({ page: String(Math.max(1, safePage - 1)) })}
         nextHref={hrefWith({ page: String(Math.min(totalPages, safePage + 1)) })}

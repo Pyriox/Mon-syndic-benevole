@@ -39,4 +39,34 @@ describe('listAllAdminAuthUsers', () => {
     expect(user?.id).toBe('3');
     expect(listUsers).toHaveBeenCalledTimes(2);
   });
+
+  it('uses the indexed RPC lookup before scanning auth pages', async () => {
+    const listUsers = vi.fn();
+    const rpc = vi.fn().mockResolvedValue({ data: 'u-1', error: null });
+    const getUserById = vi.fn().mockResolvedValue({ data: { user: { id: 'u-1', email: 'a@test.fr' } }, error: null });
+
+    const user = await findAdminAuthUserByEmail({ rpc, auth: { admin: { listUsers, getUserById } } } as never, ' A@test.fr ');
+
+    expect(user?.id).toBe('u-1');
+    expect(rpc).toHaveBeenCalledWith('find_auth_user_id_by_email', { user_email: 'a@test.fr' });
+    expect(listUsers).not.toHaveBeenCalled();
+  });
+
+  it('returns null when the RPC finds no account', async () => {
+    const listUsers = vi.fn();
+    const rpc = vi.fn().mockResolvedValue({ data: null, error: null });
+
+    expect(await findAdminAuthUserByEmail({ rpc, auth: { admin: { listUsers } } } as never, 'x@test.fr')).toBeNull();
+    expect(listUsers).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the paginated scan when the RPC fails', async () => {
+    const listUsers = vi.fn().mockResolvedValue({ data: { users: [{ id: '1', email: 'a@test.fr' }], total: 1 }, error: null });
+    const rpc = vi.fn().mockResolvedValue({ data: null, error: { message: 'boom' } });
+
+    const user = await findAdminAuthUserByEmail({ rpc, auth: { admin: { listUsers } } } as never, 'a@test.fr');
+
+    expect(user?.id).toBe('1');
+    expect(listUsers).toHaveBeenCalledTimes(1);
+  });
 });

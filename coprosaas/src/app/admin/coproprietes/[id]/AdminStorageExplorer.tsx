@@ -10,7 +10,7 @@ interface StorageFile {
   path: string;
   size: number | null;
   created_at: string | null;
-  downloadUrl: string;
+  downloadUrl: string | null;
 }
 
 interface Props {
@@ -38,6 +38,8 @@ export default function AdminStorageExplorer({ coproId }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<StorageFile | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
 
   const loadFiles = useCallback(async () => {
     setLoading(true);
@@ -45,8 +47,9 @@ export default function AdminStorageExplorer({ coproId }: Props) {
     try {
       const res = await fetch(`/api/admin/storage?coproId=${encodeURIComponent(coproId)}`);
       if (!res.ok) throw new Error((await res.json()).error ?? 'Erreur');
-      const data = await res.json() as { files: StorageFile[] };
+      const data = await res.json() as { files: StorageFile[]; hasMore?: boolean };
       setFiles(data.files);
+      setHasMore(!!data.hasMore);
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'Erreur de chargement');
     } finally {
@@ -59,13 +62,22 @@ export default function AdminStorageExplorer({ coproId }: Props) {
   const handleDelete = async () => {
     if (!deleteTarget) return;
     setDeleting(true);
+    setDeleteError(null);
     try {
-      const res = await fetch(`/api/admin/storage?path=${encodeURIComponent(deleteTarget.path)}`, { method: 'DELETE' });
-      if (!res.ok) throw new Error((await res.json()).error ?? 'Erreur');
+      const res = await fetch(
+        `/api/admin/storage?coproId=${encodeURIComponent(coproId)}&path=${encodeURIComponent(deleteTarget.path)}`,
+        { method: 'DELETE' },
+      );
+      if (!res.ok) {
+        const payload = await res.json().catch(() => null) as { error?: string } | null;
+        throw new Error(payload?.error ?? 'Suppression impossible');
+      }
       setFiles((prev) => prev.filter((f) => f.path !== deleteTarget.path));
+      setDeleteTarget(null);
+    } catch (e: unknown) {
+      setDeleteError(e instanceof Error ? e.message : 'Suppression impossible');
     } finally {
       setDeleting(false);
-      setDeleteTarget(null);
     }
   };
 
@@ -88,7 +100,7 @@ export default function AdminStorageExplorer({ coproId }: Props) {
   return (
     <>
       <div className="flex items-center justify-between gap-3 mb-3">
-        <p className="text-xs text-gray-500">{files.length} fichier{files.length !== 1 ? 's' : ''} · bucket <code className="font-mono">documents/{coproId}</code></p>
+        <p className="text-xs text-gray-500">{files.length}{hasMore ? '+' : ''} fichier{files.length !== 1 ? 's' : ''}{hasMore ? ' (liste tronquée aux plus récents)' : ''} · bucket <code className="font-mono">documents/{coproId}</code></p>
         <button
           onClick={() => void loadFiles()}
           className="flex items-center gap-1.5 text-xs text-gray-500 hover:text-gray-800 border border-gray-200 bg-white rounded-lg px-3 py-1.5"
@@ -125,17 +137,21 @@ export default function AdminStorageExplorer({ coproId }: Props) {
                   <td className="px-4 py-3 text-xs text-gray-500 hidden md:table-cell">{fmtDate(file.created_at)}</td>
                   <td className="px-4 py-3">
                     <div className="flex items-center justify-end gap-1.5">
-                      <a
-                        href={file.downloadUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center rounded border border-gray-200 bg-white px-2 py-1 text-xs text-gray-600 hover:bg-gray-50 transition-colors"
-                        title="Télécharger"
-                      >
-                        <Download size={11} />
-                      </a>
+                      {file.downloadUrl ? (
+                        <a
+                          href={file.downloadUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center rounded border border-gray-200 bg-white px-2 py-1 text-xs text-gray-600 hover:bg-gray-50 transition-colors"
+                          title="Télécharger"
+                        >
+                          <Download size={11} />
+                        </a>
+                      ) : (
+                        <span className="text-xs text-amber-600" title="Lien de téléchargement indisponible">Lien indisponible</span>
+                      )}
                       <button
-                        onClick={() => setDeleteTarget(file)}
+                        onClick={() => { setDeleteError(null); setDeleteTarget(file); }}
                         className="inline-flex items-center rounded border border-red-200 bg-white px-2 py-1 text-xs text-red-600 hover:bg-red-50 transition-colors"
                         title="Supprimer"
                       >
@@ -155,7 +171,12 @@ export default function AdminStorageExplorer({ coproId }: Props) {
         onClose={() => setDeleteTarget(null)}
         title="Supprimer le fichier"
         tone="danger"
-        description={<p>Supprimer définitivement <strong>{deleteTarget?.name}</strong> ? Cette action est irréversible.</p>}
+        description={(
+          <>
+            <p>Supprimer définitivement <strong>{deleteTarget?.name}</strong> ? Cette action est irréversible.</p>
+            {deleteError && <p className="mt-2 text-sm text-red-600">{deleteError}</p>}
+          </>
+        )}
         confirmLabel="Supprimer"
         onConfirm={handleDelete}
         isLoading={deleting}

@@ -2,6 +2,8 @@
 // API Admin — gestion des emails
 // POST /api/admin/emails { action: 'retry', deliveryId }
 //   → Rend un email_delivery en échec éligible à la relance des crons
+// POST /api/admin/emails { action: 'sync' }
+//   → Rattrape les statuts et les envois manquants depuis Resend
 // ============================================================
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
@@ -9,6 +11,10 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { isAdminUser } from '@/lib/admin-config';
 import { logAdminAction } from '@/lib/user-event-log';
 import { isRetryableEmailTemplate } from '@/lib/email-retry';
+import { asTrimmedString, isUuid, readJsonObject } from '@/lib/api-body';
+import { syncRecentEmailDeliveries } from '@/lib/email-sync';
+
+export const maxDuration = 60;
 
 async function checkAdmin() {
   const supabase = await createClient();
@@ -24,11 +30,28 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Non autorisé' }, { status: 403 });
   }
 
-  const body = await request.json() as { action?: string; deliveryId?: string };
-  const { action, deliveryId } = body;
+  const body = await readJsonObject(request);
+  if (!body) {
+    return NextResponse.json({ error: 'Requête invalide' }, { status: 400 });
+  }
+  const action = asTrimmedString(body.action);
+  const deliveryId = asTrimmedString(body.deliveryId);
 
+  if (action === 'sync') {
+    const result = await syncRecentEmailDeliveries();
+    await logAdminAction({
+      adminEmail: requester.email ?? '',
+      eventType: 'admin_email_sync',
+      label: `Synchronisation Resend — ${result.imported} importé(s), ${result.updated} mis à jour`,
+      metadata: { ...result },
+    });
+    if (result.errors.length > 0) {
+      return NextResponse.json({ error: result.errors.join(' ; '), ...result }, { status: 502 });
+    }
+    return NextResponse.json({ success: true, ...result });
+  }
   if (action === 'retry') {
-    if (!deliveryId) {
+    if (!isUuid(deliveryId)) {
       return NextResponse.json({ error: 'deliveryId requis' }, { status: 400 });
     }
 
@@ -72,7 +95,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Le statut de cet e-mail a changé entre-temps.' }, { status: 409 });
     }
 
-    void logAdminAction({
+    await logAdminAction({
       adminEmail: requester.email ?? '',
       eventType: 'admin_email_retry',
       label: `Retry email — ${delivery.template_key ?? ''} → ${delivery.recipient_email ?? ''}`,

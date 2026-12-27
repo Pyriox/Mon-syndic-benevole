@@ -40,7 +40,17 @@ export default async function AdminCoproDetail({
 
   const today = new Date().toISOString().split('T')[0];
 
-  const [{ data: copro }, { data: coproprietaires }, { data: balanceEventsRows }, { data: appelsEchus }, { data: allAppels }, { data: ags }, { data: coproAddons }, { data: coproEventsRaw }, { data: coproEmailDeliveries }] = await Promise.all([
+  const [
+    { data: copro, error: coproError },
+    { data: coproprietaires, error: coproprietairesError },
+    { data: balanceEventsRows, error: balanceEventsError },
+    { data: appelsEchus, error: appelsEchusError },
+    { data: allAppels, error: allAppelsError },
+    { data: ags, error: agsError },
+    { data: coproAddons, error: coproAddonsError },
+    { data: coproEventsRaw, error: coproEventsError },
+    { data: coproEmailDeliveries, error: coproEmailDeliveriesError },
+  ] = await Promise.all([
     admin
       .from('coproprietes')
       .select('id, nom, adresse, code_postal, ville, nombre_lots, plan, plan_id, plan_period_end, plan_cancel_at_period_end, stripe_customer_id, stripe_subscription_id, created_at')
@@ -100,7 +110,23 @@ export default async function AdminCoproDetail({
       .limit(50),
   ]);
 
-  if (!copro) notFound();
+  if (!copro) {
+    // « 0 ligne » est un 404 ; toute autre erreur est une panne, pas une copropriété absente.
+    if (coproError && coproError.code !== 'PGRST116') throw new Error(`Chargement de la copropriété impossible : ${coproError.message}`);
+    notFound();
+  }
+
+  // Sources secondaires en échec : signalées en bandeau plutôt que affichées comme « vides ».
+  const failedSources = [
+    coproprietairesError && 'copropriétaires',
+    balanceEventsError && 'historique des soldes',
+    appelsEchusError && 'appels échus',
+    allAppelsError && 'appels de fonds',
+    agsError && 'assemblées',
+    coproAddonsError && 'options',
+    coproEventsError && 'journal',
+    coproEmailDeliveriesError && 'e-mails',
+  ].filter(Boolean) as string[];
 
   // Journal copropriété — la sévérité est filtrée en base si logLevel est actif
   const LOG_PAGE_SIZE = 20;
@@ -181,6 +207,12 @@ export default async function AdminCoproDetail({
           {copro.nombre_lots ? ` · ${copro.nombre_lots} lot${copro.nombre_lots > 1 ? 's' : ''}` : ''}
         </p>
       </div>
+
+      {failedSources.length > 0 && (
+        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+          Données indisponibles : {failedSources.join(', ')}. Les sections concernées peuvent apparaître vides ; rechargez la page.
+        </div>
+      )}
 
       {/* ── Actions ── */}
       <div className="rounded-xl border border-gray-200 bg-white shadow-sm px-5 py-4">

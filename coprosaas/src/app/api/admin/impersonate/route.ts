@@ -69,7 +69,7 @@ export async function POST(request: NextRequest) {
   const confirmLink =
     `${baseUrl}/auth/confirm?token_hash=${encodeURIComponent(data.properties.hashed_token)}&type=magiclink&next=/dashboard`;
 
-  void logAdminAction({
+  await logAdminAction({
     adminEmail: user.email ?? '',
     eventType: 'admin_impersonation_link_created',
     label: `Lien d'impersonation généré pour ${normalizedEmail}`,

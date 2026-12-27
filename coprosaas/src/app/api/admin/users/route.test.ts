@@ -17,6 +17,8 @@ vi.mock('resend', () => ({ Resend: class { emails = { send: sendEmail }; } }));
 
 import { PATCH, POST } from './route';
 
+const TARGET = '123e4567-e89b-12d3-a456-426614174000';
+
 function request(body: object, method = 'PATCH') {
   return new Request('http://localhost/api/admin/users', {
     method,
@@ -66,9 +68,16 @@ describe('POST /api/admin/users', () => {
   });
 
   it('renseigne le rôle lors de l’attribution des droits admin', async () => {
-    const response = await POST(request({ action: 'toggle_admin', userId: 'target' }, 'POST'));
+    const response = await POST(request({ action: 'toggle_admin', userId: TARGET }, 'POST'));
     expect(response.status).toBe(200);
-    expect(insertAdmin).toHaveBeenCalledWith({ user_id: 'target', role: 'super_admin' });
+    expect(insertAdmin).toHaveBeenCalledWith({ user_id: TARGET, role: 'super_admin' });
+  });
+
+  it('refuse un corps invalide ou un userId qui n’est pas un uuid', async () => {
+    const invalidJson = new Request('http://localhost/api/admin/users', { method: 'POST', body: 'oops' }) as NextRequest;
+    expect((await POST(invalidJson)).status).toBe(400);
+    expect((await POST(request({ action: 'toggle_admin', userId: 'target' }, 'POST'))).status).toBe(400);
+    expect(insertAdmin).not.toHaveBeenCalled();
   });
 });
 
@@ -103,28 +112,28 @@ describe('PATCH /api/admin/users', () => {
 
   it('refuse les utilisateurs non administrateurs', async () => {
     isAdminUser.mockResolvedValue(false);
-    expect((await PATCH(request({ userId: 'target', nom: 'Martin' }))).status).toBe(403);
+    expect((await PATCH(request({ userId: TARGET, nom: 'Martin' }))).status).toBe(403);
     expect(updateUserById).not.toHaveBeenCalled();
   });
 
   it('synchronise les champs modifiés sur les fiches liées et le profil', async () => {
-    const response = await PATCH(request({ userId: 'target', prenom: ' Alice ', fullName: 'Alice Martin', telephone: '0102030405', adresse: ' 1 rue A ', solde: 999 }));
+    const response = await PATCH(request({ userId: TARGET, prenom: ' Alice ', fullName: 'Alice Martin', telephone: '0102030405', adresse: ' 1 rue A ', solde: 999 }));
     expect(response.status).toBe(200);
-    expect(updateUserById).toHaveBeenCalledWith('target', { user_metadata: { role: 'syndic', prenom: 'Alice', full_name: 'Alice Martin', phone: '0102030405', telephone: '0102030405' } });
-    expect(upsertProfile).toHaveBeenCalledWith({ id: 'target', prenom: 'Alice', full_name: 'Alice Martin' }, { onConflict: 'id' });
+    expect(updateUserById).toHaveBeenCalledWith(TARGET, { user_metadata: { role: 'syndic', prenom: 'Alice', full_name: 'Alice Martin', phone: '0102030405', telephone: '0102030405' } });
+    expect(upsertProfile).toHaveBeenCalledWith({ id: TARGET, prenom: 'Alice', full_name: 'Alice Martin' }, { onConflict: 'id' });
     expect(updateFiches).toHaveBeenCalledWith({ prenom: 'Alice', telephone: '0102030405', adresse: '1 rue A' });
-    expect(updateFichesEq).toHaveBeenCalledWith('user_id', 'target');
+    expect(updateFichesEq).toHaveBeenCalledWith('user_id', TARGET);
   });
 
   it('refuse les coordonnées sans fiche liée avant toute modification', async () => {
     selectFichesEq.mockResolvedValue({ data: [], error: null });
-    expect((await PATCH(request({ userId: 'target', adresse: '1 rue A' }))).status).toBe(409);
+    expect((await PATCH(request({ userId: TARGET, adresse: '1 rue A' }))).status).toBe(409);
     expect(updateUserById).not.toHaveBeenCalled();
   });
 
   it('signale un échec de synchronisation des fiches', async () => {
     updateFichesEq.mockResolvedValue({ error: { message: 'base indisponible' } });
-    const response = await PATCH(request({ userId: 'target', telephone: '0102030405' }));
+    const response = await PATCH(request({ userId: TARGET, telephone: '0102030405' }));
     expect(response.status).toBe(500);
     expect(await response.json()).toMatchObject({ error: expect.stringContaining('synchronisation des fiches impossible') });
   });

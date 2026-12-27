@@ -14,6 +14,7 @@ import {
 } from '@/lib/stripe';
 import { syncCoproAddonsFromSnapshot } from '@/lib/stripe-addon-management';
 import { logAdminAction } from '@/lib/user-event-log';
+import { asTrimmedString, isUuid, readJsonObject } from '@/lib/api-body';
 
 export async function POST(req: NextRequest) {
   // Auth admin
@@ -24,9 +25,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ message: 'Non autorisé' }, { status: 403 });
   }
 
-  const body = await req.json().catch(() => ({}));
-  const coproId: string | undefined = body.coproId;
-  if (!coproId) {
+  const body = await readJsonObject(req);
+  const coproId = asTrimmedString(body?.coproId);
+  if (!isUuid(coproId)) {
     return NextResponse.json({ message: 'coproId requis' }, { status: 400 });
   }
 
@@ -73,7 +74,7 @@ export async function POST(req: NextRequest) {
       }
 
       await syncCoproAddonsFromSnapshot(coproId, snapshot);
-      void logSync(copro.plan, newPlan);
+      await logSync(copro.plan, newPlan);
 
       return NextResponse.json({
         ok: true,
@@ -93,7 +94,7 @@ export async function POST(req: NextRequest) {
         if (resetError) {
           return NextResponse.json({ message: `Mise à jour impossible : ${resetError.message}` }, { status: 500 });
         }
-        void logSync(copro.plan, 'inactif');
+        await logSync(copro.plan, 'inactif');
         return NextResponse.json({ ok: true, coproNom: copro.nom, before: copro.plan, after: 'inactif', note: 'Abonnement Stripe introuvable' });
       }
       return NextResponse.json({ message: `Erreur Stripe : ${msg}` }, { status: 502 });
@@ -139,7 +140,7 @@ export async function POST(req: NextRequest) {
       }
 
       await syncCoproAddonsFromSnapshot(coproId, snapshot);
-      void logSync(copro.plan, newPlan);
+      await logSync(copro.plan, newPlan);
 
       return NextResponse.json({
         ok: true,

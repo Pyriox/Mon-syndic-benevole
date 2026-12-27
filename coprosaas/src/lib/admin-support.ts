@@ -1,244 +1,117 @@
-import { createAdminClient } from '@/lib/supabase/admin';
+import type { createAdminClient } from '@/lib/supabase/admin';
+import { isUuid } from '@/lib/api-body';
+import {
+  SUPPORT_PAGE_SIZE,
+  type AdminSupportTicket,
+  type SupportAdmin,
+  type SupportCounts,
+  type SupportListParams,
+  type SupportListView,
+} from '@/lib/admin-support-types';
 
-export type SupportTicketStatus = 'ouvert' | 'en_cours' | 'resolu';
-export type SupportTicketReadState = 'waiting_support' | 'client_unread' | 'client_read' | 'no_messages';
-
-const AUTO_CLOSE_AFTER_DAYS = 7;
-const AUTO_CLOSE_AFTER_MS = AUTO_CLOSE_AFTER_DAYS * 24 * 60 * 60 * 1000;
-
-export type SupportAttentionTicket = {
-  id: string;
-  status: SupportTicketStatus;
-};
-
-export type SupportAttentionMessage = {
-  ticket_id: string;
-  author: 'client' | 'admin';
-  created_at?: string | null;
-  client_read?: boolean | null;
-};
-
-export type SupportTicketState = {
-  ticketId: string;
-  lastMessageAuthor: 'client' | 'admin' | null;
-  lastMessageAt: string | null;
-  hasUnreadAdminMessages: boolean;
-  readState: SupportTicketReadState;
-  autoCloseEligible: boolean;
-};
+// Accès aux tickets support côté admin. Filtres, pagination, dernier message et compteurs
+// sont calculés en base (supabase/migrations/20261228_admin_support.sql).
+type AdminClient = ReturnType<typeof createAdminClient>;
 
 export type SupportAttentionSummary = {
   pendingCount: number;
   openCount: number;
   inProgressCount: number;
-  pendingTicketIds: string[];
+  error: string | null;
 };
 
-export type AdminSupportTicket = {
-  id: string;
-  user_email: string;
-  user_name: string;
-  subject: string;
-  status: SupportTicketStatus;
-  created_at: string;
-  updated_at: string;
-  last_message_author: 'client' | 'admin' | null;
-  last_message_at: string | null;
-  read_state: SupportTicketReadState;
-  has_unread_admin_messages: boolean;
-};
+const EMPTY_COUNTS: SupportCounts = { total: 0, ouvert: 0, en_cours: 0, resolu: 0 };
 
-const EMPTY_SUMMARY: SupportAttentionSummary = {
-  pendingCount: 0,
-  openCount: 0,
-  inProgressCount: 0,
-  pendingTicketIds: [],
-};
-
-export function computeSupportTicketStates(
-  tickets: SupportAttentionTicket[],
-  messages: SupportAttentionMessage[],
-  now: Date = new Date(),
-): Map<string, SupportTicketState> {
-  const latestByTicket = new Map<string, SupportAttentionMessage>();
-  const unreadByTicket = new Map<string, boolean>();
-  const sortedMessages = [...messages].sort((a, b) => {
-    const aTs = new Date(a.created_at ?? 0).getTime();
-    const bTs = new Date(b.created_at ?? 0).getTime();
-    return bTs - aTs;
-  });
-
-  for (const message of sortedMessages) {
-    if (!latestByTicket.has(message.ticket_id)) {
-      latestByTicket.set(message.ticket_id, message);
-    }
-
-    if (message.author === 'admin' && message.client_read === false) {
-      unreadByTicket.set(message.ticket_id, true);
-    }
-  }
-
-  return new Map(
-    tickets.map((ticket) => {
-      const latestMessage = latestByTicket.get(ticket.id);
-      const hasUnreadAdminMessages = unreadByTicket.get(ticket.id) ?? false;
-      const lastMessageAt = latestMessage?.created_at ?? null;
-      const lastMessageAuthor = latestMessage?.author ?? null;
-      const autoCloseEligible = ticket.status !== 'resolu'
-        && lastMessageAuthor === 'admin'
-        && !!lastMessageAt
-        && (now.getTime() - new Date(lastMessageAt).getTime()) >= AUTO_CLOSE_AFTER_MS;
-
-      const readState: SupportTicketReadState = !latestMessage
-        ? 'no_messages'
-        : lastMessageAuthor === 'client'
-          ? 'waiting_support'
-          : hasUnreadAdminMessages
-            ? 'client_unread'
-            : 'client_read';
-
-      return [ticket.id, {
-        ticketId: ticket.id,
-        lastMessageAuthor,
-        lastMessageAt,
-        hasUnreadAdminMessages,
-        readState,
-        autoCloseEligible,
-      } satisfies SupportTicketState];
-    }),
-  );
-}
-
-export function computeSupportAttentionSummary(
-  tickets: SupportAttentionTicket[],
-  messages: SupportAttentionMessage[],
-): SupportAttentionSummary {
-  if (!tickets.length) {
-    return EMPTY_SUMMARY;
-  }
-
-  const states = computeSupportTicketStates(tickets, messages);
-  const pendingTickets = tickets.filter((ticket) => {
-    if (ticket.status === 'resolu') {
-      return false;
-    }
-
-    const state = states.get(ticket.id);
-    return !state || state.lastMessageAuthor !== 'admin';
-  });
-
+export function parseSupportListParams(get: (key: string) => string | null | undefined): SupportListParams {
+  const status = get('status');
+  const assignee = get('assignee');
+  const ticket = get('ticket');
   return {
-    pendingCount: pendingTickets.length,
-    openCount: pendingTickets.filter((ticket) => ticket.status === 'ouvert').length,
-    inProgressCount: pendingTickets.filter((ticket) => ticket.status === 'en_cours').length,
-    pendingTicketIds: pendingTickets.map((ticket) => ticket.id),
+    status: status === 'ouvert' || status === 'en_cours' || status === 'resolu' ? status : 'all',
+    q: (get('q') ?? '').trim().slice(0, 200),
+    assignee: assignee === 'me' || assignee === 'none' ? assignee : 'all',
+    page: Math.max(1, Math.trunc(Number(get('page'))) || 1),
+    ticket: isUuid(ticket) ? ticket : null,
   };
 }
 
-export async function autoCloseStaleSupportTickets(
-  admin: ReturnType<typeof createAdminClient>,
-  now: Date = new Date(),
-): Promise<string[]> {
-  const { data: tickets, error: ticketsError } = await admin
-    .from('support_tickets')
-    .select('id, status')
-    .in('status', ['ouvert', 'en_cours']);
+type ListResult = { total: number; rows: AdminSupportTicket[]; counts: SupportCounts };
 
-  if (ticketsError || !tickets?.length) {
-    return [];
-  }
-
-  const ticketIds = tickets.map((ticket) => ticket.id);
-  const { data: messages } = await admin
-    .from('support_messages')
-    .select('ticket_id, author, created_at, client_read')
-    .in('ticket_id', ticketIds)
-    .order('created_at', { ascending: false });
-
-  const states = computeSupportTicketStates(
-    tickets as SupportAttentionTicket[],
-    (messages ?? []) as SupportAttentionMessage[],
-    now,
-  );
-  const staleTicketIds = tickets
-    .filter((ticket) => states.get(ticket.id)?.autoCloseEligible)
-    .map((ticket) => ticket.id);
-
-  if (!staleTicketIds.length) {
-    return [];
-  }
-
-  const { error } = await admin
-    .from('support_tickets')
-    .update({ status: 'resolu' })
-    .in('id', staleTicketIds);
-
+async function callList(admin: AdminClient, args: Record<string, unknown>) {
+  const { data, error } = await admin.rpc('admin_support_list', args);
   if (error) {
-    return [];
+    console.error('[admin-support] admin_support_list a échoué :', error.message);
+    return { data: null, error: error.message };
   }
-
-  return staleTicketIds;
+  return { data: data as ListResult, error: null };
 }
 
-export async function getAdminSupportTickets(
-  admin: ReturnType<typeof createAdminClient>,
-): Promise<AdminSupportTicket[]> {
-  await autoCloseStaleSupportTickets(admin);
-
-  const { data: tickets, error } = await admin
-    .from('support_tickets')
-    .select('id, user_email, user_name, subject, status, created_at, updated_at')
-    .order('updated_at', { ascending: false });
-
-  if (error || !tickets?.length) {
-    return [];
-  }
-
-  const ticketIds = tickets.map((ticket) => ticket.id);
-  const { data: messages } = await admin
-    .from('support_messages')
-    .select('ticket_id, author, created_at, client_read')
-    .in('ticket_id', ticketIds)
-    .order('created_at', { ascending: false });
-
-  const states = computeSupportTicketStates(
-    tickets as SupportAttentionTicket[],
-    (messages ?? []) as SupportAttentionMessage[],
-  );
-
-  return tickets.map((ticket) => {
-    const state = states.get(ticket.id);
-    return {
-      ...ticket,
-      last_message_author: state?.lastMessageAuthor ?? null,
-      last_message_at: state?.lastMessageAt ?? null,
-      read_state: state?.readState ?? 'no_messages',
-      has_unread_admin_messages: state?.hasUnreadAdminMessages ?? false,
-    } as AdminSupportTicket;
+export async function loadAdminSupportView(
+  admin: AdminClient,
+  params: SupportListParams,
+  meId: string,
+): Promise<SupportListView> {
+  const listArgs = (page: number) => ({
+    p_status: params.status,
+    p_search: params.q,
+    p_assignee: params.assignee,
+    p_me: meId,
+    p_limit: SUPPORT_PAGE_SIZE,
+    p_offset: (page - 1) * SUPPORT_PAGE_SIZE,
   });
-}
 
-export async function getSupportAttentionSummary(admin: ReturnType<typeof createAdminClient>): Promise<SupportAttentionSummary> {
-  await autoCloseStaleSupportTickets(admin);
-
-  const { data: tickets, error: ticketsError } = await admin
-    .from('support_tickets')
-    .select('id, status')
-    .in('status', ['ouvert', 'en_cours']);
-
-  if (ticketsError || !tickets?.length) {
-    return EMPTY_SUMMARY;
+  let page = params.page;
+  let result = await callList(admin, listArgs(page));
+  // Page devenue vide (tickets clôturés ou réassignés entre-temps) : on revient à la dernière.
+  if (result.data && result.data.rows.length === 0 && result.data.total > 0 && page > 1) {
+    page = Math.ceil(result.data.total / SUPPORT_PAGE_SIZE);
+    result = await callList(admin, listArgs(page));
   }
 
-  const ticketIds = tickets.map((ticket) => ticket.id);
-  const { data: messages } = await admin
-    .from('support_messages')
-    .select('ticket_id, author, created_at, client_read')
-    .in('ticket_id', ticketIds)
-    .order('created_at', { ascending: false });
+  if (!result.data) {
+    return { tickets: [], total: 0, page: 1, counts: EMPTY_COUNTS, selected: null, error: result.error };
+  }
 
-  return computeSupportAttentionSummary(
-    tickets as SupportAttentionTicket[],
-    (messages ?? []) as SupportAttentionMessage[],
-  );
+  let selected = result.data.rows.find((ticket) => ticket.id === params.ticket) ?? null;
+  let error: string | null = null;
+  if (params.ticket && !selected) {
+    const single = await callList(admin, { p_ticket: params.ticket, p_limit: 1 });
+    selected = single.data?.rows[0] ?? null;
+    error = single.error;
+  }
+
+  return {
+    tickets: result.data.rows,
+    total: result.data.total,
+    page,
+    counts: result.data.counts,
+    selected,
+    error,
+  };
+}
+
+export async function getSupportAttentionSummary(admin: AdminClient): Promise<SupportAttentionSummary> {
+  const { data, error } = await admin.rpc('admin_support_summary');
+  if (error) {
+    console.error('[admin-support] admin_support_summary a échoué :', error.message);
+    return { pendingCount: 0, openCount: 0, inProgressCount: 0, error: error.message };
+  }
+  const summary = data as { pending: number; open: number; in_progress: number };
+  return { pendingCount: summary.pending, openCount: summary.open, inProgressCount: summary.in_progress, error: null };
+}
+
+export async function fetchSupportAdmins(admin: AdminClient): Promise<SupportAdmin[]> {
+  const { data, error } = await admin.rpc('admin_support_admins');
+  if (error) {
+    console.error('[admin-support] admin_support_admins a échoué :', error.message);
+    return [];
+  }
+  return (data ?? []) as SupportAdmin[];
+}
+
+/** Clôture les tickets dont la réponse admin est restée sans suite. Appelé par le cron quotidien. */
+export async function autoCloseStaleSupportTickets(admin: AdminClient): Promise<{ closed: number; error: string | null }> {
+  const { data, error } = await admin.rpc('admin_support_autoclose');
+  if (error) return { closed: 0, error: error.message };
+  return { closed: (data as number) ?? 0, error: null };
 }

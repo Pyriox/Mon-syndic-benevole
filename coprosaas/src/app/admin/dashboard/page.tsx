@@ -6,7 +6,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
 import Link from 'next/link';
-import { stripe } from '@/lib/stripe';
+import { formatStripeFetchedAt, getCachedDashboardStripe } from '@/lib/admin-stripe-cache';
 import {
   DoorOpen, Receipt, CalendarDays,
   AlertTriangle, Wallet, TrendingUp, UserCheck, Users, Clock,
@@ -17,8 +17,7 @@ import {
 
 import { isAdminUser } from '@/lib/admin-config';
 import { getSupportAttentionSummary } from '@/lib/admin-support';
-import { listAllAdminAuthUsers } from '@/lib/admin-auth-users';
-import { selectAll } from '@/lib/admin-query';
+import { fetchAdminCoproStats, fetchAdminUsersKpis, fetchAdminUsersOverview } from '@/lib/admin-overview';
 import { formatRelativeDayLabel } from '@/lib/admin-date';
 import { formatAdminCurrency } from '@/lib/admin-format';
 import { buildEstimatedRevenueMetrics, countActiveAddonCopros, summarizeStripeBilling } from '@/lib/admin-dashboard';
@@ -48,6 +47,7 @@ export default async function AdminDashboardPage() {
   const today = new Date();
   const todayTs = today.getTime();
   const startOf7Days  = new Date(todayTs - 7  * 86400000).toISOString();
+  const nowIso = today.toISOString();
 
   const [
     { count: nbLots },
@@ -55,13 +55,12 @@ export default async function AdminDashboardPage() {
     { count: nbAG },
     { count: nbIncidentsOuverts },
     { count: nbAppels },
-    { data: coproprietes },
-    authUsersResult,
-    { data: invitations },
+    coproStatsResult,
+    usersKpisResult,
+    recentUsersResult,
+    unconfirmedUsersResult,
+    { data: expiredInvitations, count: nbExpiredInvitations },
     { data: ticketsSupport },
-    { data: lotsParCopro },
-    { data: coproprietairesParCopro },
-    { data: agParCopro },
     { data: coproAddons },
     supportAttention,
   ] = await Promise.all([
@@ -70,91 +69,65 @@ export default async function AdminDashboardPage() {
     admin.from('assemblees_generales').select('id', { count: 'exact', head: true }),
     admin.from('incidents').select('id', { count: 'exact', head: true }).in('statut', ['ouvert', 'en_cours']),
     admin.from('appels_de_fonds').select('id', { count: 'exact', head: true }),
-    selectAll<{ id: string; nom: string; plan: string | null; plan_id: string | null; stripe_customer_id: string | null; plan_period_end: string | null; created_at: string; syndic_id: string | null }>((from, to) =>
-      admin.from('coproprietes').select('id, nom, plan, plan_id, stripe_customer_id, plan_period_end, created_at, syndic_id').order('created_at', { ascending: false }).order('id').range(from, to)),
-    listAllAdminAuthUsers(admin),
-    admin.from('invitations').select('id, email, statut, expires_at, created_at').order('created_at', { ascending: false }).limit(100),
+    fetchAdminCoproStats(admin),
+    fetchAdminUsersKpis(admin),
+    fetchAdminUsersOverview(admin, { sort: 'created', order: 'desc', limit: 8 }),
+    fetchAdminUsersOverview(admin, { verified: 'no', sort: 'created', order: 'asc', limit: 20 }),
+    admin.from('invitations').select('id, email, statut, expires_at, created_at', { count: 'exact' })
+      .eq('statut', 'en_attente').lt('expires_at', nowIso).order('created_at', { ascending: false }).limit(20),
     admin.from('support_tickets').select('id, user_name, user_email, subject, status, updated_at').in('status', ['ouvert', 'en_cours']).order('updated_at', { ascending: false }).limit(8),
-    selectAll<{ copropriete_id: string }>((from, to) => admin.from('lots').select('copropriete_id').order('id').range(from, to)),
-    selectAll<{ copropriete_id: string }>((from, to) => admin.from('coproprietaires').select('copropriete_id').order('id').range(from, to)),
-    selectAll<{ copropriete_id: string }>((from, to) => admin.from('assemblees_generales').select('copropriete_id').order('id').range(from, to)),
     admin.from('copro_addons').select('copropriete_id, addon_key, status, current_period_end, cancel_at_period_end').eq('addon_key', 'charges_speciales'),
     getSupportAttentionSummary(admin),
   ]);
 
-  const { data: adminRows } = await admin.from('admin_users').select('user_id');
-  const adminUserIds = new Set((adminRows ?? []).map((r) => r.user_id as string));
+  const coproStats = coproStatsResult.data;
+  const usersKpis = usersKpisResult.data;
+  // Une source en échec s'affiche « — » : un zéro silencieux serait pris pour une vraie valeur.
+  const unavailableSources = [
+    coproStatsResult.error ? 'copropriétés' : null,
+    usersKpisResult.error ? 'utilisateurs' : null,
+    recentUsersResult.error || unconfirmedUsersResult.error ? 'listes d’utilisateurs' : null,
+    supportAttention.error ? 'support' : null,
+  ].filter(Boolean) as string[];
+  const showOrDash = (available: boolean, value: string | number) => (available ? value : '—');
 
-  // Stripe (non-blocking)
-  type StripeCharge = { id: string; amount: number; status: string; customerId: string | null; created: number };
-  type StripeInvoice = { id: string; amount_paid: number; status: string; customerId: string | null; subscriptionId: string | null; created: number; paidAt: number | null; billingReason: string | null };
-  let stripeCharges: StripeCharge[] = [];
-  let stripeInvoices: StripeInvoice[] = [];
+  // Stripe (non bloquant : une erreur est affichée sans casser la page), lu via un cache de 5 min
+  type DashboardStripe = Awaited<ReturnType<typeof getCachedDashboardStripe>>;
+  let stripeCharges: DashboardStripe['charges'] = [];
+  let stripeInvoices: DashboardStripe['invoices'] = [];
   let stripeStatus: 'ok' | 'warning' = 'ok';
-  let stripeStatusMessage = 'Stripe est synchronisé : les encaissements et renouvellements affichés sont à jour.';
+  let stripeStatusMessage = '';
   try {
-    // Fenêtres bornées + pagination automatique : sans elles, Stripe ne renvoie que 100 objets
-    // et les KPI annuels sont silencieusement tronqués.
-    const invoicesSince = Math.floor(new Date(today.getFullYear(), 0, 1).getTime() / 1000) - 7 * 86400;
-    const chargesSince = Math.floor(todayTs / 1000) - 30 * 86400;
-    const [chargesList, invoicesList] = await Promise.all([
-      stripe.charges.list({ limit: 100, created: { gte: chargesSince } }).autoPagingToArray({ limit: 2000 }),
-      stripe.invoices.list({ limit: 100, status: 'paid', created: { gte: invoicesSince } }).autoPagingToArray({ limit: 5000 }),
-    ]);
-    stripeCharges = chargesList.map((c) => ({
-      id: c.id,
-      amount: c.amount / 100,
-      status: c.status,
-      customerId: typeof c.customer === 'string' ? c.customer : null,
-      created: c.created,
-    }));
-    stripeInvoices = invoicesList.map((inv) => ({
-      id: inv.id,
-      amount_paid: inv.amount_paid / 100,
-      status: inv.status ?? 'paid',
-      customerId: typeof inv.customer === 'string' ? inv.customer : null,
-      subscriptionId: null,
-      created: inv.created,
-      paidAt: inv.status_transitions?.paid_at ?? null,
-      billingReason: inv.billing_reason ?? null,
-    }));
-
+    const stripeData = await getCachedDashboardStripe(today.getFullYear());
+    stripeCharges = stripeData.charges;
+    stripeInvoices = stripeData.invoices;
+    stripeStatusMessage = `Données Stripe de ${formatStripeFetchedAt(stripeData.fetchedAt)} (actualisées au plus toutes les 5 min).`;
   } catch (error) {
     stripeStatus = 'warning';
     stripeStatusMessage = `Stripe indisponible : ${error instanceof Error ? error.message : 'erreur inconnue'}. Les KPI financiers utilisent le fallback interne quand c’est possible.`;
   }
 
   // ── Computed ──
-  const authUsers = authUsersResult.users;
-  const nbUsers = authUsers.length;
-  const nbUnconfirmed = authUsers.filter((u) => !u.email_confirmed_at).length;
+  const nbUsers = usersKpis?.total ?? 0;
+  const nbUnconfirmed = usersKpis?.unconfirmed ?? 0;
   const confirmedPct = nbUsers > 0 ? Math.round(((nbUsers - nbUnconfirmed) / nbUsers) * 100) : 0;
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const coprosTyped = (coproprietes ?? []) as any[];
-  // Copros hors comptes admin (pour les métriques financières)
-  const coprosReal = coprosTyped.filter((c) => !c.syndic_id || !adminUserIds.has(c.syndic_id));
-  const nbCoproprietes = coprosTyped.length;
-  const nbActifs  = coprosReal.filter((c) => c.plan === 'actif').length;
-  const nbEssai   = coprosReal.filter((c) => !c.plan || c.plan === 'essai').length;
-  const nbPasseDu = coprosReal.filter((c) => c.plan === 'passe_du').length;
-  const planBreakdown: Record<string, number> = { essentiel: 0, confort: 0, illimite: 0 };
-  for (const c of coprosReal) {
-    if (c.plan === 'actif' && c.plan_id) planBreakdown[c.plan_id] = (planBreakdown[c.plan_id] ?? 0) + 1;
-  }
+  const nbCoproprietes = coproStats?.total ?? 0;
+  const nbActifs  = coproStats?.actif ?? 0;
+  const nbEssai   = coproStats?.essai ?? 0;
+  const nbPasseDu = coproStats?.passe_du ?? 0;
+  const planBreakdown: Record<string, number> = { essentiel: 0, confort: 0, illimite: 0, ...(coproStats?.plan_breakdown ?? {}) };
   const revenueMetrics = buildEstimatedRevenueMetrics(planBreakdown, coproAddons ?? []);
   const arr = revenueMetrics.totalArr;
-  const conversionPct = coprosReal.length > 0 ? Math.round((nbActifs / coprosReal.length) * 100) : 0;
+  const conversionPct = (coproStats?.real_total ?? 0) > 0 ? Math.round((nbActifs / (coproStats?.real_total ?? 1)) * 100) : 0;
   const nbChargesSpecialesActives = countActiveAddonCopros(coproAddons ?? []);
 
-  const hadStripe = coprosReal.filter((c) => c.stripe_customer_id);
-  const churned   = hadStripe.filter((c) => c.plan === 'resilie');
-  const churnRate = hadStripe.length > 0 ? Math.round((churned.length / hadStripe.length) * 100) : 0;
+  const churnedCount = coproStats?.churned ?? 0;
+  const hadStripeCount = coproStats?.had_stripe ?? 0;
+  const churnRate = hadStripeCount > 0 ? Math.round((churnedCount / hadStripeCount) * 100) : 0;
 
-  const in14d = new Date(todayTs + 14 * 86400000).toISOString();
-  const upcomingRenewals = coprosReal.filter((c) =>
-    c.plan === 'actif' && c.plan_period_end && c.plan_period_end >= new Date().toISOString() && c.plan_period_end <= in14d
-  );
+  const upcomingRenewalCount = coproStats?.upcoming_renewals ?? 0;
+  const upcomingRenewalNames = coproStats?.upcoming_renewal_names ?? [];
 
   // ── KPIs financiers avancés ──
   // Cash réel du mois en cours (factures Stripe payées ce mois)
@@ -190,41 +163,28 @@ export default async function AdminDashboardPage() {
   }
   const maxCashMois = Math.max(...cashParMois, 1);
 
-  const lotsCount: Record<string, number> = {};
-  for (const l of lotsParCopro ?? []) lotsCount[l.copropriete_id] = (lotsCount[l.copropriete_id] ?? 0) + 1;
-  const coproCount: Record<string, number> = {};
-  for (const c of coproprietairesParCopro ?? []) coproCount[c.copropriete_id] = (coproCount[c.copropriete_id] ?? 0) + 1;
-  const agCount: Record<string, number> = {};
-  for (const a of agParCopro ?? []) agCount[a.copropriete_id] = (agCount[a.copropriete_id] ?? 0) + 1;
-  const topCopros = [...coprosTyped]
-    .sort((a, b) => {
-      const byMembers = (coproCount[b.id] ?? 0) - (coproCount[a.id] ?? 0);
-      if (byMembers !== 0) return byMembers;
-      const byLots = (lotsCount[b.id] ?? 0) - (lotsCount[a.id] ?? 0);
-      if (byLots !== 0) return byLots;
-      return (agCount[b.id] ?? 0) - (agCount[a.id] ?? 0);
-    })
-    .slice(0, 5);
+  const topCopros = coproStats?.top ?? [];
 
   // Paiements échoués : uniquement les 30 derniers jours (au-delà, plus actionnable)
   const failuresCutoffTs = todayTs / 1000 - 30 * 86400;
   const stripeFailures = stripeCharges.filter((c) => c.status === 'failed' && c.created >= failuresCutoffTs);
-  const alertNonConfirmedOld = authUsers.filter((u) => !u.email_confirmed_at && u.created_at < new Date(todayTs - 7 * 86400000).toISOString() && !adminUserIds.has(u.id));
-  const alertInvitationsExpirees = (invitations ?? []).filter((inv) => inv.statut === 'en_attente' && new Date(inv.expires_at) < new Date());
+  const unconfirmedOldCutoff = new Date(todayTs - 7 * 86400000).toISOString();
+  const alertNonConfirmedOld = (unconfirmedUsersResult.data?.rows ?? []).filter((u) => !u.is_admin && u.created_at < unconfirmedOldCutoff);
+  const alertNonConfirmedOldCount = usersKpis?.unconfirmed_old ?? alertNonConfirmedOld.length;
+  const alertInvitationsExpirees = expiredInvitations ?? [];
+  const alertInvitationsExpireesCount = nbExpiredInvitations ?? alertInvitationsExpirees.length;
   // Impayés : plan passe_du avec period_end dans les 45 derniers jours (après 45j sans règlement → abonnement abandonné)
-  const passeDuCutoff = new Date(todayTs - 45 * 86400000).toISOString();
-  const alertPasseDu = coprosReal.filter((c) => c.plan === 'passe_du' && (!c.plan_period_end || c.plan_period_end >= passeDuCutoff));
+  const alertPasseDuCount = coproStats?.passe_du_recent ?? 0;
   const pendingSupportCount = supportAttention.pendingCount;
-  const nbAlertes = alertNonConfirmedOld.length + alertInvitationsExpirees.length + alertPasseDu.length + stripeFailures.length + upcomingRenewals.length + pendingSupportCount;
+  const nbAlertes = alertNonConfirmedOldCount + alertInvitationsExpireesCount + alertPasseDuCount + stripeFailures.length + upcomingRenewalCount + pendingSupportCount;
   const priorityActions = [
     pendingSupportCount > 0 ? { label: 'Tickets support', value: pendingSupportCount, href: '/admin/support', tone: 'indigo' } : null,
-    alertPasseDu.length > 0 ? { label: 'Abonnements impayés', value: alertPasseDu.length, href: '/admin/abonnements', tone: 'red' } : null,
-    upcomingRenewals.length > 0 ? { label: 'Renouvellements < 14j', value: upcomingRenewals.length, href: '/admin/abonnements', tone: 'amber' } : null,
-    alertNonConfirmedOld.length > 0 ? { label: 'Comptes non vérifiés > 7j', value: alertNonConfirmedOld.length, href: '/admin/utilisateurs', tone: 'orange' } : null,
+    alertPasseDuCount > 0 ? { label: 'Abonnements impayés', value: alertPasseDuCount, href: '/admin/abonnements', tone: 'red' } : null,
+    upcomingRenewalCount > 0 ? { label: 'Renouvellements < 14j', value: upcomingRenewalCount, href: '/admin/abonnements', tone: 'amber' } : null,
+    alertNonConfirmedOldCount > 0 ? { label: 'Comptes non vérifiés > 7j', value: alertNonConfirmedOldCount, href: '/admin/utilisateurs?verified=no&sort=created&order=asc', tone: 'orange' } : null,
   ].filter(Boolean) as Array<{ label: string; value: number; href: string; tone: 'indigo' | 'red' | 'amber' | 'orange' }>;
 
-  const syndicUsers = authUsers.filter((u) => (u.user_metadata as Record<string, string> | null)?.role !== 'copropriétaire');
-  const memberUsers = authUsers.filter((u) => (u.user_metadata as Record<string, string> | null)?.role === 'copropriétaire');
+  const recentSignups = (recentUsersResult.data?.rows ?? []).filter((u) => u.created_at >= startOf7Days);
 
   return (
     <div className="space-y-6 pb-16">
@@ -240,10 +200,10 @@ export default async function AdminDashboardPage() {
           </div>
           <div className="flex gap-3 flex-wrap">
             {([
-              { val: formatAdminCurrency(arr), lbl: 'ARR total' },
+              { val: showOrDash(!!coproStats, formatAdminCurrency(arr)), lbl: 'ARR total' },
               { val: formatAdminCurrency(cashCeMois), lbl: 'Cash mois' },
-              { val: String(nbActifs), lbl: 'Abonnés' },
-              { val: String(nbEssai), lbl: 'Essais' },
+              { val: String(showOrDash(!!coproStats, nbActifs)), lbl: 'Abonnés' },
+              { val: String(showOrDash(!!coproStats, nbEssai)), lbl: 'Essais' },
             ] as { val: string; lbl: string }[]).map(({ val, lbl }) => (
               <div key={lbl} className="bg-white/10 border border-white/20 rounded-xl px-4 py-2 text-center min-w-[72px]">
                 <p className="text-lg font-bold">{val}</p>
@@ -288,12 +248,17 @@ export default async function AdminDashboardPage() {
 
       {/* ── KPIs financiers principaux ── */}
       <section>
+        {unavailableSources.length > 0 && (
+          <div className="mb-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+            Données indisponibles : {unavailableSources.join(', ')}. Les indicateurs concernés affichent « — » ; rechargez la page ou consultez les logs serveur.
+          </div>
+        )}
         <div className={`mb-3 rounded-xl border px-4 py-3 text-sm ${stripeStatus === 'ok' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-amber-200 bg-amber-50 text-amber-800'}`}>
           {stripeStatusMessage}
         </div>
         <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-3">Revenus &amp; abonnements</p>
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <AdminStatCard label="ARR total" value={formatAdminCurrency(arr)} sub={`Abonnements + options · Conv. ${conversionPct} % · ${nbActifs} abonnés actifs${nbChargesSpecialesActives > 0 ? ` · ${nbChargesSpecialesActives} option${nbChargesSpecialesActives > 1 ? 's' : ''}` : ''}`} icon={Banknote} color="bg-emerald-100 text-emerald-600" />
+          <AdminStatCard label="ARR total" value={showOrDash(!!coproStats, formatAdminCurrency(arr))} sub={`Abonnements + options · Conv. ${conversionPct} % · ${nbActifs} abonnés actifs${nbChargesSpecialesActives > 0 ? ` · ${nbChargesSpecialesActives} option${nbChargesSpecialesActives > 1 ? 's' : ''}` : ''}`} icon={Banknote} color="bg-emerald-100 text-emerald-600" />
           <AdminStatCard label="Cash encaissé (mois)" value={formatAdminCurrency(cashCeMois)} sub={`${today.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' })} · toutes factures Stripe`} icon={Receipt} color="bg-blue-100 text-blue-600" />
           <AdminStatCard label="Cash encaissé (année)" value={formatAdminCurrency(cashTotalAnnee)} sub={`Abonnements + options · dont ${formatAdminCurrency(cashNewSubsAnnee)} 1ers paiements · ${formatAdminCurrency(cashRenouvellements)} renouv.`} icon={BarChart3} color="bg-violet-100 text-violet-600" />
           <AdminStatCard label="Renouvellements (année)" value={nbRenouvellements} sub={`${formatAdminCurrency(cashRenouvellements)} encaissés · hors 1er paiement après essai`} icon={TrendingUp} color="bg-teal-100 text-teal-600" />
@@ -317,9 +282,9 @@ export default async function AdminDashboardPage() {
               </div>
             </div>
           </div>
-          <AdminStatCard label="Essais actifs" value={nbEssai} icon={Zap} color="bg-amber-100 text-amber-600" />
-          <AdminStatCard label="Impayés" value={nbPasseDu} sub={nbPasseDu > 0 ? 'Action requise' : 'Aucun impayé'} icon={XCircle} color={nbPasseDu > 0 ? 'bg-red-100 text-red-600' : 'bg-gray-100 text-gray-400'} danger={nbPasseDu > 0} />
-          <AdminStatCard label="Taux de résiliation" value={`${churnRate} %`} sub={`${churned.length} résiliés / ${hadStripe.length} ayant eu un abonnement`} icon={TrendingDown} color={churnRate > 20 ? 'bg-red-100 text-red-600' : 'bg-gray-100 text-gray-500'} danger={churnRate > 20} />
+          <AdminStatCard label="Essais actifs" value={showOrDash(!!coproStats, nbEssai)} icon={Zap} color="bg-amber-100 text-amber-600" />
+          <AdminStatCard label="Impayés" value={showOrDash(!!coproStats, nbPasseDu)} sub={nbPasseDu > 0 ? 'Action requise' : 'Aucun impayé'} icon={XCircle} color={nbPasseDu > 0 ? 'bg-red-100 text-red-600' : 'bg-gray-100 text-gray-400'} danger={nbPasseDu > 0} />
+          <AdminStatCard label="Taux de résiliation" value={showOrDash(!!coproStats, `${churnRate} %`)} sub={`${churnedCount} résiliés / ${hadStripeCount} ayant eu un abonnement`} icon={TrendingDown} color={churnRate > 20 ? 'bg-red-100 text-red-600' : 'bg-gray-100 text-gray-500'} danger={churnRate > 20} />
         </div>
       </section>
 
@@ -391,11 +356,11 @@ export default async function AdminDashboardPage() {
                 </div>
               </div>
             )}
-            {alertPasseDu.length > 0 && (
+            {alertPasseDuCount > 0 && (
               <div className="flex items-start gap-3 bg-red-50 border border-red-200 rounded-xl p-3">
                 <CreditCard size={14} className="text-red-600 mt-0.5 shrink-0" />
                 <div>
-                  <p className="text-sm font-semibold text-red-800">{alertPasseDu.length} abonnement{alertPasseDu.length > 1 ? 's' : ''} impayé{alertPasseDu.length > 1 ? 's' : ''}</p>
+                  <p className="text-sm font-semibold text-red-800">{alertPasseDuCount} abonnement{alertPasseDuCount > 1 ? 's' : ''} impayé{alertPasseDuCount > 1 ? 's' : ''}</p>
                   <Link href="/admin/abonnements" className="text-xs text-red-600 mt-0.5 hover:underline">Voir abonnements</Link>
                 </div>
               </div>
@@ -409,20 +374,20 @@ export default async function AdminDashboardPage() {
                 </div>
               </div>
             )}
-            {upcomingRenewals.length > 0 && (
+            {upcomingRenewalCount > 0 && (
               <div className="flex items-start gap-3 bg-amber-50 border border-amber-200 rounded-xl p-3">
                 <Clock size={14} className="text-amber-600 mt-0.5 shrink-0" />
                 <div>
-                  <p className="text-sm font-semibold text-amber-800">{upcomingRenewals.length} renouvellement{upcomingRenewals.length > 1 ? 's' : ''} dans moins de 14 jours</p>
-                  <p className="text-xs text-amber-600 mt-0.5 truncate">{upcomingRenewals.map((c: { nom: string }) => c.nom).join(', ')}</p>
+                  <p className="text-sm font-semibold text-amber-800">{upcomingRenewalCount} renouvellement{upcomingRenewalCount > 1 ? 's' : ''} dans moins de 14 jours</p>
+                  <p className="text-xs text-amber-600 mt-0.5 truncate">{upcomingRenewalNames.join(', ')}</p>
                 </div>
               </div>
             )}
-            {alertNonConfirmedOld.length > 0 && (
+            {alertNonConfirmedOldCount > 0 && (
               <div className="bg-amber-50 border border-amber-200 rounded-xl p-3">
                 <div className="flex items-start gap-3">
                   <Clock size={14} className="text-amber-600 mt-0.5 shrink-0" />
-                  <p className="text-sm font-semibold text-amber-800">{alertNonConfirmedOld.length} compte{alertNonConfirmedOld.length > 1 ? 's' : ''} non vérifié{alertNonConfirmedOld.length > 1 ? 's' : ''} depuis plus de 7j</p>
+                  <p className="text-sm font-semibold text-amber-800">{alertNonConfirmedOldCount} compte{alertNonConfirmedOldCount > 1 ? 's' : ''} non vérifié{alertNonConfirmedOldCount > 1 ? 's' : ''} depuis plus de 7j</p>
                 </div>
                 <ul className="mt-2 space-y-2 pl-5">
                   {alertNonConfirmedOld.map((u) => (
@@ -434,13 +399,18 @@ export default async function AdminDashboardPage() {
                     </li>
                   ))}
                 </ul>
+                {alertNonConfirmedOldCount > alertNonConfirmedOld.length && (
+                  <Link href="/admin/utilisateurs?verified=no&sort=created&order=asc" className="mt-2 inline-block pl-5 text-xs text-amber-700 hover:underline">
+                    + {alertNonConfirmedOldCount - alertNonConfirmedOld.length} autre{alertNonConfirmedOldCount - alertNonConfirmedOld.length > 1 ? 's' : ''} — voir la liste complète
+                  </Link>
+                )}
               </div>
             )}
-            {alertInvitationsExpirees.length > 0 && (
+            {alertInvitationsExpireesCount > 0 && (
               <div className="bg-orange-50 border border-orange-200 rounded-xl p-3">
                 <div className="flex items-start gap-3">
                   <Send size={14} className="text-orange-600 mt-0.5 shrink-0" />
-                  <p className="text-sm font-semibold text-orange-800">{alertInvitationsExpirees.length} invitation{alertInvitationsExpirees.length > 1 ? 's' : ''} expirée{alertInvitationsExpirees.length > 1 ? 's' : ''} — à supprimer</p>
+                  <p className="text-sm font-semibold text-orange-800">{alertInvitationsExpireesCount} invitation{alertInvitationsExpireesCount > 1 ? 's' : ''} expirée{alertInvitationsExpireesCount > 1 ? 's' : ''} — à supprimer</p>
                 </div>
                 <ul className="mt-2 space-y-1 pl-5">
                   {alertInvitationsExpirees.map((inv) => (
@@ -465,9 +435,9 @@ export default async function AdminDashboardPage() {
           <AdminStatCard label="Assemblées" value={nbAG ?? 0} icon={CalendarDays} color="bg-pink-100 text-pink-600" />
           <AdminStatCard label="Appels de fonds" value={nbAppels ?? 0} icon={Wallet} color="bg-amber-100 text-amber-600" />
           <AdminStatCard label="Incidents ouverts" value={nbIncidentsOuverts ?? 0} icon={AlertTriangle} color={nbIncidentsOuverts ? 'bg-red-100 text-red-600' : 'bg-gray-100 text-gray-400'} danger={!!nbIncidentsOuverts && nbIncidentsOuverts > 5} />
-          <AdminStatCard label="Utilisateurs inscrits" value={nbUsers} sub={`${syndicUsers.length} syndics · ${memberUsers.length} membres`} icon={Users} color="bg-indigo-100 text-indigo-600" />
-          <AdminStatCard label="Copropriétés" value={nbCoproprietes} icon={Building2} color="bg-teal-100 text-teal-600" />
-          <AdminStatCard label="Emails vérifiés" value={`${confirmedPct} %`} sub={`${nbUsers - nbUnconfirmed} / ${nbUsers}`} icon={CheckCircle2} color="bg-green-100 text-green-600" />
+          <AdminStatCard label="Utilisateurs inscrits" value={showOrDash(!!usersKpis, nbUsers)} sub={`${usersKpis?.syndics ?? 0} syndics · ${usersKpis?.members ?? 0} membres`} icon={Users} color="bg-indigo-100 text-indigo-600" />
+          <AdminStatCard label="Copropriétés" value={showOrDash(!!coproStats, nbCoproprietes)} icon={Building2} color="bg-teal-100 text-teal-600" />
+          <AdminStatCard label="Emails vérifiés" value={showOrDash(!!usersKpis, `${confirmedPct} %`)} sub={`${nbUsers - nbUnconfirmed} / ${nbUsers}`} icon={CheckCircle2} color="bg-green-100 text-green-600" />
         </div>
       </section>
 
@@ -512,13 +482,12 @@ export default async function AdminDashboardPage() {
         <section>
           <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-3">Inscriptions récentes (7 jours)</p>
           <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
-            {authUsers.filter((u) => u.created_at >= startOf7Days).length === 0 ? (
-              <p className="text-center text-sm text-gray-400 py-8">Aucune inscription cette semaine</p>
+            {recentSignups.length === 0 ? (
+              <p className="text-center text-sm text-gray-400 py-8">{recentUsersResult.error ? 'Liste indisponible' : 'Aucune inscription cette semaine'}</p>
             ) : (
               <div className="divide-y divide-gray-100">
-                {authUsers.filter((u) => u.created_at >= startOf7Days).slice(0, 8).map((u) => {
-                  const meta = u.user_metadata as Record<string, string> | null;
-                  const role = meta?.role ?? 'syndic';
+                {recentSignups.map((u) => {
+                  const role = u.meta_role ?? 'syndic';
                   return (
                     <div key={u.id} className="flex items-center gap-3 px-4 py-2.5">
                       <div className="w-7 h-7 rounded-full bg-indigo-100 flex items-center justify-center shrink-0">
@@ -545,9 +514,12 @@ export default async function AdminDashboardPage() {
         <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-3">Top 5 copropriétés par taille</p>
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
           <div className="divide-y divide-gray-100">
+            {topCopros.length === 0 && (
+              <p className="text-center text-sm text-gray-400 py-8">{coproStatsResult.error ? 'Classement indisponible' : 'Aucune copropriété'}</p>
+            )}
             {topCopros.map((c) => {
-              const nbCopro = coproCount[c.id] ?? 0;
-              const maxCopro = coproCount[topCopros[0]?.id] ?? 1;
+              const nbCopro = c.members;
+              const maxCopro = topCopros[0]?.members || 1;
               const pct = Math.round((nbCopro / maxCopro) * 100);
               return (
                 <Link key={c.id} href={`/admin/coproprietes/${c.id}`} className="block px-4 py-3 hover:bg-gray-50 transition-colors">
@@ -555,8 +527,8 @@ export default async function AdminDashboardPage() {
                     <span className="text-sm font-medium text-gray-800 truncate">{c.nom}</span>
                     <div className="flex items-center gap-3 text-xs text-gray-500 shrink-0 ml-3">
                       <span>{nbCopro} copro</span>
-                      <span>{lotsCount[c.id] ?? 0} lots</span>
-                      <span>{agCount[c.id] ?? 0} AG</span>
+                      <span>{c.lots} lots</span>
+                      <span>{c.ags} AG</span>
                     </div>
                   </div>
                   <ProgressBar value={pct} color="bg-emerald-400" />

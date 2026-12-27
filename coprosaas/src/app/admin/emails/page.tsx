@@ -11,11 +11,12 @@ import {
 
 import AdminPagination from '../AdminPagination';
 import AdminEmailRetryButton from '../AdminEmailRetryButton';
+import AdminEmailSyncButton from '../AdminEmailSyncButton';
 import { isRetryableEmailTemplate } from '@/lib/email-retry';
 import AdminSearch from '../AdminSearch';
 import AdminStatCard from '../AdminStatCard';
 import { isAdminUser } from '@/lib/admin-config';
-import { backfillEmailDeliveriesFromResend, syncEmailDeliveriesWithResend, type EmailDeliveryStatus } from '@/lib/email-delivery';
+import { type EmailDeliveryStatus } from '@/lib/email-delivery';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import { formatDateTime } from '@/lib/utils';
@@ -198,26 +199,6 @@ export default async function AdminEmailsPage({
 
   const admin = createAdminClient();
 
-  await backfillEmailDeliveriesFromResend({
-    limit: 100,
-    searchQuery: query || undefined,
-  });
-
-  const { data: syncCandidates } = await admin
-    .from('email_deliveries')
-    .select('id, provider_message_id, status')
-    .not('provider_message_id', 'is', null)
-    .order('created_at', { ascending: false })
-    .limit(40);
-
-  await syncEmailDeliveriesWithResend(
-    ((syncCandidates ?? []) as Array<{ id: string; provider_message_id: string | null; status: EmailDeliveryStatus }>).map((row) => ({
-      id: row.id,
-      providerMessageId: row.provider_message_id,
-      status: row.status,
-    }))
-  );
-
   const searchClause = query
     ? `recipient_email.ilike.%${query}%,subject.ilike.%${query}%,template_key.ilike.%${query}%,legal_event_type.ilike.%${query}%,legal_reference.ilike.%${query}%,provider_message_id.ilike.%${query}%`
     : null;
@@ -295,17 +276,20 @@ export default async function AdminEmailsPage({
         <div>
           <h1 className="text-lg sm:text-xl font-bold text-gray-900">Suivi des e-mails</h1>
           <p className="mt-0.5 text-xs text-gray-500">
-            Vue métier issue de <code>email_deliveries</code>, resynchronisée avec Resend pour les envois récents.
+            Vue métier issue de <code>email_deliveries</code>, mise à jour par le webhook Resend et un rattrapage quotidien.
           </p>
         </div>
-        <Link
-          href="https://resend.com/emails"
-          target="_blank"
-          rel="noreferrer noopener"
-          className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
-        >
-          Ouvrir Resend <ExternalLink size={14} />
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <AdminEmailSyncButton />
+          <Link
+            href="https://resend.com/emails"
+            target="_blank"
+            rel="noreferrer noopener"
+            className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+          >
+            Ouvrir Resend <ExternalLink size={14} />
+          </Link>
+        </div>
       </div>
 
       <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">

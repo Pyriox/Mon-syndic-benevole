@@ -1,81 +1,53 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { computeSupportAttentionSummary, computeSupportTicketStates } from '../admin-support';
+import { loadAdminSupportView, parseSupportListParams } from '../admin-support';
 
-describe('computeSupportTicketStates', () => {
-  it('déduit le statut de lecture client et la clôture automatique après 7 jours', () => {
-    const states = computeSupportTicketStates(
-      [
-        { id: 't1', status: 'en_cours' },
-        { id: 't2', status: 'en_cours' },
-        { id: 't3', status: 'ouvert' },
-      ],
-      [
-        { ticket_id: 't1', author: 'admin', created_at: '2026-04-01T09:00:00.000Z', client_read: false },
-        { ticket_id: 't2', author: 'admin', created_at: '2026-04-01T09:00:00.000Z', client_read: true },
-        { ticket_id: 't3', author: 'client', created_at: '2026-04-09T09:00:00.000Z', client_read: true },
-      ],
-      new Date('2026-04-10T12:00:00.000Z'),
-    );
+const ME = '123e4567-e89b-12d3-a456-426614174000';
+const OTHER = '223e4567-e89b-12d3-a456-426614174000';
+const counts = { total: 13, ouvert: 1, en_cours: 2, resolu: 10 };
 
-    expect(states.get('t1')).toMatchObject({
-      readState: 'client_unread',
-      autoCloseEligible: true,
-      lastMessageAuthor: 'admin',
-    });
-    expect(states.get('t2')).toMatchObject({
-      readState: 'client_read',
-      autoCloseEligible: true,
-      lastMessageAuthor: 'admin',
-    });
-    expect(states.get('t3')).toMatchObject({
-      readState: 'waiting_support',
-      autoCloseEligible: false,
-      lastMessageAuthor: 'client',
-    });
+function params(values: Record<string, string> = {}) {
+  return parseSupportListParams((key) => values[key]);
+}
+
+describe('parseSupportListParams', () => {
+  it('écarte les valeurs inconnues ou mal formées', () => {
+    expect(params({ status: 'x', assignee: 'x', page: '-3', ticket: '../x', q: '  abc ' }))
+      .toEqual({ status: 'all', q: 'abc', assignee: 'all', page: 1, ticket: null });
+  });
+
+  it('conserve les filtres valides', () => {
+    expect(params({ status: 'en_cours', assignee: 'me', page: '2', ticket: ME }))
+      .toMatchObject({ status: 'en_cours', assignee: 'me', page: 2, ticket: ME });
   });
 });
 
-describe('computeSupportAttentionSummary', () => {
-  it('ne garde que les tickets non résolus dont le dernier message vient du client', () => {
-    const summary = computeSupportAttentionSummary(
-      [
-        { id: 't1', status: 'ouvert' },
-        { id: 't2', status: 'en_cours' },
-        { id: 't3', status: 'resolu' },
-      ],
-      [
-        { ticket_id: 't2', author: 'client', created_at: '2026-04-09T09:00:00.000Z' },
-        { ticket_id: 't1', author: 'client', created_at: '2026-04-09T09:30:00.000Z' },
-        { ticket_id: 't3', author: 'client', created_at: '2026-04-09T11:00:00.000Z' },
-        { ticket_id: 't2', author: 'admin', created_at: '2026-04-09T10:00:00.000Z' },
-      ],
-    );
+describe('loadAdminSupportView', () => {
+  const ticket = (id: string) => ({ id, subject: id });
 
-    expect(summary).toEqual({
-      pendingCount: 1,
-      openCount: 1,
-      inProgressCount: 0,
-      pendingTicketIds: ['t1'],
-    });
+  it('revient à la dernière page et charge le ticket demandé hors page', async () => {
+    const rpc = vi.fn()
+      .mockResolvedValueOnce({ data: { total: 13, rows: [], counts }, error: null })
+      .mockResolvedValueOnce({ data: { total: 13, rows: [ticket(ME)], counts }, error: null })
+      .mockResolvedValueOnce({ data: { total: 1, rows: [ticket(OTHER)], counts }, error: null });
+
+    const view = await loadAdminSupportView({ rpc } as never, params({ page: '9', ticket: OTHER }), ME);
+
+    expect(view.page).toBe(2);
+    expect(rpc.mock.calls[1][1]).toMatchObject({ p_offset: 12, p_me: ME });
+    expect(rpc.mock.calls[2][1]).toEqual({ p_ticket: OTHER, p_limit: 1 });
+    expect(view.selected?.id).toBe(OTHER);
+    expect(view.error).toBeNull();
   });
 
-  it('considère un ticket sans message comme à traiter tant qu’il n’est pas clôturé', () => {
-    const summary = computeSupportAttentionSummary(
-      [
-        { id: 't1', status: 'ouvert' },
-        { id: 't2', status: 'en_cours' },
-      ],
-      [
-        { ticket_id: 't2', author: 'admin', created_at: '2026-04-09T10:00:00.000Z' },
-      ],
-    );
+  it('remonte l’erreur au lieu d’une liste vide silencieuse', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const rpc = vi.fn().mockResolvedValue({ data: null, error: { message: 'boom' } });
 
-    expect(summary).toEqual({
-      pendingCount: 1,
-      openCount: 1,
-      inProgressCount: 0,
-      pendingTicketIds: ['t1'],
-    });
+    const view = await loadAdminSupportView({ rpc } as never, params(), ME);
+
+    expect(view.error).toBe('boom');
+    expect(view.tickets).toEqual([]);
+    spy.mockRestore();
   });
 });

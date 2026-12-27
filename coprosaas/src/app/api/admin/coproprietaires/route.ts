@@ -12,6 +12,14 @@ import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { isAdminUser } from '@/lib/admin-config';
 import { logAdminAction } from '@/lib/user-event-log';
+import { asTrimmedString, isUuid, readJsonObject } from '@/lib/api-body';
+
+const TEXT_FIELDS = [
+  'nom', 'prenom', 'raison_sociale', 'telephone', 'email',
+  'adresse', 'complement_adresse', 'code_postal', 'ville',
+] as const;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MAX_ABS_SOLDE = 10_000_000;
 
 async function checkAdmin() {
   const supabase = await createClient();
@@ -28,23 +36,39 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ error: 'Non autorisé' }, { status: 403 });
   }
 
-  const body = await request.json() as {
-    coproprietaireId?: string;
-    nom?: string;
-    prenom?: string;
-    raison_sociale?: string;
-    telephone?: string;
-    email?: string;
-    adresse?: string;
-    complement_adresse?: string;
-    code_postal?: string;
-    ville?: string;
-    solde?: number;
-  };
+  const body = await readJsonObject(request);
+  if (!body) {
+    return NextResponse.json({ error: 'Requête invalide' }, { status: 400 });
+  }
 
-  const { coproprietaireId, ...fields } = body;
-  if (!coproprietaireId?.trim()) {
+  const coproprietaireId = asTrimmedString(body.coproprietaireId);
+  if (!isUuid(coproprietaireId)) {
     return NextResponse.json({ error: 'coproprietaireId requis' }, { status: 400 });
+  }
+
+  const textUpdates: Record<string, string | null> = {};
+  for (const field of TEXT_FIELDS) {
+    if (body[field] === undefined) continue;
+    if (typeof body[field] !== 'string') {
+      return NextResponse.json({ error: `${field} invalide` }, { status: 422 });
+    }
+    textUpdates[field] = asTrimmedString(body[field]) || null;
+  }
+  if (textUpdates.email && !EMAIL_RE.test(textUpdates.email)) {
+    return NextResponse.json({ error: 'email invalide' }, { status: 422 });
+  }
+
+  const updates: Record<string, unknown> = { ...textUpdates };
+  if (body.solde !== undefined) {
+    const solde = Number(body.solde);
+    if (!Number.isFinite(solde) || Math.abs(solde) > MAX_ABS_SOLDE) {
+      return NextResponse.json({ error: 'solde invalide' }, { status: 422 });
+    }
+    updates.solde = solde;
+  }
+
+  if (Object.keys(updates).length === 0) {
+    return NextResponse.json({ error: 'Aucun champ à mettre à jour' }, { status: 400 });
   }
 
   const admin = createAdminClient();
@@ -53,37 +77,15 @@ export async function PATCH(request: NextRequest) {
   const { data: existing, error: fetchErr } = await admin
     .from('coproprietaires')
     .select('user_id, nom, prenom, raison_sociale')
-    .eq('id', coproprietaireId.trim())
+    .eq('id', coproprietaireId)
     .single();
   if (fetchErr) return NextResponse.json({ error: fetchErr.message }, { status: 500 });
-
-  const trimOrNull = (v?: string) => (v !== undefined ? v.trim() || null : undefined);
-
-  const updates: Record<string, unknown> = {};
-  if (fields.nom                !== undefined) updates.nom                 = trimOrNull(fields.nom);
-  if (fields.prenom             !== undefined) updates.prenom              = trimOrNull(fields.prenom);
-  if (fields.raison_sociale     !== undefined) updates.raison_sociale      = trimOrNull(fields.raison_sociale);
-  if (fields.telephone          !== undefined) updates.telephone           = trimOrNull(fields.telephone);
-  if (fields.email              !== undefined) updates.email               = trimOrNull(fields.email);
-  if (fields.adresse            !== undefined) updates.adresse             = trimOrNull(fields.adresse);
-  if (fields.complement_adresse !== undefined) updates.complement_adresse  = trimOrNull(fields.complement_adresse);
-  if (fields.code_postal        !== undefined) updates.code_postal         = trimOrNull(fields.code_postal);
-  if (fields.ville              !== undefined) updates.ville               = trimOrNull(fields.ville);
-  if (fields.solde              !== undefined) {
-    const solde = Number(fields.solde);
-    if (!Number.isFinite(solde)) return NextResponse.json({ error: 'solde invalide' }, { status: 422 });
-    updates.solde = solde;
-  }
-
-  if (Object.keys(updates).length === 0) {
-    return NextResponse.json({ error: 'Aucun champ à mettre à jour' }, { status: 400 });
-  }
 
   // Mise à jour de la fiche coproprietaire
   const { error } = await admin
     .from('coproprietaires')
     .update(updates)
-    .eq('id', coproprietaireId.trim());
+    .eq('id', coproprietaireId);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
   // ── Synchronisation du compte utilisateur lié ─────────────
@@ -91,24 +93,24 @@ export async function PATCH(request: NextRequest) {
   const syncErrors: string[] = [];
   if (linkedUserId) {
     // Email → auth.users.email
-    if (fields.email?.trim()) {
+    if (textUpdates.email) {
       const { error: emailSyncError } = await admin.auth.admin.updateUserById(linkedUserId, {
-        email: fields.email.trim().toLowerCase(),
+        email: textUpdates.email.toLowerCase(),
       });
       if (emailSyncError) syncErrors.push(`e-mail du compte : ${emailSyncError.message}`);
     }
 
     // Nom → auth.users.user_metadata.full_name (même logique que le profil)
-    const nomChanged     = fields.nom             !== undefined;
-    const prenomChanged  = fields.prenom          !== undefined;
-    const raisonChanged  = fields.raison_sociale  !== undefined;
+    const nomChanged     = body.nom             !== undefined;
+    const prenomChanged  = body.prenom          !== undefined;
+    const raisonChanged  = body.raison_sociale  !== undefined;
     if (nomChanged || prenomChanged || raisonChanged) {
-      const raisonSociale = (fields.raison_sociale ?? existing?.raison_sociale ?? '').trim();
-      const prenom = (fields.prenom ?? existing?.prenom ?? '').trim();
-      const nom = (fields.nom ?? existing?.nom ?? '').trim();
-      const newFullName = raisonSociale
-        ? raisonSociale
-        : `${prenom} ${nom}`.trim();
+      const raisonSociale = ('raison_sociale' in textUpdates ? textUpdates.raison_sociale : existing?.raison_sociale) ?? '';
+      const prenom = ('prenom' in textUpdates ? textUpdates.prenom : existing?.prenom) ?? '';
+      const nom = ('nom' in textUpdates ? textUpdates.nom : existing?.nom) ?? '';
+      const newFullName = raisonSociale.trim()
+        ? raisonSociale.trim()
+        : `${prenom.trim()} ${nom.trim()}`.trim();
       if (newFullName) {
         const { data: authUser } = await admin.auth.admin.getUserById(linkedUserId);
         const existingMetadata = (authUser.user?.user_metadata ?? {}) as Record<string, unknown>;
@@ -126,12 +128,12 @@ export async function PATCH(request: NextRequest) {
     }
   }
 
-  void logAdminAction({
+  await logAdminAction({
     adminEmail: requester.email ?? '',
     eventType: 'admin_coproprietaire_updated',
-    label: `Copropriétaire modifié — ${coproprietaireId.trim()}`,
+    label: `Copropriétaire modifié — ${coproprietaireId}`,
     metadata: {
-      coproprietaireId: coproprietaireId.trim(),
+      coproprietaireId,
       linkedUserId,
       updatedFields: Object.keys(updates),
       ...(syncErrors.length > 0 ? { syncErrors } : {}),
@@ -155,18 +157,18 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Non autorisé' }, { status: 403 });
   }
 
-  const body = await request.json() as {
-    action?: string;
-    coproprietaireId?: string;
-    linkUserId?: string;
-  };
+  const body = await readJsonObject(request);
+  if (!body) {
+    return NextResponse.json({ error: 'Requête invalide' }, { status: 400 });
+  }
 
   if (body.action !== 'link_user') {
     return NextResponse.json({ error: 'Action non reconnue' }, { status: 400 });
   }
 
-  const { coproprietaireId, linkUserId } = body;
-  if (!coproprietaireId?.trim() || !linkUserId?.trim()) {
+  const coproprietaireId = asTrimmedString(body.coproprietaireId);
+  const linkUserId = asTrimmedString(body.linkUserId);
+  if (!isUuid(coproprietaireId) || !isUuid(linkUserId)) {
     return NextResponse.json({ error: 'coproprietaireId et linkUserId requis' }, { status: 400 });
   }
 
@@ -175,33 +177,33 @@ export async function POST(request: NextRequest) {
   const { data: fiche, error: ficheError } = await admin
     .from('coproprietaires')
     .select('id, user_id')
-    .eq('id', coproprietaireId.trim())
+    .eq('id', coproprietaireId)
     .maybeSingle();
   if (ficheError) return NextResponse.json({ error: ficheError.message }, { status: 500 });
   if (!fiche) return NextResponse.json({ error: 'Fiche copropriétaire introuvable' }, { status: 404 });
-  if (fiche.user_id && fiche.user_id !== linkUserId.trim()) {
+  if (fiche.user_id && fiche.user_id !== linkUserId) {
     return NextResponse.json({ error: 'Cette fiche est déjà liée à un autre compte utilisateur' }, { status: 409 });
   }
 
-  const { data: targetUser, error: targetUserError } = await admin.auth.admin.getUserById(linkUserId.trim());
+  const { data: targetUser, error: targetUserError } = await admin.auth.admin.getUserById(linkUserId);
   if (targetUserError || !targetUser?.user) {
     return NextResponse.json({ error: 'Compte utilisateur introuvable' }, { status: 404 });
   }
 
   const { error } = await admin
     .from('coproprietaires')
-    .update({ user_id: linkUserId.trim() })
-    .eq('id', coproprietaireId.trim());
+    .update({ user_id: linkUserId })
+    .eq('id', coproprietaireId);
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
-  void logAdminAction({
+  await logAdminAction({
     adminEmail: requester.email ?? '',
     eventType: 'admin_coproprietaire_updated',
-    label: `Fiche copropriétaire liée au compte utilisateur ${linkUserId.trim()}`,
+    label: `Fiche copropriétaire liée au compte utilisateur ${linkUserId}`,
     metadata: {
-      coproprietaireId: coproprietaireId.trim(),
-      linkedUserId: linkUserId.trim(),
+      coproprietaireId,
+      linkedUserId: linkUserId,
     },
   });
 

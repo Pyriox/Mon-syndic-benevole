@@ -13,6 +13,7 @@ import { isAdminUser } from '@/lib/admin-config';
 import { logAdminAction } from '@/lib/user-event-log';
 import { eraseUserPersonalData } from '@/lib/erase-user-data';
 import { findAdminAuthUserByEmail } from '@/lib/admin-auth-users';
+import { asTrimmedString, isSafeId, isUuid, readJsonObject } from '@/lib/api-body';
 
 async function checkAdmin() {
   const supabase = await createClient();
@@ -29,8 +30,8 @@ export async function DELETE(request: NextRequest) {
     return NextResponse.json({ error: 'Non autorisé' }, { status: 403 });
   }
 
-  const userId = request.nextUrl.searchParams.get('userId');
-  if (!userId) {
+  const userId = request.nextUrl.searchParams.get('userId')?.trim() ?? '';
+  if (!isUuid(userId)) {
     return NextResponse.json({ error: 'userId requis' }, { status: 400 });
   }
 
@@ -139,7 +140,7 @@ export async function DELETE(request: NextRequest) {
   if (!erasure.ok) {
     console.error('[admin/users] Effacement incomplet', userId, erasure.errors);
   }
-  void logAdminAction({
+  await logAdminAction({
     adminEmail: requester.email ?? '',
     eventType: 'admin_user_deleted',
     label: `Compte supprimé — ${userId}`,
@@ -157,15 +158,30 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Non autorisé' }, { status: 403 });
   }
 
-  const body = await request.json() as { action: string; email?: string; userId?: string };
-  const { action, email, userId } = body;
+  const body = await readJsonObject(request);
+  if (!body) {
+    return NextResponse.json({ error: 'Requête invalide' }, { status: 400 });
+  }
+  const action = asTrimmedString(body.action);
+  const email = asTrimmedString(body.email);
+  const userId = asTrimmedString(body.userId);
+  // Les invitations n'ont pas forcément un identifiant uuid ; les comptes, si.
+  if (userId && !(action === 'cancel_invitation' ? isSafeId(userId) : isUuid(userId))) {
+    return NextResponse.json({ error: 'userId invalide' }, { status: 400 });
+  }
 
   const admin = createAdminClient();
 
   // Renvoyer l'e-mail de bienvenue (réinitialise l'état idempotent puis renvoie)
   if (action === 'resend_welcome') {
     if (!email || !userId) return NextResponse.json({ error: 'email et userId requis' }, { status: 400 });
-    const normalizedEmail = email.trim().toLowerCase();
+    const normalizedEmail = email.toLowerCase();
+
+    // Récupérer les métadonnées pour le prénom, et s'assurer que l'adresse correspond bien au compte ciblé
+    const { data: authUserData } = await admin.auth.admin.getUserById(userId);
+    if (authUserData?.user?.email?.toLowerCase() !== normalizedEmail) {
+      return NextResponse.json({ error: 'L’e-mail ne correspond pas au compte ciblé' }, { status: 400 });
+    }
 
     // Supprimer les enregistrements d'idempotence pour autoriser le renvoi
     await Promise.all([
@@ -181,8 +197,6 @@ export async function POST(request: NextRequest) {
         .eq('event_type', 'account_confirmed'),
     ]);
 
-    // Récupérer les métadonnées pour le prénom
-    const { data: authUserData } = await admin.auth.admin.getUserById(userId);
     const fullName = authUserData?.user?.user_metadata?.full_name as string | undefined;
     const prenomMeta = authUserData?.user?.user_metadata?.prenom as string | undefined;
     const prenom = prenomMeta?.trim() || (fullName ? fullName.trim().split(' ')[0] : null) || null;
@@ -218,7 +232,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: tracked.errorMessage ?? 'Erreur envoi' }, { status: 500 });
     }
 
-    void logAdminAction({
+    await logAdminAction({
       adminEmail: requester.email ?? '',
       eventType: 'admin_resend_confirmation',
       label: `E-mail de bienvenue renvoyé — ${normalizedEmail}`,
@@ -279,7 +293,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: tracked.errorMessage ?? 'Erreur envoi' }, { status: 500 });
     }
 
-    void logAdminAction({
+    await logAdminAction({
       adminEmail: requester.email ?? '',
       eventType: 'admin_resend_confirmation',
       label: `Email de confirmation renvoyé via Resend — ${normalizedEmail}`,
@@ -293,7 +307,7 @@ export async function POST(request: NextRequest) {
     if (!userId) return NextResponse.json({ error: 'userId requis' }, { status: 400 });
     const { error } = await admin.auth.admin.updateUserById(userId, { email_confirm: true });
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-    void logAdminAction({
+    await logAdminAction({
       adminEmail: requester.email ?? '',
       eventType: 'admin_force_confirm',
       label: `Compte vérifié manuellement — ${userId}`,
@@ -310,7 +324,7 @@ export async function POST(request: NextRequest) {
       .update({ statut: 'annulee' })
       .eq('id', userId);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-    void logAdminAction({
+    await logAdminAction({
       adminEmail: requester.email ?? '',
       eventType: 'admin_invitation_cancelled',
       label: `Invitation annulée — ${userId}`,
@@ -364,7 +378,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: tracked.errorMessage ?? 'Erreur envoi' }, { status: 500 });
     }
 
-    void logAdminAction({
+    await logAdminAction({
       adminEmail: requester.email ?? '',
       eventType: 'admin_reset_password',
       label: `Email de réinitialisation de mot de passe envoyé — ${normalizedEmail}`,
@@ -385,7 +399,7 @@ export async function POST(request: NextRequest) {
       user_metadata: { ...currentMeta, role: newRole },
     });
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-    void logAdminAction({
+    await logAdminAction({
       adminEmail: requester.email ?? '',
       eventType: 'admin_role_changed',
       label: `Rôle changé ${isMembre ? 'membre → syndic' : 'syndic → membre'} — ${userId}`,
@@ -416,7 +430,7 @@ export async function POST(request: NextRequest) {
       }
       const { error } = await admin.from('admin_users').delete().eq('user_id', userId);
       if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-      void logAdminAction({
+      await logAdminAction({
         adminEmail: requester.email ?? '',
         eventType: 'admin_role_revoked',
         label: `Droits admin retirés — ${userId}`,
@@ -427,7 +441,7 @@ export async function POST(request: NextRequest) {
     } else {
       const { error } = await admin.from('admin_users').insert({ user_id: userId, role: 'super_admin' });
       if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-      void logAdminAction({
+      await logAdminAction({
         adminEmail: requester.email ?? '',
         eventType: 'admin_role_granted',
         label: `Droits admin accordés — ${userId}`,
@@ -478,7 +492,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: profileError.message }, { status: 500 });
     }
 
-    void logAdminAction({
+    await logAdminAction({
       adminEmail: requester.email ?? '',
       eventType: isSuspended ? 'admin_account_unsuspended' : 'admin_account_suspended',
       label: isSuspended ? `Compte réactivé — ${userId}` : `Compte suspendu — ${userId}`,
@@ -501,7 +515,7 @@ export async function POST(request: NextRequest) {
       .from('profiles')
       .upsert({ id: userId, unsubscribe_marketing: next }, { onConflict: 'id' });
     if (updateError) return NextResponse.json({ error: updateError.message }, { status: 500 });
-    void logAdminAction({
+    await logAdminAction({
       adminEmail: requester.email ?? '',
       eventType: 'admin_user_updated',
       label: `E-mails marketing ${next ? 'désactivés' : 'réactivés'} (admin) — ${userId}`,
@@ -519,12 +533,16 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ error: 'Non autorisé' }, { status: 403 });
   }
 
-  const body = await request.json() as Record<string, unknown>;
-  const { userId } = body;
+  const body = await readJsonObject(request);
+  if (!body) {
+    return NextResponse.json({ error: 'Requête invalide' }, { status: 400 });
+  }
+  const userIdValue = asTrimmedString(body.userId);
 
-  if (typeof userId !== 'string' || !userId.trim()) {
+  if (!isUuid(userIdValue)) {
     return NextResponse.json({ error: 'userId requis' }, { status: 400 });
   }
+  const userId = userIdValue;
 
   const allowedFields = ['email', 'fullName', 'prenom', 'nom', 'telephone', 'adresse', 'complement_adresse', 'code_postal', 'ville'] as const;
   for (const field of allowedFields) {
@@ -584,12 +602,12 @@ export async function PATCH(request: NextRequest) {
     if (error) return NextResponse.json({ error: `Compte mis à jour, mais synchronisation des fiches impossible : ${error.message}` }, { status: 500 });
   }
 
-  void logAdminAction({
+  await logAdminAction({
     adminEmail: requester.email ?? '',
     eventType: 'admin_user_updated',
-    label: `Utilisateur modifié — ${userId.trim()}`,
+    label: `Utilisateur modifié — ${userId}`,
     metadata: {
-      targetUserId: userId.trim(),
+      targetUserId: userId,
       updatedFields: Object.keys(fields),
     },
   });

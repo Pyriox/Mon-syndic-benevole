@@ -1,4 +1,5 @@
-﻿export const revalidate = 300;
+﻿// Page réservée aux admins (cookies) : rendue à chaque requête, sans cache de page partagé.
+export const dynamic = 'force-dynamic';
 
 import type { ElementType } from 'react';
 import Link from 'next/link';
@@ -437,6 +438,11 @@ export default async function AdminAnalyticsPage() {
               <div>
                 <p className="text-slate-400 text-[10px] uppercase tracking-wide">Abonnements actifs</p>
                 <p className="font-bold text-white">{fmtNumber(m.activeSubscriptions)}</p>
+                {m.unpricedSubscriptions > 0 && (
+                  <p className="text-[10px] text-amber-300" title="Plan sans tarif connu : exclu du MRR/ARR">
+                    dont {fmtNumber(m.unpricedSubscriptions)} sans tarif
+                  </p>
+                )}
               </div>
               <div>
                 <p className="text-slate-400 text-[10px] uppercase tracking-wide">Essais en cours</p>
@@ -590,7 +596,7 @@ export default async function AdminAnalyticsPage() {
           </div>
         )}
         <p className="mt-2 text-[10px] text-gray-400">
-          % = taux de conversion entre chaque étape (7j). GA4 = audience web publique (peut inclure robots). Friction = inscrits sans copro créée sur 30j.
+          % = part des utilisateurs de l’étape précédente (cohorte des 7 derniers jours) qui ont atteint l’étape suivante. GA4 = audience web publique (peut inclure robots). Friction = inscrits sans copro créée sur 30j.
         </p>
       </section>
       {/* ── Tier 2 : Comprendre le business ─────────────── */}

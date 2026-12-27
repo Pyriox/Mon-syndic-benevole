@@ -35,6 +35,10 @@
     {
       "path": "/api/cron/resilie-data-retention",
       "schedule": "45 4 * * *"
+    },
+    {
+      "path": "/api/cron/admin-maintenance",
+      "schedule": "0 5 * * *"
     }
   ]
 }
