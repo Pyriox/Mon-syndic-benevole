@@ -12,16 +12,24 @@ import {
 import AdminPagination from '../AdminPagination';
 import AdminEmailRetryButton from '../AdminEmailRetryButton';
 import AdminEmailSyncButton from '../AdminEmailSyncButton';
+import AdminExportLink from '../AdminExportLink';
+import { BulkActionBar, BulkCheckbox, BulkSelectionProvider } from '../AdminBulkSelection';
 import { isRetryableEmailTemplate } from '@/lib/email-retry';
 import AdminSearch from '../AdminSearch';
 import AdminStatCard from '../AdminStatCard';
 import { isAdminUser } from '@/lib/admin-config';
+import { emailStatusLabel as statusLabel, emailTemplateLabel as templateLabel } from '@/lib/admin-email-labels';
+import {
+  buildEmailSearchClause,
+  EMAIL_STATUSES,
+  emailStatusesFor,
+  parseAdminEmailsFilters,
+  type EmailStatusFilter,
+} from '@/lib/admin-list-filters';
 import { type EmailDeliveryStatus } from '@/lib/email-delivery';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import { formatDateTime } from '@/lib/utils';
-
-type DeliveryStatusFilter = EmailDeliveryStatus | 'all';
 
 type EmailDeliveryRow = {
   id: string;
@@ -73,17 +81,6 @@ type ProfileLookupRow = {
   email: string | null;
 };
 
-const ALL_STATUSES: EmailDeliveryStatus[] = [
-  'queued',
-  'sent',
-  'delivered',
-  'opened',
-  'clicked',
-  'bounced',
-  'complained',
-  'failed',
-];
-
 const TROUBLE_STATUSES = new Set<EmailDeliveryStatus>(['failed', 'bounced', 'complained']);
 const PENDING_STATUSES = new Set<EmailDeliveryStatus>(['queued', 'sent']);
 
@@ -93,23 +90,7 @@ function isOnOrAfter(value: string | null, thresholdMs: number): boolean {
   return Number.isFinite(parsed) && parsed >= thresholdMs;
 }
 
-function statusLabel(status: DeliveryStatusFilter): string {
-  switch (status) {
-    case 'queued': return 'En file';
-    case 'sent': return 'Envoyé';
-    case 'delivered': return 'Livré';
-    case 'opened': return 'Ouvert';
-    case 'clicked': return 'Cliqué';
-    case 'bounced': return 'Bounce';
-    case 'complained': return 'Plainte';
-    case 'failed': return 'Échec';
-    case 'all':
-    default:
-      return 'Tous';
-  }
-}
-
-function statusClass(status: DeliveryStatusFilter): string {
+function statusClass(status: EmailStatusFilter): string {
   switch (status) {
     case 'queued': return 'bg-slate-100 text-slate-700 border-slate-200';
     case 'sent': return 'bg-sky-50 text-sky-700 border-sky-200';
@@ -118,6 +99,7 @@ function statusClass(status: DeliveryStatusFilter): string {
     case 'clicked': return 'bg-cyan-50 text-cyan-700 border-cyan-200';
     case 'bounced': return 'bg-amber-50 text-amber-700 border-amber-200';
     case 'complained': return 'bg-rose-50 text-rose-700 border-rose-200';
+    case 'trouble':
     case 'failed': return 'bg-red-50 text-red-700 border-red-200';
     case 'all':
     default:
@@ -125,7 +107,7 @@ function statusClass(status: DeliveryStatusFilter): string {
   }
 }
 
-function statusFilterClass(status: DeliveryStatusFilter, isActive: boolean): string {
+function statusFilterClass(status: EmailStatusFilter, isActive: boolean): string {
   if (status === 'all') {
     return isActive
       ? 'bg-gray-900 text-white border-gray-900'
@@ -137,38 +119,8 @@ function statusFilterClass(status: DeliveryStatusFilter, isActive: boolean): str
   return isActive ? tone : `${outline} hover:opacity-80`;
 }
 
-function templateLabel(templateKey: string | null): string {
-  if (!templateKey) return 'Email transactionnel';
-
-  const labels: Record<string, string> = {
-    ag_convocation: 'Convocation AG',
-    ag_convocation_reminder_j14: 'Relance convocation J-14',
-    ag_convocation_reminder_j7: 'Relance convocation J-7',
-    ag_convocation_unopened_relance: 'Relance convocation non ouverte',
-    ag_pv: 'Procès-verbal AG',
-    ag_ended_syndic_notification: 'Notification fin d’AG',
-    invitation: 'Invitation copropriétaire',
-    signup_confirmation: 'Confirmation de compte',
-    resend_import: 'Email Resend importé',
-    support_reply: 'Réponse support',
-    support_client_reply_notification: 'Réponse client support',
-    welcome: 'Bienvenue / confirmation',
-    password_reset: 'Réinitialisation mot de passe',
-    appel_avis: 'Avis d’appel de fonds',
-    appel_rappel: 'Rappel d’appel de fonds J-7',
-    appel_rappel_j1: 'Relance d’appel de fonds J+1',
-    appel_mise_en_demeure: 'Rappel d’impayé appel de fonds',
-    appel_syndic_impayes_j0: 'Récapitulatif syndic des impayés J0',
-    appel_brouillon_rappel: 'Rappel brouillon appel de fonds',
-    incident_resolved: 'Incident résolu',
-    contact_notification: 'Notification formulaire contact',
-    subscription_trial_ending_j3: 'Fin d’essai J-3',
-    subscription_cancelled: 'Abonnement résilié',
-    subscription_payment_failed: 'Paiement échoué',
-    commercial_feedback_survey: 'Sondage avis non-abonnés',
-  };
-
-  return labels[templateKey] ?? templateKey.replace(/_/g, ' ');
+function isBulkRetryable(row: EmailDeliveryRow): boolean {
+  return row.status === 'failed' && isRetryableEmailTemplate(row.template_key);
 }
 
 function makeHref(params: URLSearchParams, key: string, value?: string): string {
@@ -189,22 +141,18 @@ export default async function AdminEmailsPage({
   const { data: { user } } = await supabase.auth.getUser();
   if (!user || !(await isAdminUser(user.id, supabase))) redirect('/login');
 
-  const { q, status, page } = await searchParams;
-  const query = q?.trim() ?? '';
-  const statusFilter = ALL_STATUSES.includes((status ?? '') as EmailDeliveryStatus)
-    ? (status as EmailDeliveryStatus)
-    : 'all';
-  const currentPage = Math.max(1, Number(page) || 1);
+  const resolvedParams = await searchParams;
+  const { query, status: statusFilter } = parseAdminEmailsFilters((key) => resolvedParams[key as 'q' | 'status']);
+  const currentPage = Math.max(1, Number(resolvedParams.page) || 1);
   const PAGE_SIZE = 25;
 
   const admin = createAdminClient();
 
-  const searchClause = query
-    ? `recipient_email.ilike.%${query}%,subject.ilike.%${query}%,template_key.ilike.%${query}%,legal_event_type.ilike.%${query}%,legal_reference.ilike.%${query}%,provider_message_id.ilike.%${query}%`
-    : null;
+  const searchClause = buildEmailSearchClause(query);
+  const statuses = emailStatusesFor(statusFilter);
 
   let countQuery = admin.from('email_deliveries').select('id', { count: 'exact', head: true });
-  if (statusFilter !== 'all') countQuery = countQuery.eq('status', statusFilter);
+  if (statuses) countQuery = countQuery.in('status', statuses);
   if (searchClause) countQuery = countQuery.or(searchClause);
 
   const { count } = await countQuery;
@@ -223,7 +171,7 @@ export default async function AdminEmailsPage({
     .select('id, provider_message_id, template_key, status, recipient_email, recipient_user_id, copropriete_id, ag_id, subject, legal_event_type, legal_reference, created_at, sent_at, opened_at, clicked_at, failed_at, bounced_at, complained_at, last_error, next_retry_at')
     .order('created_at', { ascending: false })
     .range(rangeStart, rangeEnd);
-  if (statusFilter !== 'all') pageQuery = pageQuery.eq('status', statusFilter);
+  if (statuses) pageQuery = pageQuery.in('status', statuses);
   if (searchClause) pageQuery = pageQuery.or(searchClause);
 
   const [pageResult, recentResult, incidentsResult] = await Promise.all([
@@ -280,6 +228,7 @@ export default async function AdminEmailsPage({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <AdminExportLink resource="emails" params={{ q: query, status: statusFilter === 'all' ? undefined : statusFilter }} />
           <AdminEmailSyncButton />
           <Link
             href="https://resend.com/emails"
@@ -366,7 +315,7 @@ export default async function AdminEmailsPage({
           >
             Tous
           </Link>
-          {ALL_STATUSES.map((currentStatus) => (
+          {(['trouble', ...EMAIL_STATUSES] as const).map((currentStatus) => (
             <Link
               key={currentStatus}
               href={makeHref(params, 'status', currentStatus)}
@@ -377,6 +326,9 @@ export default async function AdminEmailsPage({
           ))}
         </div>
       </div>
+
+      <BulkSelectionProvider key={makeHref(params, 'page', String(safePage))}>
+      <BulkActionBar kind="retry-emails" selectableIds={pageRows.filter(isBulkRetryable).map((row) => row.id)} />
 
       <div className="rounded-xl border border-gray-200 bg-white shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
@@ -399,9 +351,12 @@ export default async function AdminEmailsPage({
                 return (
                   <tr key={row.id} className="hover:bg-gray-50/70">
                     <td className="px-3 py-2 align-top">
-                      <span className={`inline-flex rounded border px-2 py-0.5 text-xs font-semibold ${statusClass(row.status)}`}>
-                        {statusLabel(row.status)}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        {isBulkRetryable(row) && <BulkCheckbox id={row.id} label={row.recipient_email} />}
+                        <span className={`inline-flex rounded border px-2 py-0.5 text-xs font-semibold ${statusClass(row.status)}`}>
+                          {statusLabel(row.status)}
+                        </span>
+                      </div>
                     </td>
                     <td className="px-3 py-2 align-top">
                       <p className="font-medium text-gray-900">{templateLabel(row.template_key)}</p>
@@ -480,6 +435,7 @@ export default async function AdminEmailsPage({
           </table>
         </div>
       </div>
+      </BulkSelectionProvider>
 
       <AdminPagination
         currentPage={safePage}

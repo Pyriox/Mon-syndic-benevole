@@ -1,0 +1,179 @@
+import 'server-only';
+
+import { getGa4AdminAnalytics } from '@/lib/ga4-admin';
+import { selectAll } from '@/lib/admin-query';
+import type { createAdminClient } from '@/lib/supabase/admin';
+import {
+  buildAdminAnalyticsMetrics,
+  type AdminRow,
+  type CoproActivityRow,
+  type PlanDistributionRow,
+  type ProfileActivityRow,
+  type RecentFeedEvent,
+  type SessionRow,
+  type UserEventRow,
+} from './metrics';
+import { buildPeriodReport, PERIOD_EVENT_TYPES, type PeriodDays, type PeriodEvent } from './period';
+
+type AdminClient = ReturnType<typeof createAdminClient>;
+
+const DAY_MS = 86_400_000;
+
+/** Ensembles utilisés à la fois par les métriques et le rapport par période. */
+export async function loadSharedSets(admin: AdminClient) {
+  const [admins, paid, copros] = await Promise.all([
+    admin.from('admin_users').select('user_id'),
+    // All-time : emails ayant eu subscription_created (pour reclassifier les anciens subscription_cancelled)
+    selectAll<{ user_email: string | null }>((from, to) => admin.from('user_events')
+      .select('user_email')
+      .eq('event_type', 'subscription_created')
+      .order('id').range(from, to)),
+    // All-time : syndic_id de toutes les copropriétés (pour bloqués à l'onboarding exact)
+    selectAll<{ syndic_id: string | null }>((from, to) => admin.from('coproprietes')
+      .select('syndic_id')
+      .not('syndic_id', 'is', null)
+      .order('id').range(from, to)),
+  ]);
+  const adminRows = (admins.data ?? []) as AdminRow[];
+  return {
+    adminRows,
+    adminUserIds: new Set(adminRows.map((row) => row.user_id)),
+    paidUserEmails: new Set((paid.data ?? []).map((r) => (r.user_email ?? '').toLowerCase()).filter(Boolean)),
+    syndicIdsWithCopro: new Set((copros.data ?? []).map((r) => r.syndic_id).filter(Boolean) as string[]),
+    hasError: Boolean(admins.error || paid.error || copros.error),
+  };
+}
+
+type SharedSets = ReturnType<typeof loadSharedSets>;
+
+export async function loadPeriodReport(admin: AdminClient, days: PeriodDays, nowMs: number, sharedPromise: SharedSets) {
+  // Deux fois la période : la seconde moitié sert de comparaison.
+  const sinceIso = new Date(nowMs - 2 * days * DAY_MS).toISOString();
+  const [shared, events, copros] = await Promise.all([
+    sharedPromise,
+    selectAll<PeriodEvent>((from, to) => admin.from('user_events')
+      .select('event_type, created_at, user_email, user_id')
+      .in('event_type', PERIOD_EVENT_TYPES)
+      .gte('created_at', sinceIso)
+      .order('created_at', { ascending: false }).order('id').range(from, to)),
+    selectAll<CoproActivityRow>((from, to) => admin.from('coproprietes')
+      .select('created_at, syndic_id')
+      .gte('created_at', sinceIso)
+      .order('created_at', { ascending: false }).order('id').range(from, to)),
+  ]);
+
+  return {
+    report: buildPeriodReport({
+      events: events.data ?? [],
+      copros: copros.data ?? [],
+      adminUserIds: shared.adminUserIds,
+      paidUserEmails: shared.paidUserEmails,
+      syndicIdsWithCopro: shared.syndicIdsWithCopro,
+      nowMs,
+      days,
+    }),
+    hasError: Boolean(shared.hasError || events.error || copros.error),
+  };
+}
+
+export async function loadAnalyticsMetrics(admin: AdminClient, nowMs: number, sharedPromise: SharedSets) {
+  const last30dIso = new Date(nowMs - 30 * DAY_MS).toISOString();
+  const last14dIso = new Date(nowMs - 14 * DAY_MS).toISOString();
+  const last7dIso = new Date(nowMs - 7 * DAY_MS).toISOString();
+
+  const [
+    shared,
+    analytics,
+    { data: recentUserEvents,   error: errUserEvents },
+    { data: billingAlertEvents, error: errBillingAlerts },
+    { data: recentCopros,       error: errCopros },
+    { data: recentProfiles,     error: errProfiles },
+    activeUsersCountResult,
+    { data: activePlanRows,     error: errPlans },
+    activeTrialsCountResult,
+    { data: sessionRows },
+    { data: conversionFeedRows },
+    { data: signupFeedRows },
+  ] = await Promise.all([
+    sharedPromise,
+    getGa4AdminAnalytics(),
+    // Acquisition events 30j
+    selectAll<UserEventRow>((from, to) => admin.from('user_events')
+      .select('event_type, created_at, user_email, user_id')
+      .in('event_type', ['user_registered', 'begin_checkout', 'trial_started', 'subscription_created'])
+      .gte('created_at', last30dIso)
+      .order('created_at', { ascending: false }).order('id').range(from, to)),
+    // Billing alerts 30j (payants + essais abandonnés)
+    selectAll<UserEventRow>((from, to) => admin.from('user_events')
+      .select('event_type, created_at, user_email, user_id')
+      .in('event_type', ['payment_failed', 'subscription_cancelled', 'trial_cancelled'])
+      .gte('created_at', last30dIso)
+      .order('created_at', { ascending: false }).order('id').range(from, to)),
+    // Copros créées 30j
+    selectAll<CoproActivityRow>((from, to) => admin.from('coproprietes')
+      .select('created_at, syndic_id')
+      .gte('created_at', last30dIso)
+      .order('created_at', { ascending: false }).order('id').range(from, to)),
+    // Profils actifs 14j (pour tendances 7j vs 7j prec.) — limite réduite, total 30j via count
+    admin.from('profiles')
+      .select('id, last_active_at')
+      .not('last_active_at', 'is', null)
+      .gte('last_active_at', last14dIso)
+      .order('last_active_at', { ascending: false })
+      .limit(500),
+    // Count actifs 30j (source de vérité pour internalActive30d)
+    admin.from('profiles')
+      .select('id', { count: 'exact', head: true })
+      .not('last_active_at', 'is', null)
+      .gte('last_active_at', last30dIso),
+    // Plan actif pour MRR
+    selectAll<PlanDistributionRow>((from, to) => admin.from('coproprietes').select('plan_id, syndic_id').eq('plan', 'actif').order('id').range(from, to)),
+    // Essais actifs
+    admin.from('coproprietes').select('id', { count: 'exact', head: true }).eq('plan', 'essai'),
+    // Sessions 7j
+    selectAll<SessionRow>((from, to) => admin.from('user_sessions')
+      .select('started_at, ended_at, last_activity_at, user_id')
+      .gte('started_at', last7dIso)
+      .order('id').range(from, to)),
+    // Feed événements clés (conversions + alertes) — séparé des inscriptions
+    admin.from('user_events')
+      .select('event_type, created_at, user_email, user_id, label, severity')
+      .in('event_type', ['subscription_created', 'trial_started', 'payment_failed', 'subscription_cancelled'])
+      .order('created_at', { ascending: false })
+      .limit(20),
+    // Feed inscriptions — séparé pour garantir la présence
+    admin.from('user_events')
+      .select('event_type, created_at, user_email, user_id, label, severity')
+      .eq('event_type', 'user_registered')
+      .order('created_at', { ascending: false })
+      .limit(15),
+  ]);
+
+  // Combine les deux feeds (déjà triés desc par created_at, merge stable)
+  const combinedFeedRows: RecentFeedEvent[] = [
+    ...(conversionFeedRows ?? []),
+    ...(signupFeedRows ?? []),
+  ].sort((a, b) => Date.parse(b.created_at ?? '0') - Date.parse(a.created_at ?? '0'));
+
+  const metrics = buildAdminAnalyticsMetrics({
+    analytics,
+    recentUserEvents:   (recentUserEvents   ?? []) as UserEventRow[],
+    billingAlertEvents: (billingAlertEvents ?? []) as UserEventRow[],
+    recentCopros:       (recentCopros       ?? []) as CoproActivityRow[],
+    recentProfiles:     (recentProfiles     ?? []) as ProfileActivityRow[],
+    adminRows:          shared.adminRows,
+    activePlanRows:     (activePlanRows     ?? []) as PlanDistributionRow[],
+    sessionRows:        (sessionRows        ?? []) as SessionRow[],
+    recentFeedEvents:   combinedFeedRows,
+    paidUserEmails:     shared.paidUserEmails,
+    activeUsersCount:   activeUsersCountResult.count ?? recentProfiles?.length ?? 0,
+    activeTrialsCount:  activeTrialsCountResult.count ?? 0,
+    nowMs,
+  });
+
+  return {
+    analytics,
+    metrics,
+    hasError: Boolean(shared.hasError || errUserEvents || errBillingAlerts || errCopros || errProfiles || errPlans),
+  };
+}

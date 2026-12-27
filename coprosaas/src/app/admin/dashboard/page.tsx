@@ -9,21 +9,23 @@ import Link from 'next/link';
 import { formatStripeFetchedAt, getCachedDashboardStripe } from '@/lib/admin-stripe-cache';
 import {
   DoorOpen, Receipt, CalendarDays,
-  AlertTriangle, Wallet, TrendingUp, UserCheck, Users, Clock,
+  AlertTriangle, Wallet, TrendingUp, UserCheck, Users,
   Mail, ExternalLink, Activity, CheckCircle2, CreditCard,
-  Banknote, BarChart3, TrendingDown, Zap, Bell, XCircle,
-  Send, Database, Search, LifeBuoy, Building2,
+  Banknote, BarChart3, TrendingDown, Zap, XCircle,
+  Database, Search, LifeBuoy, Building2,
 } from 'lucide-react';
 
 import { isAdminUser } from '@/lib/admin-config';
+import { countEmailIncidents, fetchTrialsEndingSoon } from '@/lib/admin-alerts';
 import { getSupportAttentionSummary } from '@/lib/admin-support';
 import { fetchAdminCoproStats, fetchAdminUsersKpis, fetchAdminUsersOverview } from '@/lib/admin-overview';
 import { formatRelativeDayLabel } from '@/lib/admin-date';
 import { formatAdminCurrency } from '@/lib/admin-format';
 import { buildEstimatedRevenueMetrics, countActiveAddonCopros, summarizeStripeBilling } from '@/lib/admin-dashboard';
 import AdminStatCard from '../AdminStatCard';
-import AdminInvitationDelete from '../AdminInvitationDelete';
-import AdminUserConfirmActions from '../AdminUserConfirmActions';
+import DashboardAlerts, {
+  countDashboardAlerts, RENEWALS_HREF, TRIALS_HREF, UNCONFIRMED_HREF, UNPAID_HREF, type DashboardAlertsData,
+} from './DashboardAlerts';
 const MONTH_LABELS = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sep', 'Oct', 'Nov', 'Déc'];
 
 function timeAgo(s: string | null | undefined): string {
@@ -63,6 +65,8 @@ export default async function AdminDashboardPage() {
     { data: ticketsSupport },
     { data: coproAddons },
     supportAttention,
+    trialsResult,
+    emailIncidentsResult,
   ] = await Promise.all([
     admin.from('lots').select('id', { count: 'exact', head: true }),
     admin.from('coproprietaires').select('id', { count: 'exact', head: true }),
@@ -78,6 +82,8 @@ export default async function AdminDashboardPage() {
     admin.from('support_tickets').select('id, user_name, user_email, subject, status, updated_at').in('status', ['ouvert', 'en_cours']).order('updated_at', { ascending: false }).limit(8),
     admin.from('copro_addons').select('copropriete_id, addon_key, status, current_period_end, cancel_at_period_end').eq('addon_key', 'charges_speciales'),
     getSupportAttentionSummary(admin),
+    fetchTrialsEndingSoon(admin, today),
+    countEmailIncidents(admin, today),
   ]);
 
   const coproStats = coproStatsResult.data;
@@ -88,24 +94,37 @@ export default async function AdminDashboardPage() {
     usersKpisResult.error ? 'utilisateurs' : null,
     recentUsersResult.error || unconfirmedUsersResult.error ? 'listes d’utilisateurs' : null,
     supportAttention.error ? 'support' : null,
+    trialsResult.error ? 'essais' : null,
+    emailIncidentsResult.error ? 'incidents e-mail' : null,
   ].filter(Boolean) as string[];
   const showOrDash = (available: boolean, value: string | number) => (available ? value : '—');
 
   // Stripe (non bloquant : une erreur est affichée sans casser la page), lu via un cache de 5 min
   type DashboardStripe = Awaited<ReturnType<typeof getCachedDashboardStripe>>;
-  let stripeCharges: DashboardStripe['charges'] = [];
   let stripeInvoices: DashboardStripe['invoices'] = [];
+  let unpaid: DashboardStripe['unpaid'] = [];
   let stripeStatus: 'ok' | 'warning' = 'ok';
   let stripeStatusMessage = '';
   try {
     const stripeData = await getCachedDashboardStripe(today.getFullYear());
-    stripeCharges = stripeData.charges;
     stripeInvoices = stripeData.invoices;
+    unpaid = stripeData.unpaid;
     stripeStatusMessage = `Données Stripe de ${formatStripeFetchedAt(stripeData.fetchedAt)} (actualisées au plus toutes les 5 min).`;
   } catch (error) {
     stripeStatus = 'warning';
     stripeStatusMessage = `Stripe indisponible : ${error instanceof Error ? error.message : 'erreur inconnue'}. Les KPI financiers utilisent le fallback interne quand c’est possible.`;
   }
+
+  // Rattache les factures impayées à leur copropriété
+  const unpaidCustomerIds = [...new Set(unpaid.flatMap((invoice) => (invoice.customerId ? [invoice.customerId] : [])))];
+  const { data: unpaidCopros } = unpaidCustomerIds.length > 0
+    ? await admin.from('coproprietes').select('id, nom, stripe_customer_id').in('stripe_customer_id', unpaidCustomerIds)
+    : { data: [] };
+  const coproByCustomer = new Map((unpaidCopros ?? []).map((copro) => [copro.stripe_customer_id as string, copro]));
+  const unpaidInvoices = unpaid.map((invoice) => {
+    const copro = invoice.customerId ? coproByCustomer.get(invoice.customerId) : undefined;
+    return { ...invoice, coproId: (copro?.id as string | undefined) ?? null, coproName: (copro?.nom as string | undefined) ?? null };
+  });
 
   // ── Computed ──
   const nbUsers = usersKpis?.total ?? 0;
@@ -165,24 +184,30 @@ export default async function AdminDashboardPage() {
 
   const topCopros = coproStats?.top ?? [];
 
-  // Paiements échoués : uniquement les 30 derniers jours (au-delà, plus actionnable)
-  const failuresCutoffTs = todayTs / 1000 - 30 * 86400;
-  const stripeFailures = stripeCharges.filter((c) => c.status === 'failed' && c.created >= failuresCutoffTs);
   const unconfirmedOldCutoff = new Date(todayTs - 7 * 86400000).toISOString();
-  const alertNonConfirmedOld = (unconfirmedUsersResult.data?.rows ?? []).filter((u) => !u.is_admin && u.created_at < unconfirmedOldCutoff);
-  const alertNonConfirmedOldCount = usersKpis?.unconfirmed_old ?? alertNonConfirmedOld.length;
-  const alertInvitationsExpirees = expiredInvitations ?? [];
-  const alertInvitationsExpireesCount = nbExpiredInvitations ?? alertInvitationsExpirees.length;
-  // Impayés : plan passe_du avec period_end dans les 45 derniers jours (après 45j sans règlement → abonnement abandonné)
-  const alertPasseDuCount = coproStats?.passe_du_recent ?? 0;
-  const pendingSupportCount = supportAttention.pendingCount;
-  const nbAlertes = alertNonConfirmedOldCount + alertInvitationsExpireesCount + alertPasseDuCount + stripeFailures.length + upcomingRenewalCount + pendingSupportCount;
+  const unconfirmedOld = (unconfirmedUsersResult.data?.rows ?? []).filter((u) => !u.is_admin && u.created_at < unconfirmedOldCutoff);
+  const expiredRows = expiredInvitations ?? [];
+  const alerts: DashboardAlertsData = {
+    support: supportAttention.pendingCount,
+    // Impayés : plan passe_du avec period_end dans les 45 derniers jours (après 45j sans règlement → abonnement abandonné)
+    unpaidSubscriptions: coproStats?.passe_du_recent ?? 0,
+    unpaidInvoices,
+    trials: trialsResult.rows,
+    emailIncidents: emailIncidentsResult.count,
+    renewals: { count: upcomingRenewalCount, names: upcomingRenewalNames },
+    unconfirmed: { count: usersKpis?.unconfirmed_old ?? unconfirmedOld.length, rows: unconfirmedOld },
+    invitations: { count: nbExpiredInvitations ?? expiredRows.length, rows: expiredRows },
+  };
+  const nbAlertes = countDashboardAlerts(alerts);
   const priorityActions = [
-    pendingSupportCount > 0 ? { label: 'Tickets support', value: pendingSupportCount, href: '/admin/support', tone: 'indigo' } : null,
-    alertPasseDuCount > 0 ? { label: 'Abonnements impayés', value: alertPasseDuCount, href: '/admin/abonnements', tone: 'red' } : null,
-    upcomingRenewalCount > 0 ? { label: 'Renouvellements < 14j', value: upcomingRenewalCount, href: '/admin/abonnements', tone: 'amber' } : null,
-    alertNonConfirmedOldCount > 0 ? { label: 'Comptes non vérifiés > 7j', value: alertNonConfirmedOldCount, href: '/admin/utilisateurs?verified=no&sort=created&order=asc', tone: 'orange' } : null,
+    alerts.support > 0 ? { label: 'Tickets support', value: alerts.support, href: '/admin/support', tone: 'indigo' } : null,
+    alerts.unpaidSubscriptions > 0 ? { label: 'Abonnements impayés', value: alerts.unpaidSubscriptions, href: UNPAID_HREF, tone: 'red' } : null,
+    alerts.trials.length > 0 ? { label: 'Essais finissant < 7j', value: alerts.trials.length, href: TRIALS_HREF, tone: 'amber' } : null,
+    alerts.emailIncidents > 0 ? { label: 'Incidents e-mail (7j)', value: alerts.emailIncidents, href: '/admin/emails?status=trouble', tone: 'orange' } : null,
+    upcomingRenewalCount > 0 ? { label: 'Renouvellements < 14j', value: upcomingRenewalCount, href: RENEWALS_HREF, tone: 'amber' } : null,
+    alerts.unconfirmed.count > 0 ? { label: 'Comptes non vérifiés > 7j', value: alerts.unconfirmed.count, href: UNCONFIRMED_HREF, tone: 'orange' } : null,
   ].filter(Boolean) as Array<{ label: string; value: number; href: string; tone: 'indigo' | 'red' | 'amber' | 'orange' }>;
+  const pendingSupportCount = alerts.support;
 
   const recentSignups = (recentUsersResult.data?.rows ?? []).filter((u) => u.created_at >= startOf7Days);
 
@@ -338,93 +363,7 @@ export default async function AdminDashboardPage() {
         </div>
       </section>
 
-      {/* ── Alertes ── */}
-      {nbAlertes > 0 && (
-        <div className="space-y-2">
-          <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide flex items-center gap-1.5">
-            <Bell size={12} className="text-amber-700" />
-            {nbAlertes} alerte{nbAlertes > 1 ? 's' : ''}
-          </p>
-          <div className="grid gap-2 sm:grid-cols-2">
-            {pendingSupportCount > 0 && (
-              <div className="flex items-start gap-3 bg-indigo-50 border border-indigo-200 rounded-xl p-3">
-                <LifeBuoy size={14} className="text-indigo-600 mt-0.5 shrink-0" />
-                <div>
-                  <p className="text-sm font-semibold text-indigo-800">{pendingSupportCount} ticket{pendingSupportCount > 1 ? 's' : ''} support à traiter</p>
-                  <p className="text-xs text-indigo-600 mt-0.5">Dernier message client ou ticket encore sans réponse.</p>
-                  <Link href="/admin/support" className="text-xs text-indigo-600 mt-1 inline-block hover:underline">Voir les tickets</Link>
-                </div>
-              </div>
-            )}
-            {alertPasseDuCount > 0 && (
-              <div className="flex items-start gap-3 bg-red-50 border border-red-200 rounded-xl p-3">
-                <CreditCard size={14} className="text-red-600 mt-0.5 shrink-0" />
-                <div>
-                  <p className="text-sm font-semibold text-red-800">{alertPasseDuCount} abonnement{alertPasseDuCount > 1 ? 's' : ''} impayé{alertPasseDuCount > 1 ? 's' : ''}</p>
-                  <Link href="/admin/abonnements" className="text-xs text-red-600 mt-0.5 hover:underline">Voir abonnements</Link>
-                </div>
-              </div>
-            )}
-            {stripeFailures.length > 0 && (
-              <div className="flex items-start gap-3 bg-red-50 border border-red-200 rounded-xl p-3">
-                <XCircle size={14} className="text-red-600 mt-0.5 shrink-0" />
-                <div>
-                  <p className="text-sm font-semibold text-red-800">{stripeFailures.length} paiement{stripeFailures.length > 1 ? 's' : ''} échoué{stripeFailures.length > 1 ? 's' : ''}</p>
-                  <Link href="/admin/abonnements" className="text-xs text-red-600 mt-0.5 hover:underline">Voir abonnements</Link>
-                </div>
-              </div>
-            )}
-            {upcomingRenewalCount > 0 && (
-              <div className="flex items-start gap-3 bg-amber-50 border border-amber-200 rounded-xl p-3">
-                <Clock size={14} className="text-amber-600 mt-0.5 shrink-0" />
-                <div>
-                  <p className="text-sm font-semibold text-amber-800">{upcomingRenewalCount} renouvellement{upcomingRenewalCount > 1 ? 's' : ''} dans moins de 14 jours</p>
-                  <p className="text-xs text-amber-600 mt-0.5 truncate">{upcomingRenewalNames.join(', ')}</p>
-                </div>
-              </div>
-            )}
-            {alertNonConfirmedOldCount > 0 && (
-              <div className="bg-amber-50 border border-amber-200 rounded-xl p-3">
-                <div className="flex items-start gap-3">
-                  <Clock size={14} className="text-amber-600 mt-0.5 shrink-0" />
-                  <p className="text-sm font-semibold text-amber-800">{alertNonConfirmedOldCount} compte{alertNonConfirmedOldCount > 1 ? 's' : ''} non vérifié{alertNonConfirmedOldCount > 1 ? 's' : ''} depuis plus de 7j</p>
-                </div>
-                <ul className="mt-2 space-y-2 pl-5">
-                  {alertNonConfirmedOld.map((u) => (
-                    <li key={u.id} className="flex flex-col gap-1.5">
-                      <span className="text-xs text-amber-700 truncate">{u.email}</span>
-                      <div className="flex gap-2 flex-wrap">
-                        <AdminUserConfirmActions userId={u.id} userEmail={u.email ?? ''} />
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-                {alertNonConfirmedOldCount > alertNonConfirmedOld.length && (
-                  <Link href="/admin/utilisateurs?verified=no&sort=created&order=asc" className="mt-2 inline-block pl-5 text-xs text-amber-700 hover:underline">
-                    + {alertNonConfirmedOldCount - alertNonConfirmedOld.length} autre{alertNonConfirmedOldCount - alertNonConfirmedOld.length > 1 ? 's' : ''} — voir la liste complète
-                  </Link>
-                )}
-              </div>
-            )}
-            {alertInvitationsExpireesCount > 0 && (
-              <div className="bg-orange-50 border border-orange-200 rounded-xl p-3">
-                <div className="flex items-start gap-3">
-                  <Send size={14} className="text-orange-600 mt-0.5 shrink-0" />
-                  <p className="text-sm font-semibold text-orange-800">{alertInvitationsExpireesCount} invitation{alertInvitationsExpireesCount > 1 ? 's' : ''} expirée{alertInvitationsExpireesCount > 1 ? 's' : ''} — à supprimer</p>
-                </div>
-                <ul className="mt-2 space-y-1 pl-5">
-                  {alertInvitationsExpirees.map((inv) => (
-                    <li key={inv.id} className="flex items-center justify-between gap-2">
-                      <span className="text-xs text-orange-700 truncate">{inv.email}</span>
-                      <AdminInvitationDelete invitationId={inv.id} email={inv.email} />
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+      <DashboardAlerts data={alerts} />
 
       {/* ── Stats plateforme ── */}
       <section>

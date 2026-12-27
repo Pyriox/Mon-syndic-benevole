@@ -67,23 +67,19 @@ describe('buildAdminAnalyticsMetrics', () => {
       sessionRows: [] as SessionRow[],
       recentFeedEvents: [] as RecentFeedEvent[],
       paidUserEmails: new Set<string>(),
-      syndicIdsWithCopro: new Set<string>(),
       nowMs,
     });
 
-    expect(metrics.internalRegistrations30d).toBe(0);
-    expect(metrics.internalOnboarding30d).toBe(1);
+    const volume30d = (label: string) => metrics.internalMetrics.find((item) => item.label === label)?.value30d;
+    expect(volume30d('Inscriptions')).toBe(0);
+    expect(volume30d('Copros creees')).toBe(1);
     expect(metrics.internalActiveTotalCount).toBe(1);
-    // trend: all prev7d events are outside the 14d window → prev = 0, pct = null
-    expect(metrics.trendRegistrations.pct).toBeNull();
-    // new fields
     expect(metrics.churnRate30d).toBeNull(); // no active subscriptions
-    expect(metrics.blockedAtOnboarding30d).toBe(0); // registrations(0) - copros(1) → max(0, -1) = 0
     expect(metrics.sessionsCompletedPct).toBeNull(); // no sessions
   });
 });
 
-describe('buildAdminAnalyticsMetrics — churn, funnel par cohorte, MRR', () => {
+describe('buildAdminAnalyticsMetrics — churn, conversion et MRR', () => {
   const nowMs = Date.parse('2026-04-23T12:00:00.000Z');
   const day = (n: number) => new Date(nowMs - n * 86_400_000).toISOString();
   const ev = (event_type: string, daysAgo: number, user: string): UserEventRow => ({
@@ -104,7 +100,6 @@ describe('buildAdminAnalyticsMetrics — churn, funnel par cohorte, MRR', () => 
       sessionRows: [],
       recentFeedEvents: [],
       paidUserEmails: new Set<string>(),
-      syndicIdsWithCopro: new Set<string>(),
       nowMs,
       ...overrides,
     });
@@ -157,35 +152,5 @@ describe('buildAdminAnalyticsMetrics — churn, funnel par cohorte, MRR', () => 
 
     // 3 abonnements pour 2 essais en volume brut (150 %) ; en cohorte : seul « a » a converti sur 2 essais
     expect(metrics.trialToPaidRate30d).toBe(50);
-  });
-
-  it('ignore une souscription antérieure à l’essai et calcule le passage checkout → essai par utilisateur', () => {
-    const metrics = build({
-      recentUserEvents: [
-        ev('subscription_created', 6, 'a'),
-        ev('begin_checkout', 5, 'a'),
-        ev('begin_checkout', 4, 'b'),
-        ev('trial_started', 3, 'b'),
-        ev('trial_started', 2, 'stranger'),
-      ],
-    });
-
-    // a : essai jamais démarré après son checkout ; b : converti ; « stranger » n'a pas fait de checkout
-    expect(metrics.conversionCheckoutToTrial7d).toBe(50);
-  });
-
-  it('calcule inscription → onboarding et onboarding → essai sur la cohorte 7j', () => {
-    const metrics = build({
-      recentUserEvents: [
-        ev('user_registered', 3, 'u1'),
-        ev('user_registered', 2, 'u2'),
-        ev('trial_started', 1, 'u1'),
-      ],
-      recentCopros: [{ created_at: day(2), syndic_id: 'u1' }, { created_at: day(2), syndic_id: 'u3' }],
-      syndicIdsWithCopro: new Set(['u1']),
-    });
-
-    expect(metrics.conversionSignupToOnboarding7d).toBe(50);
-    expect(metrics.conversionOnboardingToTrial7d).toBe(50);
   });
 });

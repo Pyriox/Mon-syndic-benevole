@@ -1,6 +1,6 @@
-﻿import { ADMIN_EMAIL } from '@/lib/admin-config';
-import { ADMIN_MRR_PRICES, buildEstimatedRevenueMetrics } from '@/lib/admin-dashboard';
+﻿import { ADMIN_MRR_PRICES, buildEstimatedRevenueMetrics } from '@/lib/admin-dashboard';
 import type { Ga4AdminAnalytics } from '@/lib/ga4-admin';
+import { cohortConversionRate, excludeAdminEvents, identityKeys } from './cohort';
 
 // ── Types d'entrée ──────────────────────────────────────────────
 
@@ -79,23 +79,6 @@ export type AdminAnalyticsMetrics = {
   trialCancelled7d: number;
   trialCancelled30d: number;
 
-  // ── Acquisition
-  internalRegistrations24h: number;
-  internalRegistrations7d: number;
-  internalRegistrations30d: number;
-  internalOnboarding24h: number;
-  internalOnboarding7d: number;
-  internalOnboarding30d: number;
-  internalCheckouts24h: number;
-  internalCheckouts7d: number;
-  internalCheckouts30d: number;
-  stripeTrials24h: number;
-  stripeTrials7d: number;
-  stripeTrials30d: number;
-  stripeSubscriptions24h: number;
-  stripeSubscriptions7d: number;
-  stripeSubscriptions30d: number;
-
   // ── Engagement
   internalActive24h: number;
   internalActive7d: number;
@@ -109,27 +92,14 @@ export type AdminAnalyticsMetrics = {
   gaWebUsers30d: number;
   gaWebSessions7d: number;
   gaWebPageViews7d: number;
-  gaSignUps7d: number;
-  gaSignUps30d: number;
   dashboardPageViews7d: number;
   dashboardPageViews30d: number;
 
-  // ── Funnel conversion rates
-  conversionCheckoutToTrial7d: number | null;
-  conversionTrialToPaid30d: number | null;
-  conversionSignupToOnboarding7d: number | null;
-  conversionOnboardingToTrial7d: number | null;
-
-  // ── Trends (7j actuel vs 7j precedents)
+  // ── Trend (7j actuel vs 7j precedents)
   trendActive: TrendValue;
-  trendRegistrations: TrendValue;
-  trendOnboarding: TrendValue;
-  trendTrials: TrendValue;
-  trendSubscriptions: TrendValue;
 
-  // ── Retention & friction
+  // ── Retention
   churnRate30d: number | null;
-  blockedAtOnboarding30d: number;
   sessionsCompletedPct: number | null;
 
   // ── Feed activite
@@ -165,55 +135,6 @@ function makeTrend(current: number, prev: number): TrendValue {
   };
 }
 
-function isLegacyAdminEmail(email: string | null | undefined) {
-  return (email ?? '').trim().toLowerCase() === ADMIN_EMAIL;
-}
-
-type IdentifiedEvent = Pick<UserEventRow, 'created_at' | 'user_email' | 'user_id'>;
-
-/** Clés d'identité d'un événement : user_id et/ou email (tous les événements n'ont pas les deux). */
-function identityKeys(event: IdentifiedEvent): string[] {
-  const keys: string[] = [];
-  if (event.user_id) keys.push(`id:${event.user_id}`);
-  const email = (event.user_email ?? '').trim().toLowerCase();
-  if (email) keys.push(`mail:${email}`);
-  return keys;
-}
-
-/**
- * Taux de conversion par cohorte : part des utilisateurs entrés dans l'étape `starts`
- * depuis `sinceMs` qui ont ensuite un événement `ends` (même utilisateur, date >= entrée).
- * Contrairement à un rapport de volumes bruts, le résultat reste dans [0, 100].
- */
-function cohortConversionRate(starts: IdentifiedEvent[], ends: IdentifiedEvent[], sinceMs: number): number | null {
-  const endTimesByKey = new Map<string, number[]>();
-  for (const end of ends) {
-    const ts = end.created_at ? Date.parse(end.created_at) : Number.NaN;
-    if (!Number.isFinite(ts)) continue;
-    for (const key of identityKeys(end)) {
-      const list = endTimesByKey.get(key);
-      if (list) list.push(ts);
-      else endTimesByKey.set(key, [ts]);
-    }
-  }
-
-  const cohort = new Map<string, { ts: number; keys: string[] }>();
-  for (const start of starts) {
-    const ts = start.created_at ? Date.parse(start.created_at) : Number.NaN;
-    const keys = identityKeys(start);
-    if (!Number.isFinite(ts) || ts < sinceMs || keys.length === 0) continue;
-    const existing = cohort.get(keys[0]);
-    if (!existing || ts < existing.ts) cohort.set(keys[0], { ts, keys });
-  }
-  if (cohort.size === 0) return null;
-
-  let converted = 0;
-  for (const { ts, keys } of cohort.values()) {
-    if (keys.some((key) => (endTimesByKey.get(key) ?? []).some((endTs) => endTs >= ts))) converted += 1;
-  }
-  return Math.round((converted / cohort.size) * 100);
-}
-
 // ── Fonction principale ─────────────────────────────────────────
 
 export function buildAdminAnalyticsMetrics({
@@ -229,7 +150,6 @@ export function buildAdminAnalyticsMetrics({
   sessionRows,
   recentFeedEvents,
   paidUserEmails,
-  syndicIdsWithCopro,
   nowMs,
 }: {
   analytics: Ga4AdminAnalytics;
@@ -245,8 +165,6 @@ export function buildAdminAnalyticsMetrics({
   recentFeedEvents: RecentFeedEvent[];
   /** Ensemble de tous les emails ayant eu subscription_created (all-time) — pour reclassifier les anciens subscription_cancelled */
   paidUserEmails: Set<string>;
-  /** Ensemble de tous les syndic_id ayant au moins une copropriété (all-time) — pour bloqués onboarding exact */
-  syndicIdsWithCopro: Set<string>;
   nowMs: number;
 }): AdminAnalyticsMetrics {
   const last24hMs = nowMs - 24 * 60 * 60 * 1000;
@@ -255,16 +173,9 @@ export function buildAdminAnalyticsMetrics({
   const last30dMs = nowMs - 30 * 24 * 60 * 60 * 1000;
   const adminUserIds = new Set(adminRows.map((row) => row.user_id));
 
-  const filterAdmins = <T extends { user_id: string | null; user_email: string | null }>(rows: T[]) =>
-    rows.filter((row) => {
-      if (row.user_id && adminUserIds.has(row.user_id)) return false;
-      if (!row.user_id && isLegacyAdminEmail(row.user_email)) return false;
-      return true;
-    });
-
-  const filteredUserEvents = filterAdmins(recentUserEvents);
-  const filteredBillingAlerts = filterAdmins(billingAlertEvents);
-  const filteredFeedEvents = filterAdmins(recentFeedEvents);
+  const filteredUserEvents = excludeAdminEvents(recentUserEvents, adminUserIds);
+  const filteredBillingAlerts = excludeAdminEvents(billingAlertEvents, adminUserIds);
+  const filteredFeedEvents = excludeAdminEvents(recentFeedEvents, adminUserIds);
   const filteredCopros = recentCopros.filter((copro) => !copro.syndic_id || !adminUserIds.has(copro.syndic_id));
   const activeProfiles = recentProfiles.filter((profile) => !adminUserIds.has(profile.id) && !!profile.last_active_at);
 
@@ -317,29 +228,11 @@ export function buildAdminAnalyticsMetrics({
   const trialEvents = filteredUserEvents.filter((e) => e.event_type === 'trial_started');
   const subscriptionEvents = filteredUserEvents.filter((e) => e.event_type === 'subscription_created');
 
-  const internalRegistrations30d = registrationEvents.length;
-  const internalRegistrations7d = countSinceDateValues(registrationEvents.map((e) => e.created_at), last7dMs);
-  const internalRegistrations24h = countSinceDateValues(registrationEvents.map((e) => e.created_at), last24hMs);
-  const internalRegistrationsPrev7d = countBetweenDates(registrationEvents.map((e) => e.created_at), last14dMs, last7dMs);
-
-  const internalCheckouts30d = checkoutEvents.length;
-  const internalCheckouts7d = countSinceDateValues(checkoutEvents.map((e) => e.created_at), last7dMs);
-  const internalCheckouts24h = countSinceDateValues(checkoutEvents.map((e) => e.created_at), last24hMs);
-
-  const internalOnboarding30d = filteredCopros.length;
-  const internalOnboarding7d = countSinceDateValues(filteredCopros.map((row) => row.created_at), last7dMs);
-  const internalOnboarding24h = countSinceDateValues(filteredCopros.map((row) => row.created_at), last24hMs);
-  const internalOnboardingPrev7d = countBetweenDates(filteredCopros.map((row) => row.created_at), last14dMs, last7dMs);
-
+  // Stripe (essais et abonnements) : volumes pour les diagnostics et le churn
   const stripeTrials30d = trialEvents.length;
   const stripeTrials7d = countSinceDateValues(trialEvents.map((e) => e.created_at), last7dMs);
-  const stripeTrials24h = countSinceDateValues(trialEvents.map((e) => e.created_at), last24hMs);
-  const stripeTrialsPrev7d = countBetweenDates(trialEvents.map((e) => e.created_at), last14dMs, last7dMs);
-
   const stripeSubscriptions30d = subscriptionEvents.length;
   const stripeSubscriptions7d = countSinceDateValues(subscriptionEvents.map((e) => e.created_at), last7dMs);
-  const stripeSubscriptions24h = countSinceDateValues(subscriptionEvents.map((e) => e.created_at), last24hMs);
-  const stripeSubscriptionsPrev7d = countBetweenDates(subscriptionEvents.map((e) => e.created_at), last14dMs, last7dMs);
 
   // Engagement
   const internalActive30d = activeUsersCount; // use the server-side COUNT query (full 30d window)
@@ -377,19 +270,6 @@ export function buildAdminAnalyticsMetrics({
 
   // Funnel : taux par cohorte (un utilisateur n'est compté qu'une fois, résultat borné à 100 %)
   const trialToPaidRate30d = cohortConversionRate(trialEvents, subscriptionEvents, last30dMs);
-  const conversionCheckoutToTrial7d = cohortConversionRate(checkoutEvents, trialEvents, last7dMs);
-  const conversionTrialToPaid30d = trialToPaidRate30d;
-  const registrations7dWithUserId = registrationEvents.filter(
-    (e) => !!e.user_id && e.created_at && Date.parse(e.created_at) >= last7dMs,
-  );
-  const conversionSignupToOnboarding7d = registrations7dWithUserId.length > 0
-    ? Math.round((registrations7dWithUserId.filter((e) => syndicIdsWithCopro.has(e.user_id!)).length / registrations7dWithUserId.length) * 100)
-    : null;
-  const conversionOnboardingToTrial7d = cohortConversionRate(
-    filteredCopros.map((copro) => ({ created_at: copro.created_at, user_id: copro.syndic_id, user_email: null })),
-    trialEvents,
-    last7dMs,
-  );
 
   // Retention & friction
   // Stock d'abonnements au début de la fenêtre = actifs maintenant − créés sur 30j + résiliés sur 30j.
@@ -400,23 +280,12 @@ export function buildAdminAnalyticsMetrics({
   const churnRate30d = churnStartStock30d > 0
     ? Math.min(100, Math.round(((subscriptionCancelled30d - cancelledFromNewCount) / churnStartStock30d) * 100))
     : null;
-  // Inscrits 30j sans copropriété (jamais) : calcul exact par user_id
-  // Remplace l'approximation inscrits30j - copros30j qui était fausse
-  const registeredWithUserId = filteredUserEvents
-    .filter((e) => e.event_type === 'user_registered' && !!e.user_id);
-  const blockedAtOnboarding30d = registeredWithUserId
-    .filter((e) => !syndicIdsWithCopro.has(e.user_id!))
-    .length;
   const sessionsCompletedPct = sessionsTotal7d > 0
     ? Math.round((completedSessions.length / sessionsTotal7d) * 100)
     : null;
 
   // Trends
   const trendActive = makeTrend(internalActive7d, internalActivePrev7d);
-  const trendRegistrations = makeTrend(internalRegistrations7d, internalRegistrationsPrev7d);
-  const trendOnboarding = makeTrend(internalOnboarding7d, internalOnboardingPrev7d);
-  const trendTrials = makeTrend(stripeTrials7d, stripeTrialsPrev7d);
-  const trendSubscriptions = makeTrend(stripeSubscriptions7d, stripeSubscriptionsPrev7d);
 
   // Diagnostics
   const gaMetrics: SourceMetric[] = [
@@ -428,11 +297,15 @@ export function buildAdminAnalyticsMetrics({
     { label: 'Pages dashboard', value7d: dashboardPageViews7d, value30d: dashboardPageViews30d, source: 'GA4 dashboard_page_view' },
   ];
 
+  const volume = (events: UserEventRow[]) => ({
+    value7d: countSinceDateValues(events.map((e) => e.created_at), last7dMs),
+    value30d: events.length,
+  });
   const internalMetrics: SourceMetric[] = [
     { label: 'Utilisateurs actifs', value7d: internalActive7d, value30d: internalActive30d, source: 'profiles.last_active_at hors admins' },
-    { label: 'Inscriptions', value7d: internalRegistrations7d, value30d: internalRegistrations30d, source: 'user_events.user_registered' },
-    { label: 'Checkouts', value7d: internalCheckouts7d, value30d: internalCheckouts30d, source: 'user_events.begin_checkout' },
-    { label: 'Copros creees', value7d: internalOnboarding7d, value30d: internalOnboarding30d, source: 'coproprietes.created_at hors admins' },
+    { label: 'Inscriptions', ...volume(registrationEvents), source: 'user_events.user_registered' },
+    { label: 'Checkouts', ...volume(checkoutEvents), source: 'user_events.begin_checkout' },
+    { label: 'Copros creees', value7d: countSinceDateValues(filteredCopros.map((row) => row.created_at), last7dMs), value30d: filteredCopros.length, source: 'coproprietes.created_at hors admins' },
     { label: 'Paiements echoues', value7d: paymentFailed7d, value30d: paymentFailed30d, source: 'user_events.payment_failed' },
     { label: 'Résiliations payants', value7d: subscriptionCancelled7d, value30d: subscriptionCancelled30d, source: 'user_events.subscription_cancelled' },
     { label: 'Essais abandonnés', value7d: trialCancelled7d, value30d: trialCancelled30d, source: 'user_events.trial_cancelled' },
@@ -456,21 +329,6 @@ export function buildAdminAnalyticsMetrics({
     subscriptionCancelled30d,
     trialCancelled7d,
     trialCancelled30d,
-    internalRegistrations24h,
-    internalRegistrations7d,
-    internalRegistrations30d,
-    internalOnboarding24h,
-    internalOnboarding7d,
-    internalOnboarding30d,
-    internalCheckouts24h,
-    internalCheckouts7d,
-    internalCheckouts30d,
-    stripeTrials24h,
-    stripeTrials7d,
-    stripeTrials30d,
-    stripeSubscriptions24h,
-    stripeSubscriptions7d,
-    stripeSubscriptions30d,
     internalActive24h,
     internalActive7d,
     internalActive30d,
@@ -481,21 +339,10 @@ export function buildAdminAnalyticsMetrics({
     gaWebUsers30d: analytics.last30d.activeUsers,
     gaWebSessions7d: analytics.last7d.sessions,
     gaWebPageViews7d: analytics.last7d.pageViews,
-    gaSignUps7d,
-    gaSignUps30d,
     dashboardPageViews7d,
     dashboardPageViews30d,
-    conversionCheckoutToTrial7d,
-    conversionTrialToPaid30d,
-    conversionSignupToOnboarding7d,
-    conversionOnboardingToTrial7d,
     trendActive,
-    trendRegistrations,
-    trendOnboarding,
-    trendTrials,
-    trendSubscriptions,
     churnRate30d,
-    blockedAtOnboarding30d,
     sessionsCompletedPct,
     recentFeedEvents: filteredFeedEvents,
     gaMetrics,

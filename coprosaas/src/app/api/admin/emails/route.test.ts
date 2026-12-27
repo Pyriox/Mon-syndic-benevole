@@ -75,6 +75,27 @@ describe('POST /api/admin/emails (retry)', () => {
     expect(await response.json()).toMatchObject({ error: 'resend.emails.list : 429' });
   });
 
+  it('en groupe, ne replanifie que les envois en échec et relançables', async () => {
+    const ids = [DELIVERY_ID, '223e4567-e89b-12d3-a456-426614174000', '323e4567-e89b-12d3-a456-426614174000'];
+    const inIds = vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ select: vi.fn().mockResolvedValue({ data: [{ id: ids[0] }], error: null }) }) });
+    const updateMany = vi.fn().mockReturnValue({ in: inIds });
+    createAdminClient.mockReturnValue({
+      from: () => ({
+        select: () => ({ in: vi.fn().mockResolvedValue({ data: [
+          { id: ids[0], status: 'failed', template_key: 'appel_avis' },
+          { id: ids[1], status: 'delivered', template_key: 'appel_avis' },
+          { id: ids[2], status: 'failed', template_key: 'welcome' },
+        ], error: null }) }),
+        update: updateMany,
+      }),
+    });
+
+    const response = await POST(request({ action: 'retry_many', deliveryIds: ids }));
+
+    expect(await response.json()).toMatchObject({ retried: 1, skipped: 2 });
+    expect(inIds).toHaveBeenCalledWith('id', [ids[0]]);
+  });
+
   it('refuse un corps invalide ou un deliveryId mal formé', async () => {
     const invalidJson = new Request('http://localhost/api/admin/emails', { method: 'POST', body: '{oops' }) as NextRequest;
     expect((await POST(invalidJson)).status).toBe(400);

@@ -15,6 +15,8 @@ import AdminCoproFilters from '../AdminCoproFilters';
 import AdminSearch from '../AdminSearch';
 import AdminPagination from '../AdminPagination';
 import AdminStatCard from '../AdminStatCard';
+import AdminExportLink from '../AdminExportLink';
+import { parseAdminCoprosFilters } from '@/lib/admin-list-filters';
 import { Suspense } from 'react';
 import {
   Building2, DoorOpen, Users,
@@ -42,9 +44,6 @@ function getHealthDetails(c: AdminCoproRow): string[] {
   return details.length > 0 ? details : ['Aucun signal'];
 }
 
-const PLAN_FILTERS = ['essai', 'actif', 'inactif', 'resilie', 'passe_du'];
-const SORT_KEYS = ['name', 'health', 'incidents', 'depenses', 'lots', 'members', 'renewal', 'created'];
-
 export default async function AdminCopropietesPage({
   searchParams,
 }: {
@@ -64,40 +63,23 @@ export default async function AdminCopropietesPage({
   const { data: { user } } = await supabase.auth.getUser();
   if (!user || !(await isAdminUser(user.id, supabase))) redirect('/dashboard');
 
+  const resolvedParams = await searchParams;
+  const { plan: planFilter, q, page } = resolvedParams;
+  const filters = parseAdminCoprosFilters((key) => resolvedParams[key as keyof typeof resolvedParams]);
   const {
-    plan: planFilter,
-    q,
-    page,
-    sort,
-    order,
-    orphaned,
-    no_lots,
-    no_members,
-    risk,
-  } = await searchParams;
-  const query = q?.trim().toLowerCase() ?? '';
-  const currentPage = Math.max(1, Number(page) || 1);
-  const PAGE_SIZE = 20;
-  const sortBy = sort && SORT_KEYS.includes(sort) ? sort : 'status';
-  const sortOrder = order === 'asc' ? 'asc' : 'desc';
-  const filterOrphaned = orphaned === '1';
-  const filterNoLots = no_lots === '1';
-  const filterNoMembers = no_members === '1';
-  const filterRisk = risk === 'high';
-  const safePlanFilter = planFilter && PLAN_FILTERS.includes(planFilter) ? planFilter : '';
-
-  const admin = createAdminClient();
-  const overviewParams = {
-    plan: safePlanFilter,
     search: query,
+    sort: sortBy,
+    order: sortOrder,
     orphaned: filterOrphaned,
     noLots: filterNoLots,
     noMembers: filterNoMembers,
     risk: filterRisk,
-    sort: sortBy,
-    order: sortOrder,
-    limit: PAGE_SIZE,
-  } as const;
+  } = filters;
+  const currentPage = Math.max(1, Number(page) || 1);
+  const PAGE_SIZE = 20;
+
+  const admin = createAdminClient();
+  const overviewParams = { ...filters, limit: PAGE_SIZE };
 
   const firstPage = await fetchAdminCoprosOverview(admin, { ...overviewParams, offset: (currentPage - 1) * PAGE_SIZE });
   const totalItems = firstPage.data?.total ?? 0;
@@ -191,6 +173,19 @@ export default async function AdminCopropietesPage({
           {/* ── Stats ── */}
           <div className="flex items-center gap-4 flex-wrap">
             <AdminStatCard label="Total copropriétés" value={stats ? stats.total : '—'} color="bg-blue-100 text-blue-600" icon={Building2} />
+            <AdminExportLink
+              resource="coproprietes"
+              params={{
+                plan: filters.plan,
+                q: query,
+                sort: sortBy,
+                order: sortOrder,
+                orphaned: filterOrphaned ? '1' : undefined,
+                no_lots: filterNoLots ? '1' : undefined,
+                no_members: filterNoMembers ? '1' : undefined,
+                risk: filterRisk ? 'high' : undefined,
+              }}
+            />
             <Link
               href="/admin/abonnements"
               className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-600 hover:text-indigo-800 hover:underline"

@@ -81,6 +81,43 @@ describe('POST /api/admin/users', () => {
   });
 });
 
+describe('POST /api/admin/users — renvoi groupé', () => {
+  const generateLink = vi.fn();
+  const getUserById = vi.fn();
+  const ids = [TARGET, '223e4567-e89b-12d3-a456-426614174000', '323e4567-e89b-12d3-a456-426614174000'];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    createClient.mockResolvedValue({ auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: 'admin', email: 'admin@example.fr' } } }) } });
+    isAdminUser.mockResolvedValue(true);
+    sendEmail.mockResolvedValue({ data: { id: 'msg' }, error: null });
+    generateLink.mockResolvedValue({ data: { properties: { hashed_token: 'h', action_link: 'x' } }, error: null });
+    createAdminClient.mockReturnValue({ auth: { admin: { generateLink, getUserById } } });
+  });
+
+  it('n’envoie qu’aux comptes non vérifiés et rapporte les échecs par compte', async () => {
+    getUserById
+      .mockResolvedValueOnce({ data: { user: { email: 'a@example.fr', email_confirmed_at: null } } })
+      .mockResolvedValueOnce({ data: { user: { email: 'b@example.fr', email_confirmed_at: '2026-01-01' } } })
+      .mockResolvedValueOnce({ data: { user: { email: 'c@example.fr', email_confirmed_at: null } } });
+    trackResendSendResult
+      .mockResolvedValueOnce({ ok: true, errorMessage: null })
+      .mockResolvedValueOnce({ ok: false, errorMessage: 'quota' });
+
+    const response = await POST(request({ action: 'bulk_resend_confirmation', userIds: ids }, 'POST'));
+
+    expect(await response.json()).toMatchObject({ sent: 1, skipped: 1, failures: [{ email: 'c@example.fr', error: 'quota' }] });
+    expect(sendEmail).toHaveBeenCalledTimes(2);
+  });
+
+  it('refuse une sélection vide, mal formée ou trop grande sans rien envoyer', async () => {
+    for (const userIds of [[], ['x'], Array.from({ length: 26 }, (_, i) => `123e4567-e89b-12d3-a456-4266141740${String(i).padStart(2, '0')}`)]) {
+      expect((await POST(request({ action: 'bulk_resend_confirmation', userIds }, 'POST'))).status).toBe(400);
+    }
+    expect(sendEmail).not.toHaveBeenCalled();
+  });
+});
+
 describe('PATCH /api/admin/users', () => {
   const updateUserById = vi.fn();
   const upsertProfile = vi.fn();

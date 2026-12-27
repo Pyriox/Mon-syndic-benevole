@@ -2,6 +2,8 @@
 // API Admin — gestion des emails
 // POST /api/admin/emails { action: 'retry', deliveryId }
 //   → Rend un email_delivery en échec éligible à la relance des crons
+// POST /api/admin/emails { action: 'retry_many', deliveryIds }
+//   → Idem pour une sélection (les envois non éligibles sont ignorés)
 // POST /api/admin/emails { action: 'sync' }
 //   → Rattrape les statuts et les envois manquants depuis Resend
 // ============================================================
@@ -15,6 +17,8 @@ import { asTrimmedString, isUuid, readJsonObject } from '@/lib/api-body';
 import { syncRecentEmailDeliveries } from '@/lib/email-sync';
 
 export const maxDuration = 60;
+
+const BULK_RETRY_LIMIT = 50;
 
 async function checkAdmin() {
   const supabase = await createClient();
@@ -50,6 +54,44 @@ export async function POST(request: NextRequest) {
     }
     return NextResponse.json({ success: true, ...result });
   }
+  if (action === 'retry_many') {
+    const ids = Array.isArray(body.deliveryIds) ? [...new Set(body.deliveryIds)] : [];
+    if (ids.length === 0 || ids.length > BULK_RETRY_LIMIT || !ids.every(isUuid)) {
+      return NextResponse.json({ error: `Sélectionnez entre 1 et ${BULK_RETRY_LIMIT} e-mails` }, { status: 400 });
+    }
+
+    const admin = createAdminClient();
+    const { data: rows, error: fetchError } = await admin
+      .from('email_deliveries')
+      .select('id, status, template_key')
+      .in('id', ids as string[]);
+    if (fetchError) return NextResponse.json({ error: fetchError.message }, { status: 500 });
+
+    // Mêmes règles que la relance unitaire : en échec et relançable par les crons.
+    const eligible = (rows ?? [])
+      .filter((row) => row.status === 'failed' && isRetryableEmailTemplate(row.template_key))
+      .map((row) => row.id as string);
+    let retried: string[] = [];
+    if (eligible.length > 0) {
+      const { data: updated, error: updateError } = await admin
+        .from('email_deliveries')
+        .update({ retry_count: 0, next_retry_at: new Date().toISOString() })
+        .in('id', eligible)
+        .eq('status', 'failed')
+        .select('id');
+      if (updateError) return NextResponse.json({ error: updateError.message }, { status: 500 });
+      retried = (updated ?? []).map((row) => row.id as string);
+      await logAdminAction({
+        adminEmail: requester.email ?? '',
+        eventType: 'admin_email_retry',
+        label: `Retry groupé — ${retried.length} e-mail(s)`,
+        metadata: { deliveryIds: retried },
+      });
+    }
+
+    return NextResponse.json({ success: true, retried: retried.length, skipped: ids.length - retried.length });
+  }
+
   if (action === 'retry') {
     if (!isUuid(deliveryId)) {
       return NextResponse.json({ error: 'deliveryId requis' }, { status: 400 });

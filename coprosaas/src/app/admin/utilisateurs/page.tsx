@@ -13,10 +13,13 @@ import AdminUserActions from '../AdminUserActions';
 import AdminSearch from '../AdminSearch';
 import AdminPagination from '../AdminPagination';
 import AdminStatCard from '../AdminStatCard';
+import AdminExportLink from '../AdminExportLink';
+import { BulkActionBar, BulkCheckbox, BulkSelectionProvider } from '../AdminBulkSelection';
 import { Suspense } from 'react';
 import { Users, UserCheck, CheckCircle2, LifeBuoy } from 'lucide-react';
 
 import { isAdminUser } from '@/lib/admin-config';
+import { parseAdminUsersFilters } from '@/lib/admin-list-filters';
 import { formatRelativeDayLabel } from '@/lib/admin-date';
 import { appendAdminFrom, buildAdminListHref } from '@/lib/admin-list-params';
 import { formatAdminDate } from '@/lib/admin-format';
@@ -73,12 +76,10 @@ export default async function AdminUtilisateursPage({
   const { data: { user } } = await supabase.auth.getUser();
   if (!user || !(await isAdminUser(user.id, supabase))) redirect('/dashboard');
 
-  const { q, role, verified, sort, order, page, notice } = await searchParams;
-  const query = q?.trim().toLowerCase() ?? '';
-  const roleFilter = role === 'admin' || role === 'syndic' || role === 'membre' ? role : 'all';
-  const verifiedFilter = verified === 'yes' || verified === 'no' ? verified : 'all';
-  const sortBy = sort === 'created' || sort === 'tickets' ? sort : 'last_active';
-  const sortOrder = order === 'asc' ? 'asc' : 'desc';
+  const resolvedParams = await searchParams;
+  const { q, page, notice } = resolvedParams;
+  const { search: query, role: roleFilter, verified: verifiedFilter, sort: sortBy, order: sortOrder } =
+    parseAdminUsersFilters((key) => resolvedParams[key as keyof typeof resolvedParams]);
   const currentPage = Math.max(1, Number(page) || 1);
   const PAGE_SIZE = 25;
 
@@ -293,13 +294,20 @@ export default async function AdminUtilisateursPage({
       </div>
 
       {/* ── Table unifiée ── */}
+      <BulkSelectionProvider key={currentListHref}>
+      <BulkActionBar kind="resend-confirmation" selectableIds={pagedUsers.filter((u) => !u.email_confirmed_at).map((u) => u.id)} />
+
       <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-x-auto">
-        <div className="px-4 py-3 border-b border-gray-100 bg-gray-50">
+        <div className="px-4 py-3 border-b border-gray-100 bg-gray-50 flex items-center justify-between gap-3">
           <p className="text-sm font-semibold text-gray-700">
             {query || roleFilter !== 'all' || verifiedFilter !== 'all'
               ? `${total} / ${nbUsers} utilisateurs`
               : `${total} utilisateurs`}
           </p>
+          <AdminExportLink
+            resource="users"
+            params={{ q: query, role: roleFilter, verified: verifiedFilter, sort: sortBy, order: sortOrder }}
+          />
         </div>
         <table className="w-full min-w-[900px] text-sm">
           <thead>
@@ -347,6 +355,7 @@ export default async function AdminUtilisateursPage({
                   {/* Utilisateur */}
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2.5">
+                      {!u.email_confirmed_at && <BulkCheckbox id={u.id} label={u.email ?? u.id} />}
                       <div className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${avatarCls}`}>
                         <span className="text-xs font-bold">{(u.email ?? '?')[0].toUpperCase()}</span>
                       </div>
@@ -472,6 +481,7 @@ export default async function AdminUtilisateursPage({
           </tbody>
         </table>
       </div>
+      </BulkSelectionProvider>
 
       <AdminPagination
         currentPage={safePage}

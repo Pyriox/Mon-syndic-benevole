@@ -16,21 +16,15 @@ export const getCachedDashboardStripe = unstable_cache(
     // Fenêtres bornées + pagination automatique : sans elles, Stripe ne renvoie que 100 objets
     // et les KPI annuels sont silencieusement tronqués.
     const invoicesSince = Math.floor(new Date(year, 0, 1).getTime() / 1000) - 7 * 86400;
-    const chargesSince = Math.floor(Date.now() / 1000) - 30 * 86400;
-    const [chargesList, invoicesList] = await Promise.all([
-      stripe.charges.list({ limit: 100, created: { gte: chargesSince } }).autoPagingToArray({ limit: 2000 }),
+    const [invoicesList, openList] = await Promise.all([
       stripe.invoices.list({ limit: 100, status: 'paid', created: { gte: invoicesSince } }).autoPagingToArray({ limit: 5000 }),
+      // Sans borne de date : une facture reste à relancer quel que soit son âge.
+      stripe.invoices.list({ limit: 100, status: 'open' }).autoPagingToArray({ limit: 500 }),
     ]);
+    const nowSeconds = Math.floor(Date.now() / 1000);
 
     return {
       fetchedAt: new Date().toISOString(),
-      charges: chargesList.map((c) => ({
-        id: c.id,
-        amount: c.amount / 100,
-        status: c.status,
-        customerId: typeof c.customer === 'string' ? c.customer : null,
-        created: c.created,
-      })),
       invoices: invoicesList.map((inv) => ({
         id: inv.id as string,
         amount_paid: inv.amount_paid / 100,
@@ -41,9 +35,20 @@ export const getCachedDashboardStripe = unstable_cache(
         paidAt: inv.status_transitions?.paid_at ?? null,
         billingReason: inv.billing_reason ?? null,
       })),
+      // Prélèvement déjà tenté sans succès, ou échéance dépassée ; les plus anciennes d'abord.
+      unpaid: openList
+        .filter((inv) => inv.amount_remaining > 0 && (inv.attempt_count > 0 || (inv.due_date != null && inv.due_date < nowSeconds)))
+        .map((inv) => ({
+          id: inv.id as string,
+          amountDue: inv.amount_remaining / 100,
+          customerId: typeof inv.customer === 'string' ? inv.customer : null,
+          created: inv.created,
+          url: inv.hosted_invoice_url ?? null,
+        }))
+        .sort((a, b) => a.created - b.created),
     };
   },
-  ['admin-stripe-dashboard'],
+  ['admin-stripe-dashboard-v2'],
   CACHE_OPTIONS,
 );
 
