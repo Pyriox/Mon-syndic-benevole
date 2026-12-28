@@ -2,9 +2,6 @@
 // Admin — Dashboard (KPIs, lecture seule)
 // ============================================================
 import type { ElementType } from 'react';
-import { createAdminClient } from '@/lib/supabase/admin';
-import { redirect } from 'next/navigation';
-import { createClient } from '@/lib/supabase/server';
 import Link from 'next/link';
 import { formatStripeFetchedAt, getCachedDashboardStripe } from '@/lib/admin-stripe-cache';
 import {
@@ -15,7 +12,7 @@ import {
   Database, Search, LifeBuoy, Building2,
 } from 'lucide-react';
 
-import { isAdminUser } from '@/lib/admin-config';
+import { requireAdminPage } from '@/lib/admin-page';
 import { countEmailIncidents, fetchTrialsEndingSoon } from '@/lib/admin-alerts';
 import { getSupportAttentionSummary } from '@/lib/admin-support';
 import { fetchAdminCoproStats, fetchAdminUsersKpis, fetchAdminUsersOverview } from '@/lib/admin-overview';
@@ -41,11 +38,7 @@ function ProgressBar({ value, color }: { value: number; color: string }) {
 }
 
 export default async function AdminDashboardPage() {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user || !(await isAdminUser(user.id, supabase))) redirect('/dashboard');
-
-  const admin = createAdminClient();
+  const { admin } = await requireAdminPage();
   const today = new Date();
   const todayTs = today.getTime();
   const startOf7Days  = new Date(todayTs - 7  * 86400000).toISOString();
@@ -162,7 +155,6 @@ export default async function AdminDashboardPage() {
   const billingSummary = summarizeStripeBilling(stripeInvoices, today.getFullYear());
   const nbRenouvellements = billingSummary.renewalCount;
   const cashRenouvellements = billingSummary.renewalCash;
-  const newSubsAnneeCount = billingSummary.newSubscriptionCount;
   const cashNewSubsAnnee = billingSummary.newSubscriptionCash;
 
   // Total cash encaissé cette année

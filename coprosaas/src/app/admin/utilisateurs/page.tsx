@@ -4,11 +4,8 @@
 // journal d'activité et raccourcis support.
 // Filtres, tri, pagination et KPI sont calculés en base (RPC admin_users_*).
 // ============================================================
-import { createAdminClient } from '@/lib/supabase/admin';
-import { redirect } from 'next/navigation';
-import { createClient } from '@/lib/supabase/server';
-import type { ElementType } from 'react';
 import Link from 'next/link';
+import type { ElementType } from 'react';
 import AdminUserActions from '../AdminUserActions';
 import AdminSearch from '../AdminSearch';
 import AdminPagination from '../AdminPagination';
@@ -18,7 +15,7 @@ import { BulkActionBar, BulkCheckbox, BulkSelectionProvider } from '../AdminBulk
 import { Suspense } from 'react';
 import { Users, UserCheck, CheckCircle2, LifeBuoy } from 'lucide-react';
 
-import { isAdminUser } from '@/lib/admin-config';
+import { requireAdminPage } from '@/lib/admin-page';
 import { parseAdminUsersFilters } from '@/lib/admin-list-filters';
 import { formatRelativeDayLabel } from '@/lib/admin-date';
 import { appendAdminFrom, buildAdminListHref } from '@/lib/admin-list-params';
@@ -72,9 +69,7 @@ export default async function AdminUtilisateursPage({
     notice?: string;
   }>;
 }) {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user || !(await isAdminUser(user.id, supabase))) redirect('/dashboard');
+  const { user, admin } = await requireAdminPage();
 
   const resolvedParams = await searchParams;
   const { q, page, notice } = resolvedParams;
@@ -83,7 +78,6 @@ export default async function AdminUtilisateursPage({
   const currentPage = Math.max(1, Number(page) || 1);
   const PAGE_SIZE = 25;
 
-  const admin = createAdminClient();
   const overviewParams = { search: query, role: roleFilter, verified: verifiedFilter, sort: sortBy, order: sortOrder, limit: PAGE_SIZE } as const;
 
   const [firstPage, kpisResult] = await Promise.all([

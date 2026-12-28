@@ -1,8 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { isAdminUser } from '@/lib/admin-config';
+import { getRequestAdmin } from '@/lib/admin-request';
 import { revalidateCoproFinance } from '@/lib/actions/revalidate-copro-finance';
-import { createAdminClient } from '@/lib/supabase/admin';
-import { createClient } from '@/lib/supabase/server';
 import { collectAvailableRepartitionGroups } from '@/lib/utils';
 
 const errorMessages: Record<string, [string, number]> = {
@@ -52,11 +50,11 @@ function validatePostes(value: unknown): Poste[] | null {
 }
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ appelId: string }> }) {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user || !user.email || !(await isAdminUser(user.id, supabase))) {
+  const context = await getRequestAdmin();
+  if (!context || !context.user.email) {
     return NextResponse.json({ error: 'Non autorisé.' }, { status: 403 });
   }
+  const { user, admin } = context;
 
   let body: Record<string, unknown>;
   try {
@@ -70,7 +68,6 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     return NextResponse.json({ error: 'Action invalide.' }, { status: 400 });
   }
 
-  const admin = createAdminClient();
   const args: Record<string, unknown> = {
     p_appel_id: (await params).appelId,
     p_admin_id: user.id,

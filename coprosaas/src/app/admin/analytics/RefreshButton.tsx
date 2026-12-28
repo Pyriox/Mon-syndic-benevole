@@ -2,11 +2,17 @@
 
 import { RefreshCw } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 export function RefreshButton({ fetchedAt }: { fetchedAt: string }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const interval = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(interval);
+  }, []);
 
   function handleRefresh() {
     setPending(true);
@@ -15,7 +21,8 @@ export function RefreshButton({ fetchedAt }: { fetchedAt: string }) {
     setTimeout(() => setPending(false), 3000);
   }
 
-  const ageMs = Date.now() - Date.parse(fetchedAt);
+  // `now` peut précéder des données tout juste rafraîchies : l'âge reste positif.
+  const ageMs = Math.max(0, now - Date.parse(fetchedAt));
   const ageMin = Math.floor(ageMs / 60_000);
   const stale = ageMin >= 4;
 

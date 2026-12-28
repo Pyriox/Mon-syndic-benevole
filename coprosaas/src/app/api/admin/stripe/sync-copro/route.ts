@@ -4,9 +4,7 @@
 // Utile quand un webhook Stripe n'a pas été reçu.
 // ============================================================
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@/lib/supabase/server';
-import { createAdminClient } from '@/lib/supabase/admin';
-import { isAdminUser } from '@/lib/admin-config';
+import { getRequestAdmin } from '@/lib/admin-request';
 import {
   getStripe,
   extractStripeSubscriptionSnapshot,
@@ -17,13 +15,11 @@ import { logAdminAction } from '@/lib/user-event-log';
 import { asTrimmedString, isUuid, readJsonObject } from '@/lib/api-body';
 
 export async function POST(req: NextRequest) {
-  // Auth admin
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  const admin = createAdminClient();
-  if (!user || !(await isAdminUser(user.id, admin))) {
+  const context = await getRequestAdmin();
+  if (!context) {
     return NextResponse.json({ message: 'Non autorisé' }, { status: 403 });
   }
+  const { user, admin } = context;
 
   const body = await readJsonObject(req);
   const coproId = asTrimmedString(body?.coproId);
@@ -47,6 +43,7 @@ export async function POST(req: NextRequest) {
     adminEmail: user.email ?? '',
     eventType: 'admin_stripe_sync',
     label: `Synchronisation Stripe — ${copro.nom} (${before ?? '∅'} → ${after})`,
+    coproprieteId: coproId,
     metadata: { coproId, before, after },
   });
 
@@ -86,7 +83,7 @@ export async function POST(req: NextRequest) {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       // Abonnement supprimé côté Stripe
-      if (msg.includes('No such subscription')) {
+      if ((err as { code?: string } | null)?.code === 'resource_missing') {
         const { error: resetError } = await admin
           .from('coproprietes')
           .update({ plan: 'inactif', plan_cancel_at_period_end: false, stripe_subscription_id: null })
@@ -101,20 +98,22 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // Cas 2 : pas de subscription_id mais on a un customer_id → chercher l'abonnement actif
+  // Cas 2 : pas de subscription_id mais on a un customer_id → chercher l'abonnement en cours
   if (copro.stripe_customer_id) {
     try {
       const subs = await stripeClient.subscriptions.list({
         customer: copro.stripe_customer_id,
         status: 'all',
-        limit: 5,
+        limit: 100,
       });
-      const activeSub = subs.data.find((s) =>
+      // Un abonnement résilié ou expiré ne doit jamais être rattaché à nouveau.
+      const currentSubs = subs.data.filter((s) => !['canceled', 'incomplete_expired'].includes(s.status));
+      const activeSub = currentSubs.find((s) =>
         ['active', 'past_due', 'trialing'].includes(s.status)
-      ) ?? subs.data[0];
+      ) ?? currentSubs[0];
 
       if (!activeSub) {
-        return NextResponse.json({ ok: false, message: 'Aucun abonnement Stripe trouvé pour ce client' }, { status: 404 });
+        return NextResponse.json({ ok: false, message: 'Aucun abonnement Stripe en cours pour ce client' }, { status: 404 });
       }
 
       // Retrieve pour avoir les items expandés (max 4 niveaux : items.data.price.product)

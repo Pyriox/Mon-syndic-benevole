@@ -1,13 +1,10 @@
 import Link from 'next/link';
-import { redirect } from 'next/navigation';
 import { CreditCard, TrendingUp, Banknote, BarChart3, Clock, CheckCircle2, XCircle, ExternalLink } from 'lucide-react';
-import { isAdminUser } from '@/lib/admin-config';
+import { requireAdminPage } from '@/lib/admin-page';
 import { ADMIN_MRR_PRICES, ADMIN_ARR_PRICES, buildEstimatedRevenueMetrics } from '@/lib/admin-dashboard';
 import { formatAdminCurrency, formatAdminDate } from '@/lib/admin-format';
 import { formatStripeFetchedAt, getCachedRecentStripeCharges } from '@/lib/admin-stripe-cache';
 import { selectAll } from '@/lib/admin-query';
-import { createAdminClient } from '@/lib/supabase/admin';
-import { createClient } from '@/lib/supabase/server';
 import { PlanBadge } from '../AdminBadges';
 
 type CoproRow = {
@@ -27,13 +24,7 @@ const PLAN_CARDS = [
 ] as const;
 
 export default async function AdminAbonnementsPage() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user || !(await isAdminUser(user.id, supabase))) redirect('/dashboard');
-
-  const admin = createAdminClient();
+  const { admin } = await requireAdminPage();
 
   const [{ data: allCopros }, { data: adminUsersRows }, { data: coproAddons }] = await Promise.all([
     selectAll<CoproRow>((from, to) =>
@@ -76,8 +67,9 @@ export default async function AdminAbonnementsPage() {
   );
   const conversionPct = copros.length > 0 ? Math.round((nbActifs / copros.length) * 100) : 0;
 
-  const nowIso = new Date().toISOString();
-  const in30d = new Date(Date.now() + 30 * 86400000).toISOString();
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const in30d = new Date(now.getTime() + 30 * 86400000).toISOString();
   const upcomingRenewals = copros.filter(
     (c) => c.plan === 'actif' && c.plan_period_end && c.plan_period_end >= nowIso && c.plan_period_end <= in30d,
   );

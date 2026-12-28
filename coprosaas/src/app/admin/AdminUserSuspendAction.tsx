@@ -60,11 +60,11 @@ export default function AdminUserSuspendAction({ userId, userEmail, isSuspended:
         title={suspended ? 'Réactiver le compte' : 'Suspendre le compte'}
         description={
           suspended ? (
-            <p>Réactiver le compte <strong>{userEmail}</strong> ? L'utilisateur pourra se reconnecter.</p>
+            <p>Réactiver le compte <strong>{userEmail}</strong> ? L&apos;utilisateur pourra se reconnecter.</p>
           ) : (
             <p>
               Suspendre <strong>{userEmail}</strong> ? La session sera immédiatement invalidée
-              et l'accès bloqué jusqu'à réactivation.
+              et l&apos;accès bloqué jusqu&apos;à réactivation.
             </p>
           )
         }

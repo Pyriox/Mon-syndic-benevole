@@ -31,6 +31,8 @@ interface SidebarProps {
   isOpen?: boolean;
   onClose?: () => void;
   supportUnreadCount?: number;
+  /** Session de support ouverte depuis l'admin. */
+  supportMode?: boolean;
 }
 
 function NavLink({
@@ -85,11 +87,18 @@ function NavLink({
   );
 }
 
-export default function Sidebar({ coproprietes, selectedCoproId, userRole, isOpen = false, onClose, supportUnreadCount = 0 }: SidebarProps) {
+export default function Sidebar({ coproprietes, selectedCoproId, userRole, isOpen = false, onClose, supportUnreadCount = 0, supportMode = false }: SidebarProps) {
   const pathname = usePathname();
   const router = useRouter();
 
   const handleLogout = async () => {
+    // La déconnexion normale est globale : en session de support, elle déconnecterait le vrai utilisateur partout.
+    if (supportMode) {
+      await fetch('/auth/support/exit', { method: 'POST' });
+      router.push('/login');
+      router.refresh();
+      return;
+    }
     // Le SDK Supabase n'est chargé qu'au moment de la déconnexion
     const { createClient } = await import('@/lib/supabase/client');
     await createClient().auth.signOut();

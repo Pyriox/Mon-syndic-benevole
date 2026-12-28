@@ -1,10 +1,7 @@
 // Page réservée aux admins (cookies) : rendue à chaque requête, sans cache de page partagé.
 export const dynamic = 'force-dynamic';
 
-import { redirect } from 'next/navigation';
-import { isAdminUser } from '@/lib/admin-config';
-import { createAdminClient } from '@/lib/supabase/admin';
-import { createClient } from '@/lib/supabase/server';
+import { requireAdminPage } from '@/lib/admin-page';
 import AcquisitionSection from './_sections/AcquisitionSection';
 import AlertsSection from './_sections/AlertsSection';
 import EngagementSection from './_sections/EngagementSection';
@@ -28,12 +25,9 @@ export default async function AdminAnalyticsPage({
 }: {
   searchParams: Promise<{ period?: string }>;
 }) {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user || !(await isAdminUser(user.id, supabase))) redirect('/dashboard');
+  const { admin } = await requireAdminPage();
 
   const days = parsePeriod((await searchParams).period);
-  const admin = createAdminClient();
   const nowMs = new Date().getTime();
   const shared = loadSharedSets(admin);
 

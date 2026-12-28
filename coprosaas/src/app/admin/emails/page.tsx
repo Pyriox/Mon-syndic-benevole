@@ -1,5 +1,4 @@
 import Link from 'next/link';
-import { redirect } from 'next/navigation';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -17,7 +16,7 @@ import { BulkActionBar, BulkCheckbox, BulkSelectionProvider } from '../AdminBulk
 import { isRetryableEmailTemplate } from '@/lib/email-retry';
 import AdminSearch from '../AdminSearch';
 import AdminStatCard from '../AdminStatCard';
-import { isAdminUser } from '@/lib/admin-config';
+import { requireAdminPage } from '@/lib/admin-page';
 import { emailStatusLabel as statusLabel, emailTemplateLabel as templateLabel } from '@/lib/admin-email-labels';
 import {
   buildEmailSearchClause,
@@ -27,8 +26,6 @@ import {
   type EmailStatusFilter,
 } from '@/lib/admin-list-filters';
 import { type EmailDeliveryStatus } from '@/lib/email-delivery';
-import { createAdminClient } from '@/lib/supabase/admin';
-import { createClient } from '@/lib/supabase/server';
 import { formatDateTime } from '@/lib/utils';
 
 type EmailDeliveryRow = {
@@ -137,16 +134,13 @@ export default async function AdminEmailsPage({
 }: {
   searchParams: Promise<{ q?: string; status?: string; page?: string }>;
 }) {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user || !(await isAdminUser(user.id, supabase))) redirect('/login');
+  const { admin } = await requireAdminPage();
 
   const resolvedParams = await searchParams;
   const { query, status: statusFilter } = parseAdminEmailsFilters((key) => resolvedParams[key as 'q' | 'status']);
   const currentPage = Math.max(1, Number(resolvedParams.page) || 1);
   const PAGE_SIZE = 25;
 
-  const admin = createAdminClient();
 
   const searchClause = buildEmailSearchClause(query);
   const statuses = emailStatusesFor(statusFilter);

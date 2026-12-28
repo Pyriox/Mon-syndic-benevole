@@ -1,7 +1,7 @@
 'use client';
 
 // Explorateur Supabase Storage : liste et suppression des fichiers d'une copropriété
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect } from 'react';
 import { Loader2, FileText, Trash2, Download, RefreshCw } from 'lucide-react';
 import { AdminConfirmDialog } from '../../AdminActionDialog';
 
@@ -41,23 +41,33 @@ export default function AdminStorageExplorer({ coproId }: Props) {
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
 
-  const loadFiles = useCallback(async () => {
+  const [reloadKey, setReloadKey] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`/api/admin/storage?coproId=${encodeURIComponent(coproId)}`)
+      .then(async (res) => {
+        if (!res.ok) throw new Error((await res.json()).error ?? 'Erreur');
+        const data = await res.json() as { files: StorageFile[]; hasMore?: boolean };
+        if (cancelled) return;
+        setFiles(data.files);
+        setHasMore(!!data.hasMore);
+        setError(null);
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) setError(e instanceof Error ? e.message : 'Erreur de chargement');
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [coproId, reloadKey]);
+
+  const refresh = () => {
     setLoading(true);
     setError(null);
-    try {
-      const res = await fetch(`/api/admin/storage?coproId=${encodeURIComponent(coproId)}`);
-      if (!res.ok) throw new Error((await res.json()).error ?? 'Erreur');
-      const data = await res.json() as { files: StorageFile[]; hasMore?: boolean };
-      setFiles(data.files);
-      setHasMore(!!data.hasMore);
-    } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'Erreur de chargement');
-    } finally {
-      setLoading(false);
-    }
-  }, [coproId]);
-
-  useEffect(() => { void loadFiles(); }, [loadFiles]);
+    setReloadKey((key) => key + 1);
+  };
 
   const handleDelete = async () => {
     if (!deleteTarget) return;
@@ -102,7 +112,7 @@ export default function AdminStorageExplorer({ coproId }: Props) {
       <div className="flex items-center justify-between gap-3 mb-3">
         <p className="text-xs text-gray-500">{files.length}{hasMore ? '+' : ''} fichier{files.length !== 1 ? 's' : ''}{hasMore ? ' (liste tronquée aux plus récents)' : ''} · bucket <code className="font-mono">documents/{coproId}</code></p>
         <button
-          onClick={() => void loadFiles()}
+          onClick={refresh}
           className="flex items-center gap-1.5 text-xs text-gray-500 hover:text-gray-800 border border-gray-200 bg-white rounded-lg px-3 py-1.5"
         >
           <RefreshCw size={12} /> Rafraîchir
@@ -173,7 +183,7 @@ export default function AdminStorageExplorer({ coproId }: Props) {
         tone="danger"
         description={(
           <>
-            <p>Supprimer définitivement <strong>{deleteTarget?.name}</strong> ? Cette action est irréversible.</p>
+            <p>Supprimer définitivement <strong>{deleteTarget?.name}</strong> ? La fiche correspondante dans « Documents » sera aussi retirée. Cette action est irréversible.</p>
             {deleteError && <p className="mt-2 text-sm text-red-600">{deleteError}</p>}
           </>
         )}

@@ -38,6 +38,9 @@ export default function AdminCoproprietaireActions({ cp }: { cp: Coproprietaire 
   const [codePostal,         setCodePostal]        = useState(cp.code_postal      ?? '');
   const [ville,              setVille]             = useState(cp.ville            ?? '');
   const [solde,              setSolde]             = useState(String(cp.solde     ?? 0));
+  const [soldeReason,        setSoldeReason]       = useState('');
+
+  const soldeChanged = solde.trim() !== '' && Number(solde) !== (cp.solde ?? 0);
 
   const openEdit = () => {
     // reset to current values
@@ -51,6 +54,7 @@ export default function AdminCoproprietaireActions({ cp }: { cp: Coproprietaire 
     setCodePostal(cp.code_postal ?? '');
     setVille(cp.ville          ?? '');
     setSolde(String(cp.solde   ?? 0));
+    setSoldeReason('');
     setEditOpen(true);
   };
 
@@ -74,7 +78,8 @@ export default function AdminCoproprietaireActions({ cp }: { cp: Coproprietaire 
         complement_adresse: complementAdresse,
         code_postal: codePostal,
         ville,
-        solde: Number(solde),
+        // Envoyé seulement s'il a été modifié, pour ne pas écraser un solde qui a bougé entre-temps.
+        ...(soldeChanged ? { solde: Number(solde), solde_reason: soldeReason } : {}),
       }),
     });
     setLoading(false);
@@ -165,6 +170,16 @@ export default function AdminCoproprietaireActions({ cp }: { cp: Coproprietaire 
                 <input type="number" step="0.01" value={solde} onChange={(e) => setSolde(e.target.value)}
                   className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
               </div>
+              {soldeChanged && (
+                <label className="block">
+                  <span className="block text-xs font-medium text-gray-700 mb-1">Motif de la correction</span>
+                  <input type="text" required maxLength={500} value={soldeReason} onChange={(e) => setSoldeReason(e.target.value)}
+                    className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                  <span className="block text-[11px] text-gray-500 mt-1">
+                    Inscrit dans l’historique des soldes, visible par le syndic et le copropriétaire.
+                  </span>
+                </label>
+              )}
               <div className="flex justify-end gap-2 pt-2">
                 <button type="button" onClick={() => setEditOpen(false)}
                   className="text-sm px-3 py-1.5 rounded-lg border border-gray-300 hover:bg-gray-50 text-gray-600 transition-colors">

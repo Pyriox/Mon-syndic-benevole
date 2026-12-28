@@ -111,7 +111,7 @@ export default function AdminUserConfirmActions({ userId, userEmail }: Props) {
         isOpen={confirmOpen}
         onClose={() => setConfirmOpen(false)}
         title="Forcer la vérification"
-        description={<p>Marquer <strong>{userEmail}</strong> comme vérifié sans intervention de l'utilisateur ?</p>}
+        description={<p>Marquer <strong>{userEmail}</strong> comme vérifié sans intervention de l&apos;utilisateur ?</p>}
         confirmLabel="Vérifier le compte"
         onConfirm={handleForceConfirm}
         isLoading={confirmLoading}

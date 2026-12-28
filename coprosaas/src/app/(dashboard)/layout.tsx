@@ -13,6 +13,8 @@ import ActivityHeartbeat from '@/components/ActivityHeartbeat';
 import DashboardShell from '@/components/layout/DashboardShell';
 import DashboardTracker from '@/components/DashboardTracker';
 import InternalPageTracker from '@/components/InternalPageTracker';
+import SupportBanner from '@/components/SupportBanner';
+import { getSupportSession } from '@/lib/support-session';
 import { Toaster } from 'sonner';
 import { Suspense } from 'react';
 import type { UserCopropriete, AppNotification } from '@/types';
@@ -222,26 +224,36 @@ export default async function DashboardLayout({ children }: DashboardLayoutProps
   const notificationsPromise = loadNotifications().catch((): AppNotification[] => []);
 
   // last_active_at est mis à jour par ActivityHeartbeat (/api/activity/ping, toutes les 5 min).
+  // En session de support, ni activité ni statistiques : ce n'est pas l'utilisateur qui navigue.
+  const support = await getSupportSession();
 
   return (
-    <DashboardShell
-      coproprietes={userCoproprietes}
-      selectedCoproId={selectedCoproId}
-      userRole={userRole}
-      availableViewRoles={availableViewRoles}
-      title={selectedCopro?.nom ?? 'Mon Syndic Bénévole'}
-      userName={userName}
-      notificationsPromise={notificationsPromise}
-    >
-      <ActivityHeartbeat />
-      <Toaster richColors position="top-right" />
-      <Suspense>
-        <InternalPageTracker role={userRole} />
-      </Suspense>
-      <Suspense>
-        <DashboardTracker userRole={userRole} />
-      </Suspense>
-      {children}
-    </DashboardShell>
+    <>
+      <DashboardShell
+        coproprietes={userCoproprietes}
+        selectedCoproId={selectedCoproId}
+        userRole={userRole}
+        availableViewRoles={availableViewRoles}
+        title={selectedCopro?.nom ?? 'Mon Syndic Bénévole'}
+        userName={userName}
+        notificationsPromise={notificationsPromise}
+        supportMode={Boolean(support)}
+      >
+        <Toaster richColors position="top-right" />
+        {!support && (
+          <>
+            <ActivityHeartbeat />
+            <Suspense>
+              <InternalPageTracker role={userRole} />
+            </Suspense>
+            <Suspense>
+              <DashboardTracker userRole={userRole} />
+            </Suspense>
+          </>
+        )}
+        {children}
+      </DashboardShell>
+      {support && <SupportBanner userEmail={user.email ?? userName} />}
+    </>
   );
 }

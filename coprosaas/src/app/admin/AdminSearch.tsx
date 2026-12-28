@@ -15,10 +15,13 @@ export default function AdminSearch({ placeholder = 'Rechercher…', defaultValu
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const [value, setValue] = useState(defaultValue);
+  const [previousDefault, setPreviousDefault] = useState(defaultValue);
 
-  useEffect(() => {
+  // Resynchronise le champ quand l'URL change (ajustement pendant le rendu, sans effet).
+  if (previousDefault !== defaultValue) {
+    setPreviousDefault(defaultValue);
     setValue(defaultValue);
-  }, [defaultValue]);
+  }
 
   useEffect(() => {
     const timeout = window.setTimeout(() => {

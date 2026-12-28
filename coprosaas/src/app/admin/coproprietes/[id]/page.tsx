@@ -3,10 +3,8 @@
 // ============================================================
 export const dynamic = 'force-dynamic';
 
-import { createAdminClient } from '@/lib/supabase/admin';
-import { createClient } from '@/lib/supabase/server';
-import { redirect, notFound } from 'next/navigation';
-import { isAdminUser } from '@/lib/admin-config';
+import { requireAdminPage } from '@/lib/admin-page';
+import { notFound } from 'next/navigation';
 import { ArrowLeft, Clock, History, TrendingDown, TrendingUp, Users, FileText, CalendarDays, CreditCard, ExternalLink, Send, ShieldAlert } from 'lucide-react';
 import Link from 'next/link';
 import AdminCoproActions from '../../AdminCoproActions';
@@ -29,14 +27,11 @@ export default async function AdminCoproDetail({
   params: Promise<{ id: string }>;
   searchParams: Promise<{ from?: string; q?: string; page?: string; logPage?: string; logLevel?: string }>;
 }) {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user || !(await isAdminUser(user.id, supabase))) redirect('/dashboard');
+  const { admin } = await requireAdminPage();
 
   const { id } = await params;
   const { from, q, page, logPage, logLevel } = await searchParams;
   const backHref = resolveAdminBackHref(from, '/admin/coproprietes');
-  const admin = createAdminClient();
 
   const today = new Date().toISOString().split('T')[0];
 
@@ -135,8 +130,10 @@ export default async function AdminCoproDetail({
   const logTotalPages = Math.max(1, Math.ceil(coproEvents.length / LOG_PAGE_SIZE));
   const coproEventsPage = coproEvents.slice((logCurrentPage - 1) * LOG_PAGE_SIZE, logCurrentPage * LOG_PAGE_SIZE);
 
+  const nowMs = new Date().getTime();
+
   function daysFromNow(dateStr: string): number {
-    return Math.round((new Date(dateStr).getTime() - Date.now()) / (1000 * 60 * 60 * 24));
+    return Math.round((new Date(dateStr).getTime() - nowMs) / (1000 * 60 * 60 * 24));
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

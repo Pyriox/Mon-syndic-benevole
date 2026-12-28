@@ -1,10 +1,7 @@
 // ============================================================
-// Layout Administration — accessible uniquement pour tpn.fabien@gmail.com
+// Layout Administration — accès réservé aux comptes présents dans admin_users
 // ============================================================
-import { redirect } from 'next/navigation';
-import { createClient } from '@/lib/supabase/server';
-import { isAdminUser } from '@/lib/admin-config';
-import { createAdminClient } from '@/lib/supabase/admin';
+import { requireAdminPage } from '@/lib/admin-page';
 import { getSupportAttentionSummary } from '@/lib/admin-support';
 import Link from 'next/link';
 import { AlertCircle } from 'lucide-react';
@@ -14,14 +11,8 @@ import AdminSidebar from './AdminSidebar';
 import ActivityHeartbeat from '@/components/ActivityHeartbeat';
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const { user, admin } = await requireAdminPage();
 
-  if (!user || !(await isAdminUser(user.id, supabase))) {
-    redirect('/login');
-  }
-
-  const admin = createAdminClient();
   const [
     {
       pendingCount: pendingSupportCount,

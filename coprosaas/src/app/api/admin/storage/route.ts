@@ -5,35 +5,26 @@
 // DELETE /api/admin/storage?coproId=xxx&path=x → supprime un fichier
 // ============================================================
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@/lib/supabase/server';
-import { createAdminClient } from '@/lib/supabase/admin';
-import { isAdminUser } from '@/lib/admin-config';
+import { getRequestAdmin } from '@/lib/admin-request';
 import { logAdminAction } from '@/lib/user-event-log';
 import { isUuid } from '@/lib/api-body';
+import { selectAll } from '@/lib/admin-query';
+import { extractStoragePath } from '@/lib/storage-path';
 
 const STORAGE_LIST_LIMIT = 200;
 
-async function checkAdmin() {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return null;
-  const admin = createAdminClient();
-  return (await isAdminUser(user.id, admin)) ? user : null;
-}
-
 // ── GET : lister les fichiers d'une copropriété ───────────────
 export async function GET(request: NextRequest) {
-  const requester = await checkAdmin();
-  if (!requester) {
+  const context = await getRequestAdmin();
+  if (!context) {
     return NextResponse.json({ error: 'Non autorisé' }, { status: 403 });
   }
+  const { admin } = context;
 
   const coproId = request.nextUrl.searchParams.get('coproId')?.trim() ?? '';
   if (!isUuid(coproId)) {
     return NextResponse.json({ error: 'coproId invalide' }, { status: 400 });
   }
-
-  const admin = createAdminClient();
 
   // limit + 1 pour détecter une troncature sans requête supplémentaire
   const { data, error } = await admin.storage
@@ -63,10 +54,11 @@ export async function GET(request: NextRequest) {
 
 // ── DELETE : supprimer un fichier ─────────────────────────────
 export async function DELETE(request: NextRequest) {
-  const requester = await checkAdmin();
-  if (!requester) {
+  const context = await getRequestAdmin();
+  if (!context) {
     return NextResponse.json({ error: 'Non autorisé' }, { status: 403 });
   }
+  const { user: requester, admin } = context;
 
   const coproId = request.nextUrl.searchParams.get('coproId')?.trim() ?? '';
   const safePath = request.nextUrl.searchParams.get('path')?.trim() ?? '';
@@ -86,18 +78,33 @@ export async function DELETE(request: NextRequest) {
     return NextResponse.json({ error: 'Chemin invalide' }, { status: 400 });
   }
 
-  const admin = createAdminClient();
+  // Fiches « documents » qui pointent vers ce fichier (`url` = chemin, ou ancienne URL complète)
+  const { data: rows, error: rowsError } = await selectAll<{ id: string; url: string | null }>((from, to) =>
+    admin.from('documents').select('id, url').eq('copropriete_id', coproId).order('id').range(from, to),
+  );
+  if (rowsError) return NextResponse.json({ error: rowsError.message }, { status: 500 });
+  const documentIds = rows.filter((row) => row.url && extractStoragePath(row.url) === safePath).map((row) => row.id);
+
+  // Les fiches d'abord : si le Storage échoue ensuite, le fichier reste listé et la suppression est rejouable.
+  if (documentIds.length > 0) {
+    const { error: deleteError } = await admin.from('documents').delete().in('id', documentIds);
+    if (deleteError) return NextResponse.json({ error: deleteError.message }, { status: 500 });
+  }
 
   const { error } = await admin.storage.from('documents').remove([safePath]);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
   await logAdminAction({
     adminEmail: requester.email ?? '',
     eventType: 'admin_document_deleted',
-    label: `Document supprimé du Storage — ${safePath}`,
-    severity: 'warning',
-    metadata: { filePath: safePath, coproId },
+    label: error
+      ? `Échec de suppression dans le Storage — ${safePath}`
+      : `Document supprimé du Storage — ${safePath}`,
+    severity: error ? 'error' : 'warning',
+    coproprieteId: coproId,
+    metadata: { filePath: safePath, coproId, documentIds },
   });
 
-  return NextResponse.json({ success: true });
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+
+  return NextResponse.json({ success: true, removedDocuments: documentIds.length });
 }

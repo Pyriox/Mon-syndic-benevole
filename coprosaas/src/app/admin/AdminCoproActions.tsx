@@ -7,7 +7,6 @@ import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { MoreHorizontal, Loader2, UserCog, Pencil } from 'lucide-react';
 import Modal from '@/components/ui/Modal';
-import { appendAdminFrom } from '@/lib/admin-list-params';
 import { AdminDialogNotice, AdminPromptDialog } from './AdminActionDialog';
 
 interface Props {
@@ -18,7 +17,6 @@ interface Props {
   codePostal?: string | null;
   ville?: string | null;
   nombreLots?: number | null;
-  contextHref?: string;
   inlineMode?: boolean;
 }
 
@@ -39,7 +37,6 @@ export default function AdminCoproActions({
   codePostal,
   ville,
   nombreLots,
-  contextHref,
   inlineMode = false,
 }: Props) {
   const router = useRouter();
@@ -140,11 +137,6 @@ export default function AdminCoproActions({
       setReassignOpen(false);
       setReassignEmail('');
     }
-  };
-
-  const openDetails = () => {
-    setOpen(false);
-    router.push(appendAdminFrom(`/admin/coproprietes/${coproId}`, contextHref ?? null));
   };
 
   const btnCls = 'inline-flex items-center rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:border-gray-300 disabled:opacity-50 transition-colors';

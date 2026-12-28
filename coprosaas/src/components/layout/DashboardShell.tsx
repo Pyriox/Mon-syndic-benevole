@@ -22,6 +22,7 @@ interface DashboardShellProps {
   title: string;
   userName: string;
   notificationsPromise: Promise<AppNotification[]>;
+  supportMode?: boolean;
 }
 
 type HeaderProps = Omit<ComponentProps<typeof Header>, 'notifications'>;
@@ -47,6 +48,7 @@ export default function DashboardShell({
   title,
   userName,
   notificationsPromise,
+  supportMode,
 }: DashboardShellProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
@@ -56,6 +58,7 @@ export default function DashboardShell({
     userRole,
     isOpen: sidebarOpen,
     onClose: () => setSidebarOpen(false),
+    supportMode,
   };
   const headerProps: HeaderProps = {
     title,

@@ -1,6 +1,7 @@
 import 'server-only';
 
 import { createAdminClient } from '@/lib/supabase/admin';
+import { getSupportSession } from '@/lib/support-session';
 
 // Écriture du journal d'événements réservée au code serveur : ce module ne doit
 // jamais être un fichier 'use server', sinon ses exports deviendraient des
@@ -47,13 +48,15 @@ export async function insertUserEvent(row: EventRow): Promise<void> {
     if (!email || !eventType) return;
 
     const admin = createAdminClient();
+    // Action faite pendant une session de support : on garde la trace de l'admin qui l'a réalisée.
+    const support = await getSupportSession().catch(() => null);
     await admin.from('user_events').insert({
       user_id: row.userId,
       user_email: email,
       event_type: eventType,
       label: row.label.trim(),
       severity: row.severity,
-      metadata: row.metadata,
+      metadata: support ? { ...(row.metadata ?? {}), impersonatedBy: support.adminEmail } : row.metadata,
       copropriete_id: row.coproprieteId,
       session_id: row.sessionId,
     });
@@ -85,7 +88,11 @@ export async function logEventForEmail({
   });
 }
 
-/** Variante dédiée aux actions admin sensibles. */
+/**
+ * Variante dédiée aux actions admin sensibles.
+ * `userId` désigne l'acteur ; le compte visé doit figurer dans `metadata.targetUserId`
+ * (la fiche utilisateur y retrouve les actions qui le concernent).
+ */
 export async function logAdminAction({
   adminEmail,
   eventType,
@@ -93,6 +100,7 @@ export async function logAdminAction({
   severity = 'info',
   metadata,
   userId,
+  coproprieteId,
   sessionId,
 }: LogUserEventInput & { adminEmail: string }): Promise<void> {
   await insertUserEvent({
@@ -102,7 +110,7 @@ export async function logAdminAction({
     severity,
     metadata: { ...(metadata ?? {}), scope: 'admin' },
     userId: userId ?? null,
-    coproprieteId: null,
+    coproprieteId: coproprieteId ?? null,
     sessionId: sessionId ?? null,
   });
 }

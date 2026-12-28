@@ -3,16 +3,17 @@
 //
 // PATCH /api/admin/coproprietaires  { coproprietaireId, nom?, prenom?, raison_sociale?,
 //                                     telephone?, email?, adresse?, complement_adresse?,
-//                                     code_postal?, ville?, solde? }
+//                                     code_postal?, ville?, solde?, solde_reason? }
 //   → modifier les informations d'un copropriétaire
+//   → un changement de solde exige solde_reason et passe par l'historique des soldes
 //   → si user_id renseigné : synchronise aussi auth.users (email, full_name)
 // ============================================================
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@/lib/supabase/server';
-import { createAdminClient } from '@/lib/supabase/admin';
-import { isAdminUser } from '@/lib/admin-config';
+import { getRequestAdmin } from '@/lib/admin-request';
 import { logAdminAction } from '@/lib/user-event-log';
 import { asTrimmedString, isUuid, readJsonObject } from '@/lib/api-body';
+import { setCoproprietaireBalanceManually } from '@/lib/coproprietaire-balance';
+import { revalidateCoproFinance } from '@/lib/actions/revalidate-copro-finance';
 
 const TEXT_FIELDS = [
   'nom', 'prenom', 'raison_sociale', 'telephone', 'email',
@@ -20,21 +21,16 @@ const TEXT_FIELDS = [
 ] as const;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_ABS_SOLDE = 10_000_000;
-
-async function checkAdmin() {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return null;
-  const admin = createAdminClient();
-  return (await isAdminUser(user.id, admin)) ? user : null;
-}
+const MAX_REASON_LENGTH = 500;
+const roundToCents = (value: number) => Math.round(value * 100) / 100;
 
 // ── PATCH : modifier un copropriétaire ────────────────────────
 export async function PATCH(request: NextRequest) {
-  const requester = await checkAdmin();
-  if (!requester) {
+  const context = await getRequestAdmin();
+  if (!context) {
     return NextResponse.json({ error: 'Non autorisé' }, { status: 403 });
   }
+  const { user: requester, admin } = context;
 
   const body = await readJsonObject(request);
   if (!body) {
@@ -58,40 +54,64 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ error: 'email invalide' }, { status: 422 });
   }
 
-  const updates: Record<string, unknown> = { ...textUpdates };
+  let requestedSolde: number | null = null;
   if (body.solde !== undefined) {
     const solde = Number(body.solde);
     if (!Number.isFinite(solde) || Math.abs(solde) > MAX_ABS_SOLDE) {
       return NextResponse.json({ error: 'solde invalide' }, { status: 422 });
     }
-    updates.solde = solde;
+    requestedSolde = roundToCents(solde);
+  }
+  const soldeReason = asTrimmedString(body.solde_reason);
+  if (soldeReason.length > MAX_REASON_LENGTH) {
+    return NextResponse.json({ error: `Motif limité à ${MAX_REASON_LENGTH} caractères` }, { status: 422 });
   }
 
-  if (Object.keys(updates).length === 0) {
+  if (Object.keys(textUpdates).length === 0 && requestedSolde === null) {
     return NextResponse.json({ error: 'Aucun champ à mettre à jour' }, { status: 400 });
   }
 
-  const admin = createAdminClient();
-
-  // Récupérer la fiche pour connaître le user_id lié
+  // Récupérer la fiche (état avant modification, pour le journal) et le user_id lié
   const { data: existing, error: fetchErr } = await admin
     .from('coproprietaires')
-    .select('user_id, nom, prenom, raison_sociale')
+    .select('user_id, copropriete_id, solde, nom, prenom, raison_sociale, telephone, email, adresse, complement_adresse, code_postal, ville')
     .eq('id', coproprietaireId)
     .single();
   if (fetchErr) return NextResponse.json({ error: fetchErr.message }, { status: 500 });
+  const previous = existing as Record<string, unknown>;
+  const coproprieteId = (existing?.copropriete_id as string | null) ?? null;
+
+  const previousSolde = roundToCents(Number(existing?.solde ?? 0));
+  const newSolde = requestedSolde !== null && requestedSolde !== previousSolde ? requestedSolde : null;
+  if (newSolde !== null && !soldeReason) {
+    return NextResponse.json({ error: 'Un motif est requis pour corriger le solde' }, { status: 422 });
+  }
+  const hasTextUpdates = Object.keys(textUpdates).length > 0;
+  if (!hasTextUpdates && newSolde === null) return NextResponse.json({ success: true });
+
+  // Le solde ne s'écrit jamais directement : la RPC ajoute la ligne d'historique dans la même transaction.
+  if (newSolde !== null) {
+    const { error: balanceError } = await setCoproprietaireBalanceManually(admin, {
+      coproprietaireId,
+      newBalance: newSolde,
+      reason: soldeReason,
+      label: 'Correction du solde par le support',
+      metadata: { origin: 'admin_support' },
+      createdBy: requester.id,
+    });
+    if (balanceError) return NextResponse.json({ error: balanceError.message }, { status: 500 });
+  }
 
   // Mise à jour de la fiche coproprietaire
-  const { error } = await admin
-    .from('coproprietaires')
-    .update(updates)
-    .eq('id', coproprietaireId);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  const { error } = hasTextUpdates
+    ? await admin.from('coproprietaires').update(textUpdates).eq('id', coproprietaireId)
+    : { error: null };
+  if (error && newSolde === null) return NextResponse.json({ error: error.message }, { status: 500 });
 
   // ── Synchronisation du compte utilisateur lié ─────────────
   const linkedUserId = existing?.user_id as string | null;
   const syncErrors: string[] = [];
-  if (linkedUserId) {
+  if (linkedUserId && !error) {
     // Email → auth.users.email
     if (textUpdates.email) {
       const { error: emailSyncError } = await admin.auth.admin.updateUserById(linkedUserId, {
@@ -128,17 +148,44 @@ export async function PATCH(request: NextRequest) {
     }
   }
 
+  // En cas d'échec de la fiche, seul le solde a été appliqué : le journal ne doit rien annoncer d'autre.
+  const updates: Record<string, unknown> = {
+    ...(error ? {} : textUpdates),
+    ...(newSolde !== null ? { solde: newSolde } : {}),
+  };
+  const updatedFields = Object.keys(updates);
   await logAdminAction({
     adminEmail: requester.email ?? '',
     eventType: 'admin_coproprietaire_updated',
     label: `Copropriétaire modifié — ${coproprietaireId}`,
+    severity: newSolde !== null ? 'warning' : 'info',
+    coproprieteId,
     metadata: {
       coproprietaireId,
       linkedUserId,
-      updatedFields: Object.keys(updates),
+      ...(linkedUserId ? { targetUserId: linkedUserId } : {}),
+      updatedFields,
+      before: Object.fromEntries(updatedFields.map((field) => [field, previous[field] ?? null])),
+      after: Object.fromEntries(updatedFields.map((field) => [field, updates[field]])),
+      ...(newSolde !== null ? { motif: soldeReason } : {}),
       ...(syncErrors.length > 0 ? { syncErrors } : {}),
     },
   });
+
+  if (newSolde !== null) {
+    try {
+      await revalidateCoproFinance(coproprieteId);
+    } catch (revalidationError) {
+      console.error('[admin/coproprietaires] solde corrigé, actualisation du cache impossible:', revalidationError);
+    }
+  }
+
+  if (error) {
+    return NextResponse.json(
+      { error: `Solde corrigé, mais la fiche n’a pas pu être mise à jour — ${error.message}` },
+      { status: 500 },
+    );
+  }
 
   if (syncErrors.length > 0) {
     return NextResponse.json(
@@ -152,10 +199,11 @@ export async function PATCH(request: NextRequest) {
 
 // ── POST : lier un copropriétaire à un compte utilisateur ─────
 export async function POST(request: NextRequest) {
-  const requester = await checkAdmin();
-  if (!requester) {
+  const context = await getRequestAdmin();
+  if (!context) {
     return NextResponse.json({ error: 'Non autorisé' }, { status: 403 });
   }
+  const { user: requester, admin } = context;
 
   const body = await readJsonObject(request);
   if (!body) {
@@ -172,11 +220,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'coproprietaireId et linkUserId requis' }, { status: 400 });
   }
 
-  const admin = createAdminClient();
-
   const { data: fiche, error: ficheError } = await admin
     .from('coproprietaires')
-    .select('id, user_id')
+    .select('id, user_id, copropriete_id')
     .eq('id', coproprietaireId)
     .maybeSingle();
   if (ficheError) return NextResponse.json({ error: ficheError.message }, { status: 500 });
@@ -201,9 +247,11 @@ export async function POST(request: NextRequest) {
     adminEmail: requester.email ?? '',
     eventType: 'admin_coproprietaire_updated',
     label: `Fiche copropriétaire liée au compte utilisateur ${linkUserId}`,
+    coproprieteId: (fiche.copropriete_id as string | null) ?? null,
     metadata: {
       coproprietaireId,
       linkedUserId: linkUserId,
+      targetUserId: linkUserId,
     },
   });
 

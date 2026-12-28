@@ -122,12 +122,12 @@ async function sendSignupConfirmation(
   return tracked.ok ? { ok: true } : { ok: false, error: tracked.errorMessage ?? 'Erreur envoi' };
 }
 
-async function logConfirmationSent(requester: Requester, normalizedEmail: string) {
+async function logConfirmationSent(requester: Requester, normalizedEmail: string, targetUserId?: string) {
   await logAdminAction({
     adminEmail: requester.email ?? '',
     eventType: 'admin_resend_confirmation',
     label: `Email de confirmation renvoyé via Resend — ${normalizedEmail}`,
-    metadata: { targetEmail: normalizedEmail },
+    metadata: { targetEmail: normalizedEmail, ...(targetUserId ? { targetUserId } : {}) },
   });
 }
 
@@ -136,14 +136,15 @@ export async function resendConfirmation({ admin, requester, email }: ActionCont
   const normalizedEmail = email.trim().toLowerCase();
 
   // generateLink créerait un compte pour une adresse inconnue : on refuse.
-  if (!await findAdminAuthUserByEmail(admin, normalizedEmail)) {
+  const target = await findAdminAuthUserByEmail(admin, normalizedEmail);
+  if (!target) {
     return fail('Aucun compte pour cet e-mail', 404);
   }
 
   const sent = await sendSignupConfirmation(admin, normalizedEmail);
   if (!sent.ok) return fail(sent.error, 500);
 
-  await logConfirmationSent(requester, normalizedEmail);
+  await logConfirmationSent(requester, normalizedEmail, target.id);
   return NextResponse.json({ success: true });
 }
 
@@ -176,7 +177,7 @@ export async function bulkResendConfirmation(admin: AdminClient, requester: Requ
     }
 
     sent += 1;
-    await logConfirmationSent(requester, email);
+    await logConfirmationSent(requester, email, userId);
   }
 
   return NextResponse.json({ success: true, sent, skipped, failures });
@@ -223,11 +224,13 @@ export async function resetPassword({ admin, requester, email }: ActionContext) 
     return fail(tracked.errorMessage ?? 'Erreur envoi', 500);
   }
 
+  // Rattachement du journal au compte visé : sans incidence sur l'envoi si la recherche échoue.
+  const target = await findAdminAuthUserByEmail(admin, normalizedEmail).catch(() => null);
   await logAdminAction({
     adminEmail: requester.email ?? '',
     eventType: 'admin_reset_password',
     label: `Email de réinitialisation de mot de passe envoyé — ${normalizedEmail}`,
-    metadata: { targetEmail: normalizedEmail },
+    metadata: { targetEmail: normalizedEmail, ...(target ? { targetUserId: target.id } : {}) },
   });
   return NextResponse.json({ success: true });
 }

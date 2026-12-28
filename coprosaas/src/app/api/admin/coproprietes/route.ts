@@ -7,26 +7,17 @@
 //   → modifier les informations générales d’une copropriété
 // ============================================================
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@/lib/supabase/server';
-import { createAdminClient } from '@/lib/supabase/admin';
-import { isAdminUser } from '@/lib/admin-config';
+import { getRequestAdmin } from '@/lib/admin-request';
 import { findAdminAuthUserByEmail } from '@/lib/admin-auth-users';
 import { logAdminAction } from '@/lib/user-event-log';
 import { asTrimmedString, isUuid, readJsonObject } from '@/lib/api-body';
 
-async function checkAdmin() {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return null;
-  const admin = createAdminClient();
-  return (await isAdminUser(user.id, admin)) ? user : null;
-}
-
 export async function POST(request: NextRequest) {
-  const requester = await checkAdmin();
-  if (!requester) {
+  const context = await getRequestAdmin();
+  if (!context) {
     return NextResponse.json({ error: 'Non autorisé' }, { status: 403 });
   }
+  const { user: requester, admin } = context;
 
   const body = await readJsonObject(request);
   if (!body) {
@@ -39,8 +30,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'coproId requis' }, { status: 400 });
   }
 
-  const admin = createAdminClient();
-
   if (action === 'reassign_syndic') {
     const newEmail = asTrimmedString(body.newEmail);
     if (!newEmail) {
@@ -51,6 +40,15 @@ export async function POST(request: NextRequest) {
     if (!target) {
       return NextResponse.json({ error: `Aucun compte trouvé pour ${newEmail}` }, { status: 404 });
     }
+
+    const { data: current, error: currentErr } = await admin
+      .from('coproprietes')
+      .select('syndic_id')
+      .eq('id', coproId)
+      .maybeSingle();
+    if (currentErr) return NextResponse.json({ error: currentErr.message }, { status: 500 });
+    if (!current) return NextResponse.json({ error: 'Copropriété introuvable' }, { status: 404 });
+    const previousSyndicId = (current.syndic_id as string | null) ?? null;
 
     const { data: reassigned, error: updErr } = await admin
       .from('coproprietes')
@@ -65,7 +63,16 @@ export async function POST(request: NextRequest) {
       eventType: 'admin_syndic_reassigned',
       label: `Syndic réassigné — ${coproId}`,
       severity: 'warning',
-      metadata: { coproId, newSyndicId: target.id, newSyndicEmail: newEmail.toLowerCase() },
+      coproprieteId: coproId,
+      metadata: {
+        coproId,
+        targetUserId: target.id,
+        previousSyndicId,
+        newSyndicId: target.id,
+        newSyndicEmail: newEmail.toLowerCase(),
+        before: { syndic_id: previousSyndicId },
+        after: { syndic_id: target.id },
+      },
     });
     return NextResponse.json({ success: true, newSyndicId: target.id });
   }
@@ -75,10 +82,11 @@ export async function POST(request: NextRequest) {
 
 // ── PATCH : modifier les infos d’une copropriété ───────────────────────
 export async function PATCH(request: NextRequest) {
-  const requester = await checkAdmin();
-  if (!requester) {
+  const context = await getRequestAdmin();
+  if (!context) {
     return NextResponse.json({ error: 'Non autorisé' }, { status: 403 });
   }
+  const { user: requester, admin } = context;
 
   const body = await readJsonObject(request);
   if (!body) {
@@ -110,15 +118,30 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ error: 'Aucun champ à mettre à jour' }, { status: 400 });
   }
 
-  const admin = createAdminClient();
+  const fields = Object.keys(updates);
+  const { data: before, error: beforeError } = await admin
+    .from('coproprietes')
+    .select(fields.join(','))
+    .eq('id', coproId)
+    .maybeSingle();
+  if (beforeError) return NextResponse.json({ error: beforeError.message }, { status: 500 });
+  if (!before) return NextResponse.json({ error: 'Copropriété introuvable' }, { status: 404 });
+
   const { error } = await admin.from('coproprietes').update(updates).eq('id', coproId);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
+  const previous = before as unknown as Record<string, unknown>;
   await logAdminAction({
     adminEmail: requester.email ?? '',
     eventType: 'admin_copro_updated',
     label: `Copropriété modifiée — ${coproId}`,
-    metadata: { coproId, updatedFields: Object.keys(updates) },
+    coproprieteId: coproId,
+    metadata: {
+      coproId,
+      updatedFields: fields,
+      before: Object.fromEntries(fields.map((field) => [field, previous[field] ?? null])),
+      after: Object.fromEntries(fields.map((field) => [field, updates[field]])),
+    },
   });
   return NextResponse.json({ success: true });
 }

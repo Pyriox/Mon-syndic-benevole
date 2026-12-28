@@ -3,7 +3,7 @@
 // Composant : lier une fiche copropriétaire à un compte utilisateur via user_id
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Loader2, Link2 } from 'lucide-react';
+import { Link2 } from 'lucide-react';
 import { AdminConfirmDialog } from './AdminActionDialog';
 
 interface Props {

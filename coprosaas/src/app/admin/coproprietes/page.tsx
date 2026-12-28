@@ -4,10 +4,7 @@
 // Filtres, tri, pagination, score de santé et compteurs sont calculés en base
 // (RPC admin_copros_overview) : aucune table n'est chargée en entier.
 // ============================================================
-import { createAdminClient } from '@/lib/supabase/admin';
-import { redirect } from 'next/navigation';
 import Link from 'next/link';
-import { createClient } from '@/lib/supabase/server';
 import AdminCoproActions from '../AdminCoproActions';
 import AdminImpersonate from '../AdminImpersonate';
 import AdminStripeSyncButton from '../AdminStripeSyncButton';
@@ -22,7 +19,7 @@ import {
   Building2, DoorOpen, Users,
   ExternalLink,
 } from 'lucide-react';
-import { isAdminUser } from '@/lib/admin-config';
+import { requireAdminPage } from '@/lib/admin-page';
 import { fetchAdminCoprosOverview, type AdminCoproRow } from '@/lib/admin-overview';
 import { appendAdminFrom, buildAdminListHref } from '@/lib/admin-list-params';
 import { formatAdminCurrency, formatAdminDate } from '@/lib/admin-format';
@@ -59,9 +56,7 @@ export default async function AdminCopropietesPage({
     risk?: string;
   }>;
 }) {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user || !(await isAdminUser(user.id, supabase))) redirect('/dashboard');
+  const { admin } = await requireAdminPage();
 
   const resolvedParams = await searchParams;
   const { plan: planFilter, q, page } = resolvedParams;
@@ -78,7 +73,6 @@ export default async function AdminCopropietesPage({
   const currentPage = Math.max(1, Number(page) || 1);
   const PAGE_SIZE = 20;
 
-  const admin = createAdminClient();
   const overviewParams = { ...filters, limit: PAGE_SIZE };
 
   const firstPage = await fetchAdminCoprosOverview(admin, { ...overviewParams, offset: (currentPage - 1) * PAGE_SIZE });
@@ -393,7 +387,7 @@ export default async function AdminCopropietesPage({
                             {typeof c.syndic_email === 'string' && c.syndic_email.length > 0 && (!c.syndic_id || !adminUserIds.has(c.syndic_id)) && (
                               <AdminImpersonate email={c.syndic_email} iconOnly />
                             )}
-                            <AdminCoproActions coproId={c.id} coproNom={c.nom} isOrphaned={!c.syndic_id} adresse={c.adresse} codePostal={c.code_postal} ville={c.ville} nombreLots={c.nombre_lots} contextHref={currentListHref} />
+                            <AdminCoproActions coproId={c.id} coproNom={c.nom} isOrphaned={!c.syndic_id} adresse={c.adresse} codePostal={c.code_postal} ville={c.ville} nombreLots={c.nombre_lots} />
                           </div>
                           {(c.stripe_subscription_id || c.stripe_customer_id) && (
                             <AdminStripeSyncButton coproId={c.id} coproNom={c.nom} />
