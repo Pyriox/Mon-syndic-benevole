@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Suspense } from 'react';
 import type { ElementType } from 'react';
-import { BarChart3, LayoutDashboard, Users, Building2, LifeBuoy, Mail, CreditCard } from 'lucide-react';
+import { BarChart3, LayoutDashboard, Users, Building2, LifeBuoy, Mail, CreditCard, ScrollText } from 'lucide-react';
 
 type NavItem = { href: string; label: string; icon: ElementType; soon?: boolean };
 
@@ -16,6 +16,7 @@ const NAV: NavItem[] = [
   { href: '/admin/abonnements',   label: 'Abonnements',    icon: CreditCard },
   { href: '/admin/emails',        label: 'Emails',         icon: Mail },
   { href: '/admin/support',       label: 'Support',        icon: LifeBuoy },
+  { href: '/admin/journal',       label: 'Journal',        icon: ScrollText },
 ];
 
 function AdminSidebarInner({ badges = {} }: { badges?: Record<string, number> }) {

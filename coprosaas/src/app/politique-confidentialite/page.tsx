@@ -25,7 +25,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 }
 
 export default function PolitiqueConfidentialitePage() {
-  const lastUpdate = new Date("2026-12-11").toLocaleDateString("fr-FR", {
+  const lastUpdate = new Date("2026-12-28").toLocaleDateString("fr-FR", {
     day: "numeric",
     month: "long",
     year: "numeric",
@@ -168,8 +168,9 @@ export default function PolitiqueConfidentialitePage() {
             <li>
               <strong className="text-gray-300">Suppression du compte à votre demande :</strong> immédiate depuis
               votre profil. Vos journaux d{"'"}activité, vos tickets de support et l{"'"}historique de vos e-mails sont
-              effacés, à l{"'"}exception des e-mails à valeur probante (voir ci-dessous) et des événements de
-              facturation, conservés sous forme pseudonymisée.
+              effacés, à l{"'"}exception des e-mails à valeur probante (voir ci-dessous), des événements de
+              facturation, conservés sous forme pseudonymisée, et, pour un compte administrateur, du journal
+              d{"'"}audit de ses actions d{"'"}administration.
             </li>
             <li>
               <strong className="text-gray-300">Données de facturation :</strong> 10 ans à compter de la

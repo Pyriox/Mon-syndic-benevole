@@ -36,7 +36,7 @@ function makeAdmin(failingTable?: string) {
 }
 
 describe('eraseUserPersonalData', () => {
-  it('supprime journaux, e-mails non probants et tickets, et pseudonymise la facturation', async () => {
+  it('supprime journaux (hors actions admin), e-mails non probants et tickets, et pseudonymise la facturation', async () => {
     const { admin, calls } = makeAdmin();
 
     const result = await eraseUserPersonalData(admin, {
@@ -53,6 +53,12 @@ describe('eraseUserPersonalData', () => {
     );
 
     const placeholder = anonymizedEmailFor('user-1');
+    const eventDeletes = calls.filter((c) => c.table === 'user_events' && c.ops.some(([op]) => op === 'delete'));
+    expect(eventDeletes).toHaveLength(2);
+    for (const call of eventDeletes) {
+      expect(call.ops).toContainEqual(['not', ['event_type', 'like', 'admin\\_%']]);
+    }
+
     const anonymize = calls.find((c) => c.ops.some(([op]) => op === 'update'));
     expect(anonymize?.ops).toContainEqual(['update', [{ user_email: placeholder, user_id: null }]]);
     expect(anonymize?.ops).toContainEqual(['in', ['event_type', [...RETAINED_BILLING_EVENT_TYPES]]]);

@@ -10,9 +10,12 @@ export type AdminUserEvent = {
   created_at: string;
   metadata?: Record<string, unknown> | null;
   coproprieteContext?: { id: string; nom: string } | null;
+  /** Auteur et compte visé, affichés par le journal d'audit global. */
+  actor?: string;
+  userContext?: { id: string; email: string } | null;
 };
 
-const EVENT_META: Record<string, { icon: string; label: string; color: string }> = {
+export const EVENT_META: Record<string, { icon: string; label: string; color: string }> = {
   account_confirmed: { icon: '✓', label: 'Compte vérifié', color: 'text-green-600 bg-green-50 border-green-200' },
   user_registered: { icon: '🆕', label: 'Inscription', color: 'text-blue-700 bg-blue-50 border-blue-200' },
   login_success: { icon: '→', label: 'Connexion', color: 'text-gray-600 bg-gray-50 border-gray-200' },
@@ -69,6 +72,13 @@ const EVENT_META: Record<string, { icon: string; label: string; color: string }>
   admin_role_changed: { icon: '⇄', label: 'Rôle modifié (admin)', color: 'text-orange-700 bg-orange-50 border-orange-200' },
   admin_document_deleted: { icon: '🗑', label: 'Fichier supprimé du Storage (admin)', color: 'text-rose-700 bg-rose-50 border-rose-200' },
   admin_stripe_sync: { icon: '↻', label: 'Synchronisation Stripe (admin)', color: 'text-blue-700 bg-blue-50 border-blue-200' },
+  admin_support_reply: { icon: '✉', label: 'Réponse support', color: 'text-indigo-700 bg-indigo-50 border-indigo-200' },
+  admin_support_status_changed: { icon: '⇄', label: 'Statut de ticket modifié', color: 'text-indigo-700 bg-indigo-50 border-indigo-200' },
+  admin_support_assigned: { icon: '👤', label: 'Ticket assigné', color: 'text-indigo-700 bg-indigo-50 border-indigo-200' },
+  admin_support_note_added: { icon: '✎', label: 'Note interne ajoutée', color: 'text-indigo-700 bg-indigo-50 border-indigo-200' },
+  admin_email_retry: { icon: '↻', label: 'Relance d’e-mail', color: 'text-sky-700 bg-sky-50 border-sky-200' },
+  admin_email_sync: { icon: '↻', label: 'Synchronisation Resend', color: 'text-sky-700 bg-sky-50 border-sky-200' },
+  admin_export: { icon: '⇩', label: 'Export CSV', color: 'text-slate-700 bg-slate-50 border-slate-200' },
   onboarding_copro_reminder_j2_sent: { icon: '✉', label: 'Email relance J+2', color: 'text-sky-600 bg-sky-50 border-sky-200' },
   onboarding_copro_reminder_j7_sent: { icon: '✉', label: 'Email relance J+7', color: 'text-amber-600 bg-amber-50 border-amber-200' },
   onboarding_copro_reminder_j14_sent: { icon: '✉', label: 'Email preuve sociale J+14', color: 'text-teal-600 bg-teal-50 border-teal-200' },
@@ -210,6 +220,15 @@ export default function AdminUserEventTimeline({
                   <span className={`inline-flex items-center gap-1 text-xs font-medium border rounded px-1.5 py-0.5 ${meta?.color ?? 'text-gray-600 bg-gray-50 border-gray-200'}`}>
                     {meta?.icon ?? '·'} {meta?.label ?? event.event_type}
                   </span>
+                  {event.actor && <span className="ml-1.5 text-[11px] font-medium text-gray-700">{event.actor}</span>}
+                  {event.userContext && (
+                    <Link
+                      href={`/admin/utilisateurs/${event.userContext.id}`}
+                      className="ml-1.5 inline-flex items-center gap-0.5 text-[10px] text-indigo-500 hover:text-indigo-700 hover:underline"
+                    >
+                      👤 {event.userContext.email}
+                    </Link>
+                  )}
                   {event.coproprieteContext && (
                     <Link
                       href={`/admin/coproprietes/${event.coproprieteContext.id}`}

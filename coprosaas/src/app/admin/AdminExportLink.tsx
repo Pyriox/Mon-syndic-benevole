@@ -3,7 +3,7 @@ export default function AdminExportLink({
   resource,
   params = {},
 }: {
-  resource: 'users' | 'coproprietes' | 'emails' | 'analytics';
+  resource: 'users' | 'coproprietes' | 'emails' | 'analytics' | 'audit';
   params?: Record<string, string | undefined>;
 }) {
   const query = new URLSearchParams(

@@ -50,6 +50,7 @@ export async function eraseUserPersonalData(
   };
 
   // 1. Journal d'activité : suppression, sauf événements de facturation (pseudonymisés)
+  // et actions d'administration (piste d'audit, purgée à 24 mois).
   const eventFilters: Array<[string, string]> = [['user_id', userId]];
   if (normalizedEmail) eventFilters.push(['user_email', normalizedEmail]);
 
@@ -58,7 +59,8 @@ export async function eraseUserPersonalData(
       .from('user_events')
       .delete()
       .eq(column, value)
-      .not('event_type', 'in', billingList);
+      .not('event_type', 'in', billingList)
+      .not('event_type', 'like', 'admin\\_%');
     track(`user_events.delete(${column})`, delError);
 
     const { error: anonError } = await admin
