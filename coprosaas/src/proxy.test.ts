@@ -80,6 +80,20 @@ describe('proxy auth flow', () => {
     expect(response.headers.get('location')).toBe('https://example.com/dashboard');
   });
 
+  it('n’ouvre que l’écran de réactivation à un compte en attente de suppression', async () => {
+    getClaimsMock.mockResolvedValue({
+      data: { claims: { sub: 'user-3', app_metadata: { pending_deletion: { scheduled_for: '2027-01-27T00:00:00Z' } } } },
+      error: null,
+    });
+    const { proxy } = await import('./proxy');
+
+    const blocked = await proxy(buildRequest('https://example.com/dashboard') as never);
+    expect(blocked.headers.get('location')).toBe('https://example.com/compte-suppression');
+
+    const screen = await proxy(buildRequest('https://example.com/compte-suppression') as never);
+    expect(screen.headers.get('location')).toBeNull();
+  });
+
   it('laisse /dashboard accessible quand le JWT est valide', async () => {
     getSessionMock.mockResolvedValue({ data: { session: null } });
     getClaimsMock.mockResolvedValue({

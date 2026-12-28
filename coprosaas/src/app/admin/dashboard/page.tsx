@@ -135,8 +135,9 @@ export default async function AdminDashboardPage() {
   const nbChargesSpecialesActives = countActiveAddonCopros(coproAddons ?? []);
 
   const churnedCount = coproStats?.churned ?? 0;
-  const hadStripeCount = coproStats?.had_stripe ?? 0;
-  const churnRate = hadStripeCount > 0 ? Math.round((churnedCount / hadStripeCount) * 100) : 0;
+  // Abonnements réellement souscrits : un client Stripe seul n'en est pas un (créé dès l'ouverture du paiement).
+  const subscribedCount = nbActifs + nbPasseDu + churnedCount;
+  const churnRate = subscribedCount > 0 ? Math.round((churnedCount / subscribedCount) * 100) : 0;
 
   const upcomingRenewalCount = coproStats?.upcoming_renewals ?? 0;
   const upcomingRenewalNames = coproStats?.upcoming_renewal_names ?? [];
@@ -275,13 +276,13 @@ export default async function AdminDashboardPage() {
         </div>
         <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-3">Revenus &amp; abonnements</p>
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <AdminStatCard label="ARR total" value={showOrDash(!!coproStats, formatAdminCurrency(arr))} sub={`Abonnements + options · Conv. ${conversionPct} % · ${nbActifs} abonnés actifs${nbChargesSpecialesActives > 0 ? ` · ${nbChargesSpecialesActives} option${nbChargesSpecialesActives > 1 ? 's' : ''}` : ''}`} icon={Banknote} color="bg-emerald-100 text-emerald-600" />
+          <AdminStatCard label="ARR total" value={showOrDash(!!coproStats, formatAdminCurrency(arr))} sub={`Abonnements + options · ${nbActifs} abonnés actifs${nbChargesSpecialesActives > 0 ? ` · ${nbChargesSpecialesActives} option${nbChargesSpecialesActives > 1 ? 's' : ''}` : ''}`} icon={Banknote} color="bg-emerald-100 text-emerald-600" />
           <AdminStatCard label="Cash encaissé (mois)" value={formatAdminCurrency(cashCeMois)} sub={`${today.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' })} · toutes factures Stripe`} icon={Receipt} color="bg-blue-100 text-blue-600" />
           <AdminStatCard label="Cash encaissé (année)" value={formatAdminCurrency(cashTotalAnnee)} sub={`Abonnements + options · dont ${formatAdminCurrency(cashNewSubsAnnee)} 1ers paiements · ${formatAdminCurrency(cashRenouvellements)} renouv.`} icon={BarChart3} color="bg-violet-100 text-violet-600" />
           <AdminStatCard label="Renouvellements (année)" value={nbRenouvellements} sub={`${formatAdminCurrency(cashRenouvellements)} encaissés · hors 1er paiement après essai`} icon={TrendingUp} color="bg-teal-100 text-teal-600" />
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 mt-4">
-          <div className="sm:col-span-2 lg:col-span-2 bg-white rounded-xl border border-gray-200 shadow-sm p-5 flex items-start gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-4">
+          <div className="sm:col-span-2 lg:col-span-4 bg-white rounded-xl border border-gray-200 shadow-sm p-5 flex items-start gap-4">
             <div className="p-3 rounded-xl bg-blue-100 text-blue-600 shrink-0"><CreditCard size={18} /></div>
             <div className="flex-1">
               <p className="text-xs text-gray-500 font-medium uppercase tracking-wide">Abonnements & options actives</p>
@@ -301,7 +302,8 @@ export default async function AdminDashboardPage() {
           </div>
           <AdminStatCard label="Essais actifs" value={showOrDash(!!coproStats, nbEssai)} icon={Zap} color="bg-amber-100 text-amber-600" />
           <AdminStatCard label="Impayés" value={showOrDash(!!coproStats, nbPasseDu)} sub={nbPasseDu > 0 ? 'Action requise' : 'Aucun impayé'} icon={XCircle} color={nbPasseDu > 0 ? 'bg-red-100 text-red-600' : 'bg-gray-100 text-gray-400'} danger={nbPasseDu > 0} />
-          <AdminStatCard label="Taux de résiliation" value={showOrDash(!!coproStats, `${churnRate} %`)} sub={`${churnedCount} résiliés / ${hadStripeCount} ayant eu un abonnement`} icon={TrendingDown} color={churnRate > 20 ? 'bg-red-100 text-red-600' : 'bg-gray-100 text-gray-500'} danger={churnRate > 20} />
+          <AdminStatCard label="Taux d’abonnement" value={showOrDash(!!coproStats, `${conversionPct} %`)} sub={`${nbActifs} abonnées / ${coproStats?.real_total ?? 0} copropriétés`} icon={TrendingUp} color="bg-emerald-100 text-emerald-600" />
+          <AdminStatCard label="Taux de résiliation" value={showOrDash(!!coproStats, `${churnRate} %`)} sub={`${churnedCount} résiliés / ${subscribedCount} abonnements souscrits`} icon={TrendingDown} color={churnRate > 20 ? 'bg-red-100 text-red-600' : 'bg-gray-100 text-gray-500'} danger={churnRate > 20} />
         </div>
       </section>
 

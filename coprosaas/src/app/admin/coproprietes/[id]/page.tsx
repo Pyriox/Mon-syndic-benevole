@@ -18,6 +18,7 @@ import AdminUserEventTimeline from '../../AdminUserEventTimeline';
 import { resolveAdminBackHref, buildAdminPath } from '@/lib/admin-list-params';
 import { formatAdminDate, formatAdminDateTime } from '@/lib/admin-format';
 import { buildAdminCoproFinancialView, getAdminBalanceSourceLabel } from '@/lib/admin-copro-finance';
+import { orphanDeletionDate } from '@/lib/orphan-retention';
 import { PlanBadge } from '../../AdminBadges';
 
 export default async function AdminCoproDetail({
@@ -168,6 +169,19 @@ export default async function AdminCoproDetail({
     })),
   );
 
+  // Requête à part : la page reste utilisable tant que la migration des colonnes n'est pas appliquée.
+  const { data: orphan } = await admin
+    .from('coproprietes')
+    .select('syndic_id, orphan_notified_at, orphan_reminded_at')
+    .eq('id', id)
+    .maybeSingle();
+  const orphanDeletionLabel = orphan && !orphan.syndic_id && orphan.orphan_notified_at
+    ? formatAdminDate(orphanDeletionDate(
+        new Date(orphan.orphan_notified_at),
+        orphan.orphan_reminded_at ? new Date(orphan.orphan_reminded_at) : null,
+      ).toISOString())
+    : null;
+
   const financeView = buildAdminCoproFinancialView({
     coproprietaires: cps,
     unpaidLines,
@@ -208,6 +222,13 @@ export default async function AdminCoproDetail({
       {failedSources.length > 0 && (
         <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
           Données indisponibles : {failedSources.join(', ')}. Les sections concernées peuvent apparaître vides ; rechargez la page.
+        </div>
+      )}
+
+      {orphanDeletionLabel && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          Sans syndic : copropriétaires prévenus, suppression prévue le <strong>{orphanDeletionLabel}</strong>. Réassigner le
+          syndic annule la suppression. Vérifiez d’abord que le demandeur a bien été désigné en assemblée générale.
         </div>
       )}
 

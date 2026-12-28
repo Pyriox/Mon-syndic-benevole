@@ -13,6 +13,7 @@ import Button from '@/components/ui/Button';
 import Input from '@/components/ui/Input';
 import Modal from '@/components/ui/Modal';
 import { PASSWORD_HINT, PASSWORD_MIN_LENGTH, getPasswordPolicyError } from '@/lib/password-policy';
+import { ACCOUNT_DELETION_GRACE_DAYS } from '@/lib/pending-deletion';
 import { Pencil, Home, Mail, Lock, Check, X, Trash2, AlertTriangle, CheckCircle2 } from 'lucide-react';
 
 /** Normalise un numéro de téléphone français au format XX XX XX XX XX */
@@ -775,7 +776,7 @@ export function DeleteAccountSection() {
       return;
     }
     setDeleted(true);
-    setTimeout(() => router.push('/login'), 1500);
+    setTimeout(() => router.push('/login'), 2500);
   };
 
   return (
@@ -795,8 +796,8 @@ export function DeleteAccountSection() {
               <CheckCircle2 size={32} className="text-green-600" />
             </div>
             <div>
-              <p className="font-semibold text-gray-900">Compte supprimé</p>
-              <p className="text-sm text-gray-500 mt-1">Déconnexion en cours…</p>
+              <p className="font-semibold text-gray-900">Compte désactivé</p>
+              <p className="text-sm text-gray-500 mt-1">Un e-mail vous confirme la date de suppression définitive. Déconnexion en cours…</p>
             </div>
           </div>
         ) : (
@@ -804,9 +805,9 @@ export function DeleteAccountSection() {
           <div className="flex gap-3 p-4 bg-red-50 border border-red-200 rounded-xl">
             <AlertTriangle size={20} className="text-red-500 shrink-0 mt-0.5" />
             <div className="text-sm">
-              <p className="font-semibold text-red-800 mb-1">Action irréversible — conformité RGPD</p>
+              <p className="font-semibold text-red-800 mb-1">Suppression définitive après {ACCOUNT_DELETION_GRACE_DAYS} jours</p>
               <p className="text-red-700">
-                Votre compte sera supprimé. Vos copropriétés seront conservées mais n&apos;auront plus de syndic attribué jusqu&apos;à la désignation d&apos;un nouveau syndic. Votre fiche dans les copropriétés où vous êtes membre sera détachée.
+                Votre compte est désactivé tout de suite et les abonnements de vos copropriétés ne seront pas renouvelés. Pendant {ACCOUNT_DELETION_GRACE_DAYS} jours, reconnectez-vous pour le réactiver. Ensuite, il est supprimé définitivement et votre fiche de membre est détachée. Une copropriété restée sans syndic est supprimée 90 jours après que ses copropriétaires ont été prévenus.
               </p>
             </div>
           </div>
@@ -842,7 +843,7 @@ export function DeleteAccountSection() {
               onClick={handleDelete}
               disabled={confirmText !== CONFIRM_TEXT || password.trim().length === 0}
             >
-              <Trash2 size={14} /> Supprimer définitivement
+              <Trash2 size={14} /> Supprimer mon compte
             </Button>
             <Button type="button" variant="secondary" onClick={() => setIsOpen(false)}>
               Annuler
@@ -883,10 +884,10 @@ export function EmailPreferencesToggle({ initialValue }: { initialValue: boolean
   return (
     <div className="flex items-start justify-between gap-4">
       <div>
-        <p className="text-sm font-medium text-gray-900">E-mails de suivi et de rétention</p>
+        <p className="text-sm font-medium text-gray-900">E-mails de conseils et d&apos;offres</p>
         <p className="text-xs text-gray-500 mt-0.5 leading-relaxed">
-          Relances d&apos;onboarding, rappels d&apos;abonnement, sondages, offres de réactivation.
-          Les e-mails liés à votre compte (factures, confirmations, alertes) ne sont pas concernés.
+          Des conseils pour bien démarrer, des rappels sur votre abonnement, des enquêtes et des offres.
+          Les e-mails importants (factures, confirmations, alertes) vous sont toujours envoyés.
         </p>
       </div>
       <div className="flex items-center gap-2 shrink-0 mt-0.5">
@@ -899,7 +900,7 @@ export function EmailPreferencesToggle({ initialValue }: { initialValue: boolean
           onClick={toggle}
           disabled={saving}
           className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-1 disabled:opacity-50 ${checked ? 'bg-gray-200' : 'bg-blue-600'}`}
-          title={checked ? 'Réactiver les e-mails de suivi' : 'Se désabonner des e-mails de suivi'}
+          title={checked ? 'Recevoir à nouveau ces e-mails' : 'Ne plus recevoir ces e-mails'}
         >
           <span className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${checked ? 'translate-x-1' : 'translate-x-4'}`} />
         </button>

@@ -5,6 +5,7 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
 import { isAdminUser } from '@/lib/admin-config';
+import { getPendingDeletion } from '@/lib/pending-deletion';
 
 export async function proxy(request: NextRequest) {
   let supabaseResponse = NextResponse.next({ request });
@@ -39,6 +40,9 @@ export async function proxy(request: NextRequest) {
 
   const pathname = request.nextUrl.pathname;
 
+  // Compte en attente de suppression : seul l'écran de réactivation reste accessible.
+  const pendingDeletion = user && getPendingDeletion(claimsData?.claims?.app_metadata);
+
   // Route /admin : reservee exclusivement a l'administrateur
   if (pathname.startsWith('/admin')) {
     if (!user) {
@@ -70,6 +74,12 @@ export async function proxy(request: NextRequest) {
   ];
 
   const isProtected = protectedRoutes.some((route) => pathname.startsWith(route));
+
+  if (pendingDeletion && (isProtected || pathname.startsWith('/admin'))) {
+    const url = request.nextUrl.clone();
+    url.pathname = '/compte-suppression';
+    return NextResponse.redirect(url);
+  }
 
   if (isProtected && !user) {
     // Redirige vers la page de connexion
@@ -110,6 +120,7 @@ export const config = {
     '/profil/:path*',
     '/abonnement/:path*',
     '/aide/:path*',
+    '/compte-suppression',
     '/admin/:path*',
     '/login',
     '/register',

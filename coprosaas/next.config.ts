@@ -29,6 +29,10 @@ const nextConfig: NextConfig = {
     // Inline le CSS critique + charge le reste en non-bloquant (nécessite critters)
     optimizeCss: true,
   },
+  // Les e-mails d'avertissement déjà envoyés pointent vers /auth/login.
+  async redirects() {
+    return [{ source: '/auth/login', destination: '/login', permanent: true }];
+  },
   // Cache HTTP pour les assets statiques Next.js
   async headers() {
     return [

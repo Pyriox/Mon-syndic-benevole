@@ -28,6 +28,8 @@ const TEMPLATE_LABELS: Record<string, string> = {
   support_client_reply_notification: 'Réponse client support',
   welcome: 'Bienvenue / confirmation',
   password_reset: 'Réinitialisation mot de passe',
+  account_deletion_scheduled: 'Suppression de compte programmée',
+  orphan_copro_notice: 'Copropriété sans syndic',
   appel_avis: 'Avis d’appel de fonds',
   appel_rappel: 'Rappel d’appel de fonds J-7',
   appel_rappel_j1: 'Relance d’appel de fonds J+1',

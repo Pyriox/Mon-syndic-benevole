@@ -161,16 +161,24 @@ export default function PolitiqueConfidentialitePage() {
               sauf obligation légale. Un e-mail d{"'"}avertissement est envoyé 30 jours avant la suppression.
             </li>
             <li>
+              <strong className="text-gray-300">Copropriété sans syndic</strong> (compte du syndic supprimé) : les
+              copropriétaires enregistrés sont prévenus par e-mail, puis à nouveau après 60 jours. Sans nouveau syndic,
+              les données de la copropriété sont supprimées 90 jours après le premier message, et au plus tôt 30 jours
+              après le rappel.
+            </li>
+            <li>
               <strong className="text-gray-300">Compte inactif sans abonnement :</strong> avertissement par e-mail
               après 120 jours, suppression après 180 jours d{"'"}inactivité. Les comptes dont l{"'"}adresse e-mail
               n{"'"}a jamais été confirmée sont supprimés après 14 jours.
             </li>
             <li>
-              <strong className="text-gray-300">Suppression du compte à votre demande :</strong> immédiate depuis
-              votre profil. Vos journaux d{"'"}activité, vos tickets de support et l{"'"}historique de vos e-mails sont
-              effacés, à l{"'"}exception des e-mails à valeur probante (voir ci-dessous), des événements de
-              facturation, conservés sous forme pseudonymisée, et, pour un compte administrateur, du journal
-              d{"'"}audit de ses actions d{"'"}administration.
+              <strong className="text-gray-300">Suppression du compte à votre demande :</strong> depuis votre profil,
+              le compte est désactivé immédiatement puis supprimé définitivement après 30 jours, délai pendant
+              lequel vous pouvez le réactiver en vous reconnectant. Une suppression immédiate peut être demandée
+              au support. À la suppression définitive, vos journaux d{"'"}activité, vos tickets de support et
+              l{"'"}historique de vos e-mails sont effacés, à l{"'"}exception des e-mails à valeur probante (voir
+              ci-dessous), des événements de facturation, conservés sous forme pseudonymisée, et, pour un compte
+              administrateur, du journal d{"'"}audit de ses actions d{"'"}administration.
             </li>
             <li>
               <strong className="text-gray-300">Données de facturation :</strong> 10 ans à compter de la

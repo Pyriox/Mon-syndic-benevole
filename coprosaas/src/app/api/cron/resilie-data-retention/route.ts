@@ -7,6 +7,7 @@
 // Une réactivation du plan remet resilie_at à NULL (trigger SQL) et sort
 // la copropriété du cycle.
 // Idempotence : coproprietes.resilie_deletion_warned_at.
+// Traite aussi les copropriétés sans syndic : voir lib/orphan-retention.
 // ============================================================
 import { NextRequest, NextResponse } from 'next/server';
 import { Resend } from 'resend';
@@ -21,6 +22,9 @@ import {
 } from '@/lib/emails/subscription';
 import { deleteCoproprieteData } from '@/lib/delete-copropriete-data';
 import { computeDeletionDate, deletionCutoffs, warningCutoff } from '@/lib/resilie-retention';
+import { processOrphanedCopros } from '@/lib/orphan-retention';
+
+export const maxDuration = 60;
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://www.mon-syndic-benevole.fr';
 const FROM = `Mon Syndic Bénévole <${process.env.EMAIL_FROM ?? 'noreply@mon-syndic-benevole.fr'}>`;
@@ -44,10 +48,12 @@ export async function GET(req: NextRequest) {
   const now = new Date();
 
   // ── 1. Avertissements (J+60) ────────────────────────────────────────────────
+  // Les copropriétés sans syndic suivent leur propre cycle (orphan-retention).
   const { data: toWarn, error: warnQueryError } = await admin
     .from('coproprietes')
     .select('id, nom, syndic_id, resilie_at')
     .eq('plan', 'resilie')
+    .not('syndic_id', 'is', null)
     .not('resilie_at', 'is', null)
     .is('resilie_deletion_warned_at', null)
     .lte('resilie_at', warningCutoff(now));
@@ -131,6 +137,7 @@ export async function GET(req: NextRequest) {
     .from('coproprietes')
     .select('id, nom, syndic_id, resilie_at')
     .eq('plan', 'resilie')
+    .not('syndic_id', 'is', null)
     .not('resilie_at', 'is', null)
     .not('resilie_deletion_warned_at', 'is', null)
     .lte('resilie_at', resilieBefore)
@@ -169,8 +176,24 @@ export async function GET(req: NextRequest) {
     });
   }
 
+  // ── 3. Copropriétés sans syndic ─────────────────────────────────────────────
+  const orphans = await processOrphanedCopros(admin, now);
+  if (orphans.error) console.error('[orphan-retention]', orphans.error);
+  if (orphans.notified || orphans.deleted || orphans.failed.length > 0) {
+    await pushAdminAlert({
+      title: `Sans syndic : ${orphans.notified} avertie(s), ${orphans.deleted} supprimée(s)`,
+      body: orphans.failed.length > 0
+        ? `Échec de suppression : ${orphans.failed.join(', ')}`
+        : 'Une demande de reprise peut arriver par e-mail : vérifiez la désignation avant de réassigner.',
+      href: '/admin/coproprietes?orphaned=1',
+      severity: orphans.failed.length > 0 ? 'danger' : 'info',
+      metadata: { ...orphans, date: now.toISOString().slice(0, 10) },
+    });
+  }
+
   return NextResponse.json({
     ok: true,
+    orphans,
     warnings_sent: warningsSent,
     warnings_without_recipient: warningsWithoutRecipient,
     deletions,

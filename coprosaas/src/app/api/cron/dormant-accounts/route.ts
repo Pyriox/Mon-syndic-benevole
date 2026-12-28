@@ -32,7 +32,8 @@ import { trackEmailDelivery } from '@/lib/email-delivery';
 import { pushAdminAlert } from '@/lib/notification-center';
 import { getCronAuthState } from '@/lib/cron-auth';
 import { formatDateFR } from '@/lib/emails/base';
-import { eraseUserPersonalData } from '@/lib/erase-user-data';
+import { deleteAccount } from '@/lib/delete-account';
+import { getPendingDeletion } from '@/lib/pending-deletion';
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://www.mon-syndic-benevole.fr';
 const resend = new Resend(process.env.RESEND_API_KEY);
@@ -72,6 +73,7 @@ export async function GET(req: NextRequest) {
     created_at: string;
     last_sign_in_at: string | null | undefined;
     user_metadata: Record<string, string> | null;
+    app_metadata?: Record<string, unknown>;
   }> = [];
 
   for (let page = 1; page <= 5; page++) {
@@ -106,18 +108,9 @@ export async function GET(req: NextRequest) {
 
   for (const u of unverifiedToDelete) {
     try {
-      // Nettoyer le profil créé par le trigger handle_new_user
-      await admin.from('profiles').delete().eq('id', u.id);
-
-      const erasure = await eraseUserPersonalData(admin, { userId: u.id, email: u.email, reason: 'unverified_account' });
-      if (!erasure.ok) {
-        console.error('[dormant-accounts] Effacement incomplet unverified', u.id, erasure.errors);
-        continue;
-      }
-
-      const { error: deleteAuthError } = await admin.auth.admin.deleteUser(u.id);
-      if (deleteAuthError) {
-        console.error('[dormant-accounts] Erreur suppression unverified', u.id, deleteAuthError.message);
+      const result = await deleteAccount(admin, { userId: u.id, email: u.email, reason: 'unverified_account' });
+      if (!result.ok) {
+        console.error('[dormant-accounts] Erreur suppression unverified', u.id, result.error);
         continue;
       }
       unverifiedDeleted++;
@@ -137,6 +130,8 @@ export async function GET(req: NextRequest) {
   const candidateAuthUsers = allAuthUsers.filter((u) => {
     if (!u.email || !u.email_confirmed_at) return false;
     if (adminIdSet.has(u.id)) return false;
+    // Suppression déjà demandée : elle suit son propre délai (cron admin-maintenance).
+    if (getPendingDeletion(u.app_metadata)) return false;
     const meta = u.user_metadata as Record<string, string> | null;
     if (meta?.role === 'copropriétaire') return false;
     // Pré-filtre sur last_sign_in_at : ne charger que ceux qui n'ont pas signé récemment
@@ -284,7 +279,7 @@ export async function GET(req: NextRequest) {
       prenom: c.prenom,
       deletionDate,
       inactiveDays: c.inactiveDays,
-      loginUrl: `${SITE_URL}/auth/login`,
+      loginUrl: `${SITE_URL}/login`,
     });
 
     const result = await resend.emails.send({ from: FROM, to: c.email, subject, html });
@@ -322,35 +317,15 @@ export async function GET(req: NextRequest) {
     .slice(0, MAX_DELETIONS_PER_RUN);
 
   let deletionsCount = 0;
+  const failedDeletions: string[] = [];
 
   for (const c of toDelete) {
     try {
-      // b. Détacher le syndic de ses copropriétés (conserve les données copro)
-      await admin
-        .from('coproprietes')
-        .update({ syndic_id: null })
-        .eq('syndic_id', c.userId);
-
-      // c. Détacher le user_id dans coproprietaires (fiche membre)
-      await admin
-        .from('coproprietaires')
-        .update({ user_id: null })
-        .eq('user_id', c.userId);
-
-      // d. Supprimer le profil
-      await admin.from('profiles').delete().eq('id', c.userId);
-
-      // e. Effacer journaux, e-mails et tickets liés (RGPD art. 17)
-      const erasure = await eraseUserPersonalData(admin, { userId: c.userId, email: c.email, reason: 'dormant_account' });
-      if (!erasure.ok) {
-        console.error('[dormant-accounts] Effacement incomplet pour', c.userId, erasure.errors);
-        continue;
-      }
-
-      // f. Supprimer le compte auth
-      const { error: deleteAuthError } = await admin.auth.admin.deleteUser(c.userId);
-      if (deleteAuthError) {
-        console.error('[dormant-accounts] Erreur suppression auth pour', c.userId, deleteAuthError.message);
+      // Résilie Stripe, supprime le compte, puis détache et efface : rien n'est détruit si la suppression échoue.
+      const result = await deleteAccount(admin, { userId: c.userId, email: c.email, reason: 'dormant_account' });
+      if (!result.ok) {
+        console.error('[dormant-accounts] Erreur suppression', c.userId, result.error);
+        failedDeletions.push(c.userId);
         continue;
       }
 
@@ -375,6 +350,17 @@ export async function GET(req: NextRequest) {
     });
   }
 
+  // Un échec se répète chaque semaine tant que sa cause n'est pas corrigée : le signaler.
+  if (failedDeletions.length > 0) {
+    await pushAdminAlert({
+      title: `${failedDeletions.length} suppression(s) de compte en échec`,
+      body: 'Des comptes inactifs n’ont pas pu être supprimés. Consultez les logs du cron.',
+      href: `/admin/utilisateurs/${failedDeletions[0]}`,
+      severity: 'warning',
+      metadata: { userIds: failedDeletions, date: isoDate(today) },
+    });
+  }
+
   // Avertir si des candidats n'ont pas été supprimés (pas encore averti = pas de warning event)
   const skippedDeletions = deleteCandidates.filter((c) => !alreadyWarnedSet.has(c.email));
   if (skippedDeletions.length > 0) {
@@ -389,7 +375,7 @@ export async function GET(req: NextRequest) {
         prenom: c.prenom,
         deletionDate,
         inactiveDays: c.inactiveDays,
-        loginUrl: `${SITE_URL}/auth/login`,
+        loginUrl: `${SITE_URL}/login`,
       });
       const result = await resend.emails.send({ from: FROM, to: c.email, subject, html });
       if (!result.error) {

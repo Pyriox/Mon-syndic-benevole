@@ -5,6 +5,8 @@ const RESERVED_EVENT_TYPES = new Set<string>([
   ...RETAINED_BILLING_EVENT_TYPES,
   'account_confirmed',
   'account_erased',
+  'account_deletion_requested',
+  'account_deletion_cancelled',
   'user_registered',
 ]);
 

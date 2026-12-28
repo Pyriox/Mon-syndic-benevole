@@ -23,7 +23,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 }
 
 export default function CguPage() {
-  const lastUpdate = new Date("2026-12-11").toLocaleDateString("fr-FR", {
+  const lastUpdate = new Date("2026-12-28").toLocaleDateString("fr-FR", {
     day: "numeric",
     month: "long",
     year: "numeric",
@@ -270,15 +270,17 @@ export default function CguPage() {
               <strong className="text-white">Données de compte syndic :</strong> nom, prénom, adresse e-mail,
               mot de passe chiffré (bcrypt), rôle — conservées pendant la durée de l{"'"}abonnement actif.
               Un compte sans abonnement actif est supprimé après 180 jours
-              d{"'"}inactivité (avertissement à 120 jours). Le compte peut être supprimé immédiatement
-              à la demande de l{"'"}utilisateur depuis son profil.
+              d{"'"}inactivité (avertissement à 120 jours). Sur demande de l{"'"}utilisateur depuis son profil,
+              le compte est désactivé immédiatement puis supprimé après 30 jours, réactivable pendant ce délai.
             </li>
             <li>
               <strong className="text-white">Données de copropriété :</strong> identité des copropriétaires,
               adresses e-mail, tantièmes, données financières (charges, appels de fonds, soldes) — conservées
               pendant la durée de l{"'"}abonnement et 90 jours après la résiliation (espace en lecture seule,
               permettant l{"'"}export des données ou la réactivation). Le syndic est prévenu par e-mail 30 jours
-              avant la suppression définitive, sauf obligation légale de conservation.
+              avant la suppression définitive, sauf obligation légale de conservation. Si la copropriété n{"'"}a plus
+              de syndic, les copropriétaires enregistrés sont prévenus par e-mail et les données sont supprimées 90
+              jours plus tard, sauf désignation d{"'"}un nouveau syndic.
             </li>
             <li>
               <strong className="text-white">Données de facturation :</strong> historique des transactions

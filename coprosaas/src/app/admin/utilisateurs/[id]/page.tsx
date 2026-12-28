@@ -1,6 +1,8 @@
 import Link from 'next/link';
 import { AlertTriangle, ArrowLeft, Building2, CheckCircle2, Clock, LifeBuoy, Mail, MapPin, Phone, ShieldAlert, User2 } from 'lucide-react';
 import { requireAdminPage } from '@/lib/admin-page';
+import { formatDateFR } from '@/lib/emails/base';
+import { getPendingDeletion } from '@/lib/pending-deletion';
 import { appendAdminFrom, buildAdminPath, resolveAdminBackHref } from '@/lib/admin-list-params';
 import { formatAdminDateTime } from '@/lib/admin-format';
 import AdminImpersonate from '../../AdminImpersonate';
@@ -15,7 +17,7 @@ import { PlanBadge, RoleBadge } from '../../AdminBadges';
 
 const EVENT_CATEGORY_MAP = {
   billing: ['trial_started', 'subscription_created', 'subscription_cancelled', 'trial_cancelled', 'subscription_cancel_scheduled', 'payment_succeeded', 'payment_failed', 'begin_checkout', 'checkout_session_expired', 'checkout_3ds_failed'],
-  account: ['account_confirmed', 'user_registered', 'password_reset_requested', 'password_reset_completed', 'login_success', 'login_failed', 'email_confirmation_resent', 'ticket_created'],
+  account: ['account_confirmed', 'user_registered', 'password_reset_requested', 'password_reset_completed', 'login_success', 'login_failed', 'email_confirmation_resent', 'ticket_created', 'account_deletion_requested', 'account_deletion_cancelled'],
   admin: ['admin_user_deleted', 'admin_resend_confirmation', 'admin_reset_password', 'admin_force_confirm', 'admin_invitation_cancelled', 'admin_role_revoked', 'admin_role_granted', 'admin_role_changed', 'admin_account_suspended', 'admin_account_unsuspended', 'admin_user_updated', 'admin_invitation_deleted', 'admin_syndic_reassigned', 'admin_copro_updated', 'admin_impersonation_link_created', 'admin_impersonation_opened', 'admin_impersonation_closed', 'admin_coproprietaire_updated', 'admin_appel_fonds_edit', 'admin_appel_fonds_cancel', 'admin_appel_fonds_delete'],
   copro: ['copropriete_created', 'copropriete_updated', 'coproprietaire_added', 'coproprietaire_updated', 'coproprietaire_deleted', 'lot_added', 'lot_updated', 'lot_deleted', 'document_added', 'document_updated', 'document_deleted', 'ag_created', 'ag_updated', 'ag_status_changed', 'ag_pv_envoye', 'appel_fonds_created', 'appel_fonds_deleted', 'appel_fonds_status_changed', 'paiement_confirme', 'paiement_annule', 'depense_created', 'depense_updated', 'depense_deleted', 'invitation_accepted'],
   reminders: ['onboarding_copro_reminder_j2_sent', 'onboarding_copro_reminder_j7_sent', 'onboarding_copro_reminder_j14_sent', 'onboarding_copro_reminder_j21_sent', 'onboarding_copro_reminder_j30_sent', 'checkout_abandon_j1_reminder_sent', 'checkout_abandon_j3_reminder_sent', 'churn_reactivation_j7_sent', 'churn_reactivation_j30_sent'],
@@ -178,6 +180,7 @@ export default async function AdminUtilisateurProfilePage({
     ?? (profileRes.data as { full_name: string | null } | null)?.full_name
     ?? null);
   const isSuspended = !!((profileRes.data as { suspended_at?: string | null } | null)?.suspended_at);
+  const pendingDeletion = getPendingDeletion(authUser.app_metadata);
 
   const TEMPLATE_LABELS: Record<string, string> = {
     confirmation: 'Confirmation de compte',
@@ -348,6 +351,11 @@ export default async function AdminUtilisateurProfilePage({
             </div>
             <div className="flex items-center gap-2 flex-wrap">
               <RoleBadge role={role} />
+              {pendingDeletion && (
+                <span className="rounded-full border border-red-200 bg-red-50 px-2 py-0.5 text-[11px] font-semibold text-red-700">
+                  Suppression prévue le {formatDateFR(pendingDeletion.scheduled_for)}
+                </span>
+              )}
             </div>
           </div>
 
