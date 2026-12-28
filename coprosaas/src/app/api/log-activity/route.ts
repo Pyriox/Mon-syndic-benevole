@@ -6,7 +6,8 @@
 // ============================================================
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
-import { createAdminClient } from '@/lib/supabase/admin';
+import { isReservedEventType, sanitizeClientMetadata } from '@/lib/client-events';
+import { insertUserEvent } from '@/lib/user-event-log';
 
 export async function POST(req: NextRequest) {
   try {
@@ -23,16 +24,17 @@ export async function POST(req: NextRequest) {
     };
 
     if (!body.eventType?.trim()) return NextResponse.json({ ok: false }, { status: 400 });
+    if (isReservedEventType(body.eventType)) return NextResponse.json({ ok: false }, { status: 403 });
 
-    const admin = createAdminClient();
-    await admin.from('user_events').insert({
-      user_id: user.id,
-      user_email: user.email.trim().toLowerCase(),
-      event_type: body.eventType.trim(),
-      label: (body.label ?? '').trim(),
+    await insertUserEvent({
+      userId: user.id,
+      email: user.email,
+      eventType: body.eventType,
+      label: body.label ?? '',
       severity: body.severity ?? 'info',
-      metadata: body.metadata ?? null,
-      copropriete_id: body.coproprieteId ?? null,
+      metadata: sanitizeClientMetadata(body.metadata),
+      coproprieteId: body.coproprieteId ?? null,
+      sessionId: null,
     });
 
     return NextResponse.json({ ok: true });

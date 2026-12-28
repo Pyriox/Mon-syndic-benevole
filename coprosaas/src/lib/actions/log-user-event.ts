@@ -4,24 +4,12 @@ import { headers } from 'next/headers';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { rateLimit } from '@/lib/rate-limit';
-import { RETAINED_BILLING_EVENT_TYPES } from '@/lib/erase-user-data';
+import { isReservedEventType, sanitizeClientMetadata } from '@/lib/client-events';
 import { insertUserEvent, type LogUserEventInput } from '@/lib/user-event-log';
 
 // Ce fichier expose des Server Actions appelables depuis le navigateur : ne jamais
 // y ajouter de helper acceptant une identité (e-mail, admin) fournie par le client.
 // Les helpers serveur (logEventForEmail, logAdminAction) vivent dans '@/lib/user-event-log'.
-
-const RESERVED_EVENT_TYPES = new Set<string>([
-  ...RETAINED_BILLING_EVENT_TYPES,
-  'account_confirmed',
-  'account_erased',
-  'user_registered',
-]);
-
-function isReservedEventType(eventType: string): boolean {
-  const normalized = eventType.trim();
-  return RESERVED_EVENT_TYPES.has(normalized) || normalized.startsWith('admin_');
-}
 
 /** Journalise un événement pour l'utilisateur connecté (identité lue depuis la session). */
 export async function logCurrentUserEvent({
@@ -39,15 +27,12 @@ export async function logCurrentUserEvent({
     const { data: { user } } = await supabase.auth.getUser();
     if (!user?.email) return;
 
-    const { scope: _scope, ...safeMetadata } = metadata ?? {};
-    void _scope;
-
     await insertUserEvent({
       email: user.email,
       eventType,
       label,
       severity,
-      metadata: metadata ? safeMetadata : null,
+      metadata: sanitizeClientMetadata(metadata),
       userId: user.id,
       coproprieteId: coproprieteId ?? null,
       sessionId: sessionId ?? null,
