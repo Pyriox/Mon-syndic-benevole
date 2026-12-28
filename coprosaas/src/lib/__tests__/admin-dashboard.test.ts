@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildEstimatedRevenueMetrics, countActiveAddonCopros, summarizeStripeBilling } from '../admin-dashboard';
+import {
+  buildEstimatedRevenueMetrics, classifyDeadlines, computeFunnel, computeMonthlyAmount, computeMonthlyCash,
+  computeSubscriptionStats, countActiveAddonCopros, summarizeStripeBilling,
+  type AdminDashboardCopro, type AdminSubscriptionLike,
+} from '../admin-dashboard';
 
 describe('summarizeStripeBilling', () => {
   it('exclut la première facture payée après essai des renouvellements', () => {
@@ -29,12 +33,112 @@ describe('summarizeStripeBilling', () => {
         customerId: 'cus-2',
         subscriptionId: 'sub-2',
       },
-    ], 2026);
+    ], (timestamp) => timestamp >= Date.UTC(2026, 0, 1) / 1000);
 
     expect(metrics.newSubscriptionCount).toBe(2);
     expect(metrics.newSubscriptionCash).toBe(699);
     expect(metrics.renewalCount).toBe(1);
     expect(metrics.renewalCash).toBe(300);
+  });
+});
+
+const NOW = new Date('2026-12-28T12:00:00Z');
+const seconds = (iso: string) => Date.parse(iso) / 1000;
+
+describe('computeMonthlyCash', () => {
+  it('garde 12 mois glissants au changement d’année et compare à la même durée un an avant', () => {
+    const invoice = (id: string, iso: string, amount: number) => ({
+      id, amount_paid: amount, created: seconds(iso), billingReason: null, customerId: null,
+    });
+    const cash = computeMonthlyCash([
+      // 1er janvier 2027 à Paris, encore le 31 décembre en UTC
+      invoice('a', '2026-12-31T23:30:00Z', 100),
+      invoice('b', '2026-02-10T10:00:00Z', 200),
+      invoice('c', '2026-01-10T10:00:00Z', 50),
+      invoice('d', '2025-12-10T10:00:00Z', 1000),
+      invoice('zero', '2026-12-01T10:00:00Z', 0),
+    ], new Date('2027-01-05T12:00:00Z'));
+
+    expect(cash.months.map((month) => month.key)).toContain('2026-02');
+    expect(cash.months.at(-1)).toEqual({ key: '2027-01', cash: 100, count: 1 });
+    expect(cash.total12).toBe(300);
+    // 1000 € avant le 5 janvier 2026 ; les 50 € du 10 janvier tombent après le même point de l'année passée
+    expect(cash.previous12).toBe(1000);
+  });
+});
+
+describe('computeMonthlyAmount', () => {
+  const yearly = [{ unitAmount: 36000, quantity: 1, interval: 'year' as const, intervalCount: 1 }];
+
+  it('déduit les remises récurrentes et ignore les remises ponctuelles ou expirées', () => {
+    const now = NOW.getTime() / 1000;
+    expect(computeMonthlyAmount(yearly, [], now)).toBe(30);
+    expect(computeMonthlyAmount(yearly, [{ percentOff: 50, amountOff: null, duration: 'forever', end: null }], now)).toBe(15);
+    expect(computeMonthlyAmount(yearly, [{ percentOff: null, amountOff: 12000, duration: 'repeating', end: now + 1000 }], now)).toBe(20);
+    expect(computeMonthlyAmount(yearly, [
+      { percentOff: 50, amountOff: null, duration: 'once', end: null },
+      { percentOff: 50, amountOff: null, duration: 'repeating', end: now - 1000 },
+    ], now)).toBe(30);
+  });
+});
+
+describe('computeSubscriptionStats', () => {
+  const sub = (id: string, status: string, extra: Partial<AdminSubscriptionLike> = {}): AdminSubscriptionLike => ({
+    id, status, customerId: `cus-${id}`, userId: null, created: seconds('2026-01-01T00:00:00Z'),
+    trialEnd: null, endedAt: null, monthlyAmount: 30, ...extra,
+  });
+
+  it('ne compte ni les essais abandonnés, ni les réabonnés, ni les comptes admin dans la résiliation', () => {
+    const trialEnd = seconds('2026-12-10T00:00:00Z');
+    const stats = computeSubscriptionStats([
+      sub('actif', 'active'),
+      sub('essai', 'trialing', { created: seconds('2026-12-20T00:00:00Z') }),
+      sub('abandon', 'canceled', { trialEnd, endedAt: trialEnd }),
+      sub('parti', 'canceled', { endedAt: seconds('2026-12-15T00:00:00Z') }),
+      sub('ancien', 'canceled', { customerId: 'cus-actif', endedAt: seconds('2026-03-01T00:00:00Z') }),
+      sub('admin', 'active', { userId: 'admin-1' }),
+      sub('inacheve', 'incomplete_expired'),
+    ], { excludedCustomerIds: new Set(), excludedUserIds: new Set(['admin-1']), now: NOW });
+
+    expect(stats).toEqual({ mrr: 30, churned: 1, everPaid: 2, churnRate: 50, new30d: 1, cancelled30d: 1 });
+  });
+});
+
+describe('classifyDeadlines', () => {
+  const copro = (id: string, plan: string | null, days: number, cancel = false): AdminDashboardCopro => ({
+    id, nom: id, plan, syndic_id: 'u', stripe_subscription_id: null, lotsCount: 0,
+    plan_period_end: new Date(NOW.getTime() + days * 86_400_000).toISOString(),
+    plan_cancel_at_period_end: cancel,
+  });
+
+  it('range les résiliations programmées à part des renouvellements et des essais', () => {
+    const result = classifyDeadlines([
+      copro('renouvelle', 'actif', 10),
+      copro('essai', 'essai', 5),
+      copro('arrete', 'actif', 10, true),
+      copro('essai-arrete', 'essai', 5, true),
+      copro('lointain', 'actif', 40),
+      copro('passe', 'essai', -1),
+      copro('inactif', 'inactif', 5),
+    ], NOW);
+
+    expect(result.renewals.map((row) => row.id)).toEqual(['renouvelle']);
+    expect(result.trials.map((row) => row.id)).toEqual(['essai']);
+    expect(result.cancellations.map((row) => row.id)).toEqual(['essai-arrete', 'arrete']);
+  });
+});
+
+describe('computeFunnel', () => {
+  it('compte chaque étape sur les comptes de départ, pas sur les copropriétés', () => {
+    const copro = (syndic_id: string, lotsCount: number, plan: string): AdminDashboardCopro => ({
+      id: `${syndic_id}-${lotsCount}`, nom: 'c', syndic_id, plan, lotsCount,
+      plan_period_end: null, plan_cancel_at_period_end: null, stripe_subscription_id: null,
+    });
+    const steps = computeFunnel(['a', 'b', 'c'], [
+      copro('a', 3, 'actif'), copro('a', 0, 'inactif'), copro('b', 0, 'inactif'), copro('autre', 9, 'actif'),
+    ]);
+
+    expect(steps.map((step) => step.count)).toEqual([3, 2, 1, 1]);
   });
 });
 

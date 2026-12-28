@@ -1,6 +1,7 @@
 import 'server-only';
 
 import { revalidateTag, unstable_cache } from 'next/cache';
+import { computeMonthlyAmount, type AdminPriceItem } from '@/lib/admin-dashboard';
 import { filterVisibleStripeCharges } from '@/lib/admin-date';
 import { fetchSubscriptionLabelsByPaymentIntent } from '@/lib/admin-stripe-charges';
 import { stripe } from '@/lib/stripe';
@@ -12,14 +13,15 @@ const ADMIN_STRIPE_TAG = 'admin-stripe';
 const CACHE_OPTIONS = { revalidate: 300, tags: [ADMIN_STRIPE_TAG] };
 
 export const getCachedDashboardStripe = unstable_cache(
-  async (year: number) => {
+  async (invoicesSince: number) => {
     // Fenêtres bornées + pagination automatique : sans elles, Stripe ne renvoie que 100 objets
     // et les KPI annuels sont silencieusement tronqués.
-    const invoicesSince = Math.floor(new Date(year, 0, 1).getTime() / 1000) - 7 * 86400;
-    const [invoicesList, openList] = await Promise.all([
+    const [invoicesList, openList, subscriptionsList] = await Promise.all([
       stripe.invoices.list({ limit: 100, status: 'paid', created: { gte: invoicesSince } }).autoPagingToArray({ limit: 5000 }),
       // Sans borne de date : une facture reste à relancer quel que soit son âge.
       stripe.invoices.list({ limit: 100, status: 'open' }).autoPagingToArray({ limit: 500 }),
+      stripe.subscriptions.list({ limit: 100, status: 'all', expand: ['data.discounts.source.coupon'] })
+        .autoPagingToArray({ limit: 5000 }),
     ]);
     const nowSeconds = Math.floor(Date.now() / 1000);
 
@@ -46,9 +48,33 @@ export const getCachedDashboardStripe = unstable_cache(
           url: inv.hosted_invoice_url ?? null,
         }))
         .sort((a, b) => a.created - b.created),
+      subscriptions: subscriptionsList.map((sub) => ({
+        id: sub.id,
+        status: sub.status as string,
+        customerId: typeof sub.customer === 'string' ? sub.customer : sub.customer.id,
+        userId: sub.metadata?.supabase_user_id ?? null,
+        created: sub.created,
+        trialEnd: sub.trial_end,
+        endedAt: sub.ended_at,
+        monthlyAmount: computeMonthlyAmount(
+          sub.items.data.map((item) => ({
+            unitAmount: item.price.unit_amount ?? 0,
+            quantity: item.quantity ?? 1,
+            interval: (item.price.recurring?.interval ?? 'month') as AdminPriceItem['interval'],
+            intervalCount: item.price.recurring?.interval_count ?? 1,
+          })),
+          sub.discounts.flatMap((discount) => {
+            if (typeof discount === 'string') return [];
+            const coupon = discount.source?.coupon;
+            if (!coupon || typeof coupon === 'string') return [];
+            return [{ percentOff: coupon.percent_off, amountOff: coupon.amount_off, duration: coupon.duration, end: discount.end }];
+          }),
+          nowSeconds,
+        ),
+      })),
     };
   },
-  ['admin-stripe-dashboard-v2'],
+  ['admin-stripe-dashboard-v3'],
   CACHE_OPTIONS,
 );
 

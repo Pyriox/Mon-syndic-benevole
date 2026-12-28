@@ -4,7 +4,6 @@
 import { requireAdminPage } from '@/lib/admin-page';
 import { getSupportAttentionSummary } from '@/lib/admin-support';
 import Link from 'next/link';
-import { AlertCircle } from 'lucide-react';
 import SiteLogo from '@/components/ui/SiteLogo';
 import AdminLogout from './AdminLogout';
 import AdminSidebar from './AdminSidebar';
@@ -13,15 +12,7 @@ import ActivityHeartbeat from '@/components/ActivityHeartbeat';
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const { user, admin } = await requireAdminPage();
 
-  const [
-    {
-      pendingCount: pendingSupportCount,
-      openCount: nbTicketsOuverts,
-      inProgressCount: nbTicketsEnCours,
-    },
-  ] = await Promise.all([
-    getSupportAttentionSummary(admin),
-  ]);
+  const { pendingCount: pendingSupportCount } = await getSupportAttentionSummary(admin);
 
   return (
     <div className="min-h-screen bg-gray-100">
@@ -46,29 +37,6 @@ export default async function AdminLayout({ children }: { children: React.ReactN
             <AdminLogout />
           </div>
         </div>
-        {pendingSupportCount > 0 && (
-          <div className="border-t border-white/10 bg-gradient-to-r from-red-500/15 via-amber-500/10 to-transparent">
-            <div className="max-w-screen-2xl mx-auto px-4 sm:px-6 py-2.5">
-              <Link
-                href={`/admin/support?status=${(nbTicketsOuverts ?? 0) > 0 ? 'ouvert' : 'en_cours'}`}
-                className="inline-flex flex-wrap items-center gap-2 rounded-full border border-red-400/30 bg-red-500/10 px-3 py-1.5 text-xs font-semibold text-red-50 hover:bg-red-500/15"
-              >
-                <AlertCircle size={14} className="text-red-200" />
-                {pendingSupportCount} ticket{pendingSupportCount > 1 ? 's' : ''} support à traiter
-                {(nbTicketsOuverts ?? 0) > 0 && (
-                  <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium text-red-100">
-                    {nbTicketsOuverts} ouvert{(nbTicketsOuverts ?? 0) > 1 ? 's' : ''}
-                  </span>
-                )}
-                {(nbTicketsEnCours ?? 0) > 0 && (
-                  <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium text-red-100">
-                    {nbTicketsEnCours} en cours
-                  </span>
-                )}
-              </Link>
-            </div>
-          </div>
-        )}
       </header>
 
       {/* Corps : sidebar + contenu */}

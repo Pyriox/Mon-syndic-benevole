@@ -70,21 +70,6 @@ export type AdminCoprosOverview = {
   stats: { total: number; actif: number; essai: number; inactif: number; resilie: number; passe_du: number; lots: number; members: number };
 };
 
-export type AdminCoproStats = {
-  total: number;
-  real_total: number;
-  actif: number;
-  essai: number;
-  passe_du: number;
-  passe_du_recent: number;
-  had_stripe: number;
-  churned: number;
-  plan_breakdown: Record<string, number>;
-  upcoming_renewals: number;
-  upcoming_renewal_names: string[];
-  top: Array<{ id: string; nom: string; members: number; lots: number; ags: number }>;
-};
-
 async function callRpc<T>(admin: AdminClient, fn: string, args?: Record<string, unknown>): Promise<AdminRpcResult<T>> {
   const { data, error } = await admin.rpc(fn, args);
   if (error) {
@@ -148,8 +133,4 @@ export function fetchAdminCoprosOverview(
     p_limit: params.limit ?? 20,
     p_offset: params.offset ?? 0,
   });
-}
-
-export function fetchAdminCoproStats(admin: AdminClient) {
-  return callRpc<AdminCoproStats>(admin, 'admin_copro_stats');
 }

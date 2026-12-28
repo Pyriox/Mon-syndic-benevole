@@ -7,7 +7,8 @@ import AlertsSection from './_sections/AlertsSection';
 import EngagementSection from './_sections/EngagementSection';
 import HeaderSection from './_sections/HeaderSection';
 import InstrumentationSection from './_sections/InstrumentationSection';
-import { loadAnalyticsMetrics, loadPeriodReport, loadSharedSets } from './load';
+import PlatformSection from './_sections/PlatformSection';
+import { loadAnalyticsMetrics, loadPeriodReport, loadPlatformTotals, loadSharedSets } from './load';
 import { parsePeriod } from './period';
 
 function Divider({ label }: { label: string }) {
@@ -31,9 +32,10 @@ export default async function AdminAnalyticsPage({
   const nowMs = new Date().getTime();
   const shared = loadSharedSets(admin);
 
-  const [{ analytics, metrics: m, hasError }, period] = await Promise.all([
+  const [{ analytics, metrics: m, hasError }, period, platformTotals] = await Promise.all([
     loadAnalyticsMetrics(admin, nowMs, shared),
     loadPeriodReport(admin, days, nowMs, shared),
+    loadPlatformTotals(admin, shared),
   ]);
   const hasQueryError = hasError || period.hasError;
   // GA4 ne fournit que les fenêtres 7 et 30 jours.
@@ -67,6 +69,7 @@ export default async function AdminAnalyticsPage({
 
       <Divider label="Comprendre le business" />
       <EngagementSection m={m} />
+      <PlatformSection totals={platformTotals} />
 
       <Divider label="Instrumentation & diagnostics" />
       <InstrumentationSection m={m} analytics={analytics} />

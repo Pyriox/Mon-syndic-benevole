@@ -1,6 +1,7 @@
 import 'server-only';
 
 import { getGa4AdminAnalytics } from '@/lib/ga4-admin';
+import { fetchAdminUsersKpis } from '@/lib/admin-overview';
 import { selectAll } from '@/lib/admin-query';
 import type { createAdminClient } from '@/lib/supabase/admin';
 import {
@@ -45,6 +46,40 @@ export async function loadSharedSets(admin: AdminClient) {
 }
 
 type SharedSets = ReturnType<typeof loadSharedSets>;
+
+/** Totaux de la plateforme, hors données de test des comptes admin. `null` : lecture impossible. */
+export async function loadPlatformTotals(admin: AdminClient, sharedPromise: SharedSets) {
+  const [shared, users] = await Promise.all([sharedPromise, fetchAdminUsersKpis(admin)]);
+  const adminIds = [...shared.adminUserIds];
+  const adminCopros = adminIds.length > 0
+    ? await admin.from('coproprietes').select('id').in('syndic_id', adminIds)
+    : { data: [], error: null };
+  const excluded = (adminCopros.data ?? []).map((copro) => copro.id as string);
+
+  const count = (table: string, coproColumn = 'copropriete_id') => {
+    const query = admin.from(table).select('id', { count: 'exact', head: true });
+    return excluded.length > 0 ? query.not(coproColumn, 'in', `(${excluded.join(',')})`) : query;
+  };
+  const results = await Promise.all([
+    count('coproprietes', 'id'),
+    count('lots'),
+    count('coproprietaires'),
+    count('assemblees_generales'),
+    count('appels_de_fonds'),
+    count('incidents').in('statut', ['ouvert', 'en_cours']),
+  ]);
+  const [copros, lots, owners, ags, calls, incidents] = results.map((result) =>
+    (result.error || adminCopros.error ? null : result.count ?? 0));
+
+  return {
+    copros, lots, owners, ags, calls, incidents,
+    users: users.data ? {
+      total: users.data.total - adminIds.length,
+      verified: users.data.total - users.data.unconfirmed - adminIds.length,
+      members: users.data.members,
+    } : null,
+  };
+}
 
 export async function loadPeriodReport(admin: AdminClient, days: PeriodDays, nowMs: number, sharedPromise: SharedSets) {
   // Deux fois la période : la seconde moitié sert de comparaison.
