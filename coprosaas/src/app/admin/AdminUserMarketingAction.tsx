@@ -3,14 +3,17 @@
 // Composant : activer / désactiver les e-mails marketing d'un utilisateur
 import { useState } from 'react';
 import { Loader2, MailX, MailCheck } from 'lucide-react';
+import { AdminConfirmDialog } from './AdminActionDialog';
 
 interface Props {
   userId: string;
+  userEmail: string;
   unsubscribeMarketing: boolean;
 }
 
-export default function AdminUserMarketingAction({ userId, unsubscribeMarketing: initial }: Props) {
+export default function AdminUserMarketingAction({ userId, userEmail, unsubscribeMarketing: initial }: Props) {
   const [unsubscribed, setUnsubscribed] = useState(initial);
+  const [confirming, setConfirming] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -23,14 +26,17 @@ export default function AdminUserMarketingAction({ userId, unsubscribeMarketing:
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'toggle_marketing', userId }),
       });
-      const data = await res.json() as { unsubscribeMarketing?: boolean; error?: string };
+      const data = await res.json().catch(() => ({})) as { unsubscribeMarketing?: boolean; error?: string };
       if (res.ok && typeof data.unsubscribeMarketing === 'boolean') {
         setUnsubscribed(data.unsubscribeMarketing);
       } else {
         setError(data.error ?? 'Erreur inconnue');
       }
+    } catch {
+      setError('Erreur réseau');
     } finally {
       setLoading(false);
+      setConfirming(false);
     }
   };
 
@@ -41,7 +47,7 @@ export default function AdminUserMarketingAction({ userId, unsubscribeMarketing:
         : <span className="text-gray-700">Actifs</span>
       }
       <button
-        onClick={handleToggle}
+        onClick={unsubscribed ? () => setConfirming(true) : () => void handleToggle()}
         disabled={loading}
         title={unsubscribed ? 'Réabonner aux e-mails marketing' : 'Désabonner des e-mails marketing'}
         className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium transition-all disabled:opacity-60 ${
@@ -58,7 +64,22 @@ export default function AdminUserMarketingAction({ userId, unsubscribeMarketing:
         }
         {unsubscribed ? 'Réabonner' : 'Désabonner'}
       </button>
-      {error && <span className="text-red-600 text-[10px]">{error}</span>}
+      {error && <span role="alert" className="text-red-600 text-[10px]">{error}</span>}
+
+      <AdminConfirmDialog
+        isOpen={confirming}
+        onClose={() => setConfirming(false)}
+        title="Réabonner aux e-mails marketing"
+        description={
+          <p>
+            <strong>{userEmail}</strong> s&apos;est peut-être désabonné lui-même. Ne le réabonnez qu&apos;à sa demande :
+            sans son accord, ces e-mails ne doivent pas lui être envoyés.
+          </p>
+        }
+        confirmLabel="Il l’a demandé, réabonner"
+        onConfirm={() => void handleToggle()}
+        isLoading={loading}
+      />
     </span>
   );
 }

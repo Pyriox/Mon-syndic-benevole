@@ -8,9 +8,11 @@ import { AdminConfirmDialog } from './AdminActionDialog';
 interface Props {
   userId: string;
   userEmail: string;
+  /** Un compte vérifié reçoit la bienvenue ; les autres, la confirmation. */
+  isConfirmed?: boolean;
 }
 
-export default function AdminUserConfirmActions({ userId, userEmail }: Props) {
+export default function AdminUserConfirmActions({ userId, userEmail, isConfirmed = false }: Props) {
   const [resendDone, setResendDone] = useState(false);
   const [resendLoading, setResendLoading] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -78,34 +80,38 @@ export default function AdminUserConfirmActions({ userId, userEmail }: Props) {
 
   return (
     <>
-      <button
-        onClick={handleResend}
-        disabled={resendLoading || resendDone}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-medium text-red-700 hover:border-red-300 disabled:opacity-60 transition-all"
-      >
-        {resendLoading ? <Loader2 size={12} className="animate-spin" /> : <MailCheck size={12} />}
-        {resendDone ? 'E-mail envoyé' : 'Renvoyer e-mail'}
-      </button>
+      {isConfirmed ? (
+        <button
+          onClick={handleResendWelcome}
+          disabled={welcomeLoading || welcomeDone}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:border-blue-300 disabled:opacity-60 transition-all"
+          title="Renvoie l'e-mail de bienvenue"
+        >
+          {welcomeLoading ? <Loader2 size={12} className="animate-spin" /> : <MailOpen size={12} />}
+          {welcomeDone ? 'Bienvenue envoyé' : 'Renvoyer bienvenue'}
+        </button>
+      ) : (
+        <>
+          <button
+            onClick={handleResend}
+            disabled={resendLoading || resendDone}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-medium text-red-700 hover:border-red-300 disabled:opacity-60 transition-all"
+          >
+            {resendLoading ? <Loader2 size={12} className="animate-spin" /> : <MailCheck size={12} />}
+            {resendDone ? 'E-mail envoyé' : 'Renvoyer e-mail'}
+          </button>
 
-      <button
-        onClick={() => setConfirmOpen(true)}
-        disabled={confirmLoading}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-medium text-red-700 hover:border-red-300 disabled:opacity-60 transition-all"
-      >
-        {confirmLoading ? <Loader2 size={12} className="animate-spin" /> : <ShieldCheck size={12} />}
-        Forcer vérification
-      </button>
-
-      <button
-        onClick={handleResendWelcome}
-        disabled={welcomeLoading || welcomeDone}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:border-blue-300 disabled:opacity-60 transition-all"
-        title="Réinitialise l'état d'idempotence et renvoie l'e-mail de bienvenue"
-      >
-        {welcomeLoading ? <Loader2 size={12} className="animate-spin" /> : <MailOpen size={12} />}
-        {welcomeDone ? 'Bienvenue envoyé' : 'Renvoyer bienvenue'}
-      </button>
-      {error && <span className="text-xs text-red-600">{error}</span>}
+          <button
+            onClick={() => setConfirmOpen(true)}
+            disabled={confirmLoading}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-medium text-red-700 hover:border-red-300 disabled:opacity-60 transition-all"
+          >
+            {confirmLoading ? <Loader2 size={12} className="animate-spin" /> : <ShieldCheck size={12} />}
+            Forcer vérification
+          </button>
+        </>
+      )}
+      {error && <span role="alert" className="text-xs text-red-600">{error}</span>}
 
       <AdminConfirmDialog
         isOpen={confirmOpen}

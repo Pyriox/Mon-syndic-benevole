@@ -5,7 +5,7 @@
 
 import { useRef, useState } from 'react';
 import { Mail, MoreHorizontal, Loader2, KeyRound } from 'lucide-react';
-
+import { AdminConfirmDialog } from './AdminActionDialog';
 
 interface Props {
   userId: string;
@@ -35,6 +35,7 @@ export default function AdminUserActions({ userEmail, isConfirmed, isSelf }: Pro
   const [error, setError] = useState('');
   const [dropPos, setDropPos] = useState<{ top: number; right: number } | null>(null);
   const [pendingAction, setPendingAction] = useState<'resend' | 'reset_password' | null>(null);
+  const [confirmingReset, setConfirmingReset] = useState(false);
 
   const toggleOpen = () => {
     if (!open && buttonRef.current) {
@@ -44,46 +45,29 @@ export default function AdminUserActions({ userEmail, isConfirmed, isSelf }: Pro
     setOpen((v) => !v);
   };
 
-  const handleResend = async () => {
+  const send = async (action: 'resend_confirmation' | 'reset_password', success: string) => {
     setError('');
     setOpen(false);
-    setPendingAction('resend');
+    setConfirmingReset(false);
+    setPendingAction(action === 'reset_password' ? 'reset_password' : 'resend');
 
-    const response = await fetch('/api/admin/users', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'resend_confirmation', email: userEmail }),
-    });
-
-    setPendingAction(null);
-    if (response.ok) {
-      setDone('Email envoyé');
-      setTimeout(() => setDone(''), 3000);
-      return;
+    try {
+      const response = await fetch('/api/admin/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, email: userEmail }),
+      });
+      if (response.ok) {
+        setDone(success);
+        setTimeout(() => setDone(''), 3000);
+        return;
+      }
+      setError(`Erreur : ${await getErrorMessage(response)}`);
+    } catch {
+      setError('Erreur réseau : l’envoi n’est pas confirmé.');
+    } finally {
+      setPendingAction(null);
     }
-
-    setError(`Erreur : ${await getErrorMessage(response)}`);
-  };
-
-  const handleResetPassword = async () => {
-    setError('');
-    setOpen(false);
-    setPendingAction('reset_password');
-
-    const response = await fetch('/api/admin/users', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'reset_password', email: userEmail }),
-    });
-
-    setPendingAction(null);
-    if (response.ok) {
-      setDone('Reset envoyé');
-      setTimeout(() => setDone(''), 3000);
-      return;
-    }
-
-    setError(`Erreur : ${await getErrorMessage(response)}`);
   };
 
   if (isSelf) return null;
@@ -113,7 +97,7 @@ export default function AdminUserActions({ userEmail, isConfirmed, isSelf }: Pro
                 >
                   {!isConfirmed && (
                     <button
-                      onClick={handleResend}
+                      onClick={() => void send('resend_confirmation', 'Email envoyé')}
                       className="flex w-full items-center gap-2.5 px-3 py-2 text-sm text-gray-700 transition-colors hover:bg-gray-50"
                     >
                       <Mail size={14} className="text-blue-500" />
@@ -121,7 +105,7 @@ export default function AdminUserActions({ userEmail, isConfirmed, isSelf }: Pro
                     </button>
                   )}
                   <button
-                    onClick={handleResetPassword}
+                    onClick={() => { setOpen(false); setConfirmingReset(true); }}
                     className="flex w-full items-center gap-2.5 px-3 py-2 text-sm text-gray-700 transition-colors hover:bg-gray-50"
                   >
                     <KeyRound size={14} className="text-orange-500" />
@@ -134,7 +118,16 @@ export default function AdminUserActions({ userEmail, isConfirmed, isSelf }: Pro
         )}
       </div>
 
-      {error ? <p className="max-w-[220px] text-right text-[11px] text-red-600">{error}</p> : null}
+      {error ? <p role="alert" className="max-w-[220px] text-right text-[11px] text-red-600">{error}</p> : null}
+
+      <AdminConfirmDialog
+        isOpen={confirmingReset}
+        onClose={() => setConfirmingReset(false)}
+        title="Réinitialiser le mot de passe"
+        description={<p>Envoyer à <strong>{userEmail}</strong> un e-mail de réinitialisation du mot de passe ?</p>}
+        confirmLabel="Envoyer l’e-mail"
+        onConfirm={() => void send('reset_password', 'Reset envoyé')}
+      />
     </div>
   );
 }

@@ -26,6 +26,8 @@ interface Props {
     code_postal: string | null;
     ville: string | null;
   } | null;
+  /** Copropriétés gérées ; `null` si elles n'ont pas pu être chargées. */
+  managedCopros: Array<{ id: string; nom: string; hasSubscription: boolean }> | null;
 }
 
 type ConfirmAction = 'delete' | 'toggle_role';
@@ -50,8 +52,10 @@ const contactLabels = {
 } as const;
 type ContactField = keyof typeof contactLabels;
 
-export default function AdminUserActionsDetail({ userId, userEmail, fullName, isAdmin, userRole, contact }: Props) {
+export default function AdminUserActionsDetail({ userId, userEmail, fullName, isAdmin, userRole, contact, managedCopros }: Props) {
   const router = useRouter();
+  const subscribed = managedCopros?.filter((copro) => copro.hasSubscription) ?? [];
+  const names = (copros: Array<{ nom: string }>) => copros.map((copro) => copro.nom).join(', ');
   const [error, setError] = useState('');
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
   const [pendingAction, setPendingAction] = useState<ConfirmAction | 'edit' | null>(null);
@@ -128,14 +132,20 @@ export default function AdminUserActionsDetail({ userId, userEmail, fullName, is
     setConfirmAction(null);
 
     let response: Response;
-    if (action === 'delete') {
-      response = await fetch(`/api/admin/users?userId=${userId}`, { method: 'DELETE' });
-    } else {
-      response = await fetch('/api/admin/users', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'toggle_role', userId }),
-      });
+    try {
+      if (action === 'delete') {
+        response = await fetch(`/api/admin/users?userId=${userId}`, { method: 'DELETE' });
+      } else {
+        response = await fetch('/api/admin/users', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'toggle_role', userId }),
+        });
+      }
+    } catch {
+      setPendingAction(null);
+      setError('Erreur réseau : rechargez la page pour vérifier si l’action a été effectuée.');
+      return;
     }
 
     setPendingAction(null);
@@ -171,6 +181,12 @@ export default function AdminUserActionsDetail({ userId, userEmail, fullName, is
               className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
           </div>
+          {editEmail.trim().toLowerCase() !== userEmail.toLowerCase() && (
+            <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+              L’identifiant de connexion change immédiatement, sans vérification. Stripe conserve l’ancienne adresse,
+              et les tickets et e-mails passés n’apparaîtront plus sur cette fiche.
+            </p>
+          )}
           <div>
             <label className="mb-1 block text-xs font-medium text-gray-700">Nom complet</label>
             <input
@@ -233,7 +249,20 @@ export default function AdminUserActionsDetail({ userId, userEmail, fullName, is
         isOpen={confirmAction === 'delete'}
         onClose={() => { setConfirmAction(null); setDeleteInput(''); }}
         title="Supprimer le compte"
-        description={<p>Supprimer définitivement <strong>{userEmail}</strong> ? Cette action est <strong>irréversible</strong>.</p>}
+        description={(
+          <div className="space-y-2">
+            <p>Supprimer définitivement <strong>{userEmail}</strong> ? Cette action est <strong>irréversible</strong>.</p>
+            {subscribed.length > 0 && (
+              <p className="font-semibold text-red-700">Abonnement Stripe résilié immédiatement : {names(subscribed)}.</p>
+            )}
+            {!!managedCopros?.length && (
+              <p>
+                Sans syndic : {names(managedCopros)}. Les copropriétaires seront prévenus par e-mail et, faute de nouveau
+                syndic, la copropriété et ses données seront supprimées au bout d’environ 90 jours.
+              </p>
+            )}
+          </div>
+        )}
         label='Tapez “SUPPRIMER” pour confirmer'
         value={deleteInput}
         onChange={(v) => setDeleteInput(v)}
@@ -246,7 +275,7 @@ export default function AdminUserActionsDetail({ userId, userEmail, fullName, is
         tone="danger"
       />
 
-      {error && !editOpen && <p className="text-[11px] text-red-600">{error}</p>}
+      {!editOpen && <AdminDialogNotice message={error} />}
 
       <div className="flex flex-wrap gap-1.5">
         <button onClick={openEdit} disabled={!!pendingAction} className={btnCls}>
@@ -264,13 +293,14 @@ export default function AdminUserActionsDetail({ userId, userEmail, fullName, is
       </div>
 
       <div className="mt-2 pt-2 border-t border-red-200/60">
-        <button onClick={() => setConfirmAction('delete')} disabled={!!pendingAction} className={btnCls}>
+        <button onClick={() => setConfirmAction('delete')} disabled={!!pendingAction || !managedCopros} className={btnCls}>
           {pendingAction === 'delete'
             ? <Loader2 size={12} className="mr-1.5 animate-spin" />
             : <Trash2 size={12} className="mr-1.5" />
           }
           Supprimer le compte
         </button>
+        {!managedCopros && <p className="mt-1 text-[11px] text-red-600">Copropriétés non chargées : rechargez avant de supprimer.</p>}
       </div>
     </>
   );

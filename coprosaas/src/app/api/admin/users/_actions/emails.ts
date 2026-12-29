@@ -19,7 +19,7 @@ async function loadEmailTools() {
   };
 }
 
-// Renvoyer l'e-mail de bienvenue (réinitialise l'état idempotent puis renvoie)
+// Renvoyer l'e-mail de bienvenue. L'envoi est direct : l'historique n'a pas à être effacé.
 export async function resendWelcome({ admin, requester, email, userId }: ActionContext) {
   if (!email || !userId) return fail('email et userId requis', 400);
   const normalizedEmail = email.toLowerCase();
@@ -29,20 +29,6 @@ export async function resendWelcome({ admin, requester, email, userId }: ActionC
   if (authUserData?.user?.email?.toLowerCase() !== normalizedEmail) {
     return fail('L’e-mail ne correspond pas au compte ciblé', 400);
   }
-
-  // Supprimer les enregistrements d'idempotence pour autoriser le renvoi
-  await Promise.all([
-    admin
-      .from('email_deliveries')
-      .delete()
-      .eq('recipient_email', normalizedEmail)
-      .eq('template_key', 'welcome'),
-    admin
-      .from('user_events')
-      .delete()
-      .eq('user_email', normalizedEmail)
-      .eq('event_type', 'account_confirmed'),
-  ]);
 
   const fullName = authUserData?.user?.user_metadata?.full_name as string | undefined;
   const prenomMeta = authUserData?.user?.user_metadata?.prenom as string | undefined;

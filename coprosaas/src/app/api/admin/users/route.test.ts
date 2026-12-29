@@ -110,6 +110,17 @@ describe('POST /api/admin/users — renvoi groupé', () => {
     expect(sendEmail).toHaveBeenCalledTimes(2);
   });
 
+  it('renvoie la bienvenue sans effacer l’historique du compte', async () => {
+    // Le client simulé n'a pas de `from` : toute suppression en base ferait échouer la requête.
+    getUserById.mockResolvedValue({ data: { user: { email: 'a@example.fr', email_confirmed_at: '2026-01-01' } } });
+    trackResendSendResult.mockResolvedValue({ ok: true, errorMessage: null });
+
+    const response = await POST(request({ action: 'resend_welcome', email: 'a@example.fr', userId: TARGET }, 'POST'));
+
+    expect(response.status).toBe(200);
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+  });
+
   it('refuse une sélection vide, mal formée ou trop grande sans rien envoyer', async () => {
     for (const userIds of [[], ['x'], Array.from({ length: 26 }, (_, i) => `123e4567-e89b-12d3-a456-4266141740${String(i).padStart(2, '0')}`)]) {
       expect((await POST(request({ action: 'bulk_resend_confirmation', userIds }, 'POST'))).status).toBe(400);

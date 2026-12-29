@@ -56,7 +56,7 @@ export default async function AdminUtilisateurProfilePage({
     admin.auth.admin.getUserById(id),
     admin.from('admin_users').select('user_id').eq('user_id', id).maybeSingle(),
     admin.from('profiles').select('last_active_at, full_name, suspended_at, unsubscribe_marketing').eq('id', id).maybeSingle(),
-    admin.from('coproprietes').select('id, nom, plan, plan_id, created_at').eq('syndic_id', id).order('created_at', { ascending: false }),
+    admin.from('coproprietes').select('id, nom, plan, plan_id, created_at, stripe_subscription_id').eq('syndic_id', id).order('created_at', { ascending: false }),
   ]);
 
   const authUser = authUserRes.data.user;
@@ -147,7 +147,8 @@ export default async function AdminUtilisateurProfilePage({
       : Promise.resolve({ data: [], error: null }),
   ]);
 
-  const syndicCopros = (syndicCoprosRes.data ?? []) as { id: string; nom: string; plan: string | null; plan_id: string | null; created_at: string }[];
+  const syndicCopros = (syndicCoprosRes.data ?? []) as { id: string; nom: string; plan: string | null; plan_id: string | null; created_at: string; stripe_subscription_id: string | null }[];
+  const hasSubscription = syndicCopros.some((c) => c.stripe_subscription_id);
 
   const memberRowsRaw = [
     ...((memberByIdRes.data ?? []) as Array<{ id: string; nom: string; prenom: string; raison_sociale: string | null; email: string; telephone: string | null; adresse: string | null; complement_adresse: string | null; code_postal: string | null; ville: string | null; solde: number; copropriete_id: string; user_id: string | null; coproprietes: { id?: string; nom: string } | { id?: string; nom: string }[] | null }>),
@@ -390,7 +391,7 @@ export default async function AdminUtilisateurProfilePage({
                 <p><span className="text-gray-500">Téléphone :</span> {phones[0] ?? '—'}</p>
                 <p><span className="text-gray-500">Dernière visite :</span> {lastActive ? formatAdminDateTime(lastActive) : 'Jamais connecté'}{lastActive && <span className="ml-1.5 text-xs text-gray-400">{lastSignal ? '(activité récente)' : '(dernière connexion)'}</span>}</p>
                 <p><span className="text-gray-500">E-mails marketing :</span>{' '}
-                  <AdminUserMarketingAction userId={id} unsubscribeMarketing={unsubscribeMarketing} />
+                  <AdminUserMarketingAction userId={id} userEmail={authUser.email ?? ''} unsubscribeMarketing={unsubscribeMarketing} />
                 </p>
               </div>
             </div>
@@ -451,11 +452,11 @@ export default async function AdminUtilisateurProfilePage({
                   <div>
                     <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-red-400/80">Gestion du compte</p>
                     <div className="flex flex-wrap gap-1.5">
-                      {!authUser.email_confirmed_at && (
-                        <AdminUserConfirmActions userId={id} userEmail={authUser.email ?? ''} />
+                      {(!authUser.email_confirmed_at || !isAdmin) && (
+                        <AdminUserConfirmActions userId={id} userEmail={authUser.email ?? ''} isConfirmed={!!authUser.email_confirmed_at} />
                       )}
                       {!isAdmin && (
-                        <AdminUserSuspendAction userId={id} userEmail={authUser.email ?? ''} isSuspended={isSuspended} />
+                        <AdminUserSuspendAction userId={id} userEmail={authUser.email ?? ''} isSuspended={isSuspended} hasSubscription={hasSubscription} />
                       )}
                     </div>
                   </div>
@@ -472,6 +473,9 @@ export default async function AdminUtilisateurProfilePage({
                       isAdmin={isAdmin}
                       userRole={role}
                       contact={memberRows.find((row) => row.user_id === id) ?? null}
+                      managedCopros={syndicCoprosRes.error
+                        ? null
+                        : syndicCopros.map((c) => ({ id: c.id, nom: c.nom, hasSubscription: !!c.stripe_subscription_id }))}
                     />
                   </div>
                 )}
