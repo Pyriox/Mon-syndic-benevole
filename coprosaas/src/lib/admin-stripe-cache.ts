@@ -56,6 +56,8 @@ export const getCachedDashboardStripe = unstable_cache(
         status: sub.status as string,
         customerId: typeof sub.customer === 'string' ? sub.customer : sub.customer.id,
         userId: sub.metadata?.supabase_user_id ?? null,
+        coproId: sub.metadata?.copropriete_id ?? null,
+        cancelScheduled: Boolean(sub.cancel_at_period_end || sub.cancel_at),
         created: sub.created,
         trialEnd: sub.trial_end,
         endedAt: sub.ended_at,
@@ -77,7 +79,7 @@ export const getCachedDashboardStripe = unstable_cache(
       })),
     };
   },
-  ['admin-stripe-dashboard-v4'],
+  ['admin-stripe-dashboard-v5'],
   CACHE_OPTIONS,
 );
 

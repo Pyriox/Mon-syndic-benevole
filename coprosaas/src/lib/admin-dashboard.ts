@@ -111,6 +111,25 @@ export type StripeBilling = SubscriptionExclusions & {
   invoices: AdminStripeInvoiceLike[];
 };
 
+/** Abonnements qui peuvent encore facturer alors qu'aucune copropriété existante ne s'y rattache. */
+export function findOrphanSubscriptions<T extends {
+  id: string;
+  status: string;
+  customerId: string | null;
+  coproId: string | null;
+  cancelScheduled: boolean;
+}>(
+  subscriptions: T[],
+  copros: Array<{ id: string; stripe_customer_id: string | null; stripe_subscription_id: string | null }>,
+): T[] {
+  const known = new Set(copros.flatMap((copro) => [copro.id, copro.stripe_customer_id, copro.stripe_subscription_id]));
+  return subscriptions.filter((sub) => (
+    !['canceled', 'incomplete_expired'].includes(sub.status)
+    && !sub.cancelScheduled
+    && ![sub.coproId, sub.customerId, sub.id].some((key) => key !== null && known.has(key))
+  ));
+}
+
 /** Écarte de Stripe les données de test des comptes admin. */
 export function adminExclusions(
   adminUserIds: Set<string>,

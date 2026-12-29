@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { CreditCard, TrendingUp, Banknote, BarChart3, Clock, CheckCircle2, XCircle, ExternalLink } from 'lucide-react';
 import { requireAdminPage } from '@/lib/admin-page';
-import { adminExclusions, ADMIN_MRR_PRICES, computeSubscriptionStats } from '@/lib/admin-dashboard';
+import { adminExclusions, ADMIN_MRR_PRICES, computeSubscriptionStats, findOrphanSubscriptions } from '@/lib/admin-dashboard';
 import { formatAdminCurrency, formatAdminDate } from '@/lib/admin-format';
 import { formatStripeFetchedAt, getCachedRecentStripeCharges, loadDashboardStripe } from '@/lib/admin-stripe-cache';
 import { selectAll } from '@/lib/admin-query';
@@ -13,8 +13,18 @@ type CoproRow = {
   plan: string | null;
   plan_id: string | null;
   stripe_customer_id: string | null;
+  stripe_subscription_id: string | null;
   plan_period_end: string | null;
   syndic_id: string | null;
+};
+
+const SUBSCRIPTION_STATUS_LABELS: Record<string, string> = {
+  active: 'Actif',
+  trialing: 'En essai',
+  past_due: 'En retard de paiement',
+  unpaid: 'Impayé',
+  incomplete: 'Paiement incomplet',
+  paused: 'En pause',
 };
 
 const PLAN_CARDS = [
@@ -30,7 +40,7 @@ export default async function AdminAbonnementsPage() {
     selectAll<CoproRow>((from, to) =>
       admin
         .from('coproprietes')
-        .select('id, nom, plan, plan_id, stripe_customer_id, plan_period_end, syndic_id')
+        .select('id, nom, plan, plan_id, stripe_customer_id, stripe_subscription_id, plan_period_end, syndic_id')
         .order('id')
         .range(from, to),
     ),
@@ -63,6 +73,11 @@ export default async function AdminAbonnementsPage() {
   const upcomingRenewals = copros.filter(
     (c) => c.plan === 'actif' && c.plan_period_end && c.plan_period_end >= nowIso && c.plan_period_end <= in30d,
   );
+
+  // Sans la liste complète des copropriétés, tout abonnement paraîtrait orphelin : on ne conclut pas.
+  const orphanSubscriptions = stripeBilling && !coprosError
+    ? findOrphanSubscriptions(stripeBilling.subscriptions, allCopros)
+    : null;
 
   const customerToCopro: Record<string, string> = {};
   for (const c of allCopros) {
@@ -137,6 +152,49 @@ export default async function AdminAbonnementsPage() {
       >
         {stripeStatusMessage}
       </div>
+
+      {orphanSubscriptions === null ? (
+        <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          Abonnements sans copropriété : vérification impossible, données indisponibles.
+        </p>
+      ) : orphanSubscriptions.length === 0 ? (
+        <p className="text-xs text-gray-500">Aucun abonnement Stripe sans copropriété.</p>
+      ) : (
+        <section role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4">
+          <p className="text-sm font-semibold text-red-800">
+            {orphanSubscriptions.length} abonnement{orphanSubscriptions.length > 1 ? 's' : ''} sans copropriété
+          </p>
+          <p className="mt-1 text-xs text-red-700">
+            Ils peuvent encore prélever un client pour une copropriété qui n&apos;existe plus. Vérifiez chacun dans Stripe avant de le résilier.
+          </p>
+          <ul className="mt-3 divide-y divide-red-100 text-xs">
+            {orphanSubscriptions.map((sub) => (
+              <li key={sub.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <span className="text-gray-700">
+                  <strong>{SUBSCRIPTION_STATUS_LABELS[sub.status] ?? sub.status}</strong>
+                  {' · '}{formatAdminCurrency(sub.monthlyAmount)}/mois
+                  {' · '}depuis le {formatAdminDate(new Date(sub.created * 1000).toISOString())}
+                </span>
+                <span className="flex items-center gap-3">
+                  {sub.userId && (
+                    <Link href={`/admin/utilisateurs/${sub.userId}`} className="font-medium text-indigo-600 hover:underline">
+                      Voir le compte
+                    </Link>
+                  )}
+                  <a
+                    href={`https://dashboard.stripe.com/subscriptions/${sub.id}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-medium text-indigo-600 hover:underline"
+                  >
+                    Ouvrir dans Stripe <ExternalLink size={11} />
+                  </a>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         {kpis.map(({ label, value, sub, icon: Icon, color }) => (

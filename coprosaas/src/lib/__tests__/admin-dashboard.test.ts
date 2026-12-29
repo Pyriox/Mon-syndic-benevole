@@ -2,9 +2,31 @@ import { describe, expect, it } from 'vitest';
 
 import {
   classifyDeadlines, computeBillingMovements, computeFunnel, computeMonthlyAmount, computeMonthlyCash,
-  computeSubscriptionStats, computeTrialConversion, countActiveAddonCopros, summarizeStripeBilling,
+  computeSubscriptionStats, computeTrialConversion, countActiveAddonCopros, findOrphanSubscriptions, summarizeStripeBilling,
   type AdminDashboardCopro, type AdminSubscriptionLike,
 } from '../admin-dashboard';
+
+describe('findOrphanSubscriptions', () => {
+  const sub = (id: string, overrides: Partial<{ status: string; customerId: string; coproId: string; cancelScheduled: boolean }> = {}) => ({
+    id, status: 'active', customerId: 'cus-parti', coproId: 'copro-supprimee', cancelScheduled: false, ...overrides,
+  });
+
+  it('ne retient que les abonnements facturables rattachés à aucune copropriété', () => {
+    const orphans = findOrphanSubscriptions(
+      [
+        sub('orphelin'),
+        sub('par-metadonnee', { coproId: 'c1' }),
+        sub('par-client', { customerId: 'cus-1' }),
+        sub('sub-1'),
+        sub('resilie', { status: 'canceled' }),
+        sub('resiliation-prevue', { cancelScheduled: true }),
+      ],
+      [{ id: 'c1', stripe_customer_id: 'cus-1', stripe_subscription_id: 'sub-1' }],
+    );
+
+    expect(orphans.map((item) => item.id)).toEqual(['orphelin']);
+  });
+});
 
 describe('summarizeStripeBilling', () => {
   it('exclut la première facture payée après essai des renouvellements', () => {
