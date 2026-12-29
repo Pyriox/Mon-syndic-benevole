@@ -2,13 +2,14 @@
 export const dynamic = 'force-dynamic';
 
 import { requireAdminPage } from '@/lib/admin-page';
+import { getCachedGa4AdminAnalytics } from '@/lib/ga4-admin-cache';
 import AcquisitionSection from './_sections/AcquisitionSection';
-import AlertsSection from './_sections/AlertsSection';
-import EngagementSection from './_sections/EngagementSection';
-import HeaderSection from './_sections/HeaderSection';
-import InstrumentationSection from './_sections/InstrumentationSection';
+import UsageSection from './_sections/UsageSection';
+import PageHeader from './_sections/PageHeader';
+import PeriodSelector from './_sections/PeriodSelector';
+import WebAudienceSection from './_sections/WebAudienceSection';
 import PlatformSection from './_sections/PlatformSection';
-import { loadAnalyticsMetrics, loadPeriodReport, loadPlatformTotals, loadSharedSets } from './load';
+import { loadPeriodReport, loadPlatformTotals, loadSharedSets, loadUsageReport } from './load';
 import { parsePeriod } from './period';
 
 function Divider({ label }: { label: string }) {
@@ -32,31 +33,40 @@ export default async function AdminAnalyticsPage({
   const nowMs = new Date().getTime();
   const shared = loadSharedSets(admin);
 
-  const [{ analytics, metrics: m, billingAvailable, hasError }, period, platformTotals] = await Promise.all([
-    loadAnalyticsMetrics(admin, nowMs, shared),
+  const [{ billing }, analytics, period, activity, platformTotals] = await Promise.all([
+    shared,
+    getCachedGa4AdminAnalytics(),
     loadPeriodReport(admin, days, nowMs, shared),
+    loadUsageReport(admin, days, nowMs, shared),
     loadPlatformTotals(admin, shared),
   ]);
-  const hasQueryError = hasError || period.hasError;
+  const hasQueryError = period.hasError || activity.hasError;
   // GA4 ne fournit que les fenêtres 7 et 30 jours.
-  const webVisitors = days === 7 ? m.gaWebUsers7d : days === 30 ? m.gaWebUsers30d : null;
+  const webWindow = days === 7 ? analytics.last7d : days === 30 ? analytics.last30d : null;
+  const webVisitors = analytics.configured && !analytics.error ? webWindow?.activeUsers ?? null : null;
 
   return (
     <div className="space-y-6 pb-16">
-      <HeaderSection m={m} analytics={analytics} />
+      <PageHeader analytics={analytics} />
 
-      {(!analytics.configured || !billingAvailable || hasQueryError) && (
+      {(!analytics.configured || analytics.error || !billing || hasQueryError) && (
         <div className="space-y-2">
-          {!billingAvailable && (
+          {!billing && (
             <section role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-4 shadow-sm">
               <h2 className="text-sm font-semibold text-red-900">Données Stripe indisponibles</h2>
-              <p className="mt-1 text-xs text-red-800">Les indicateurs de facturation affichent « — ».</p>
+              <p className="mt-1 text-xs text-red-800">Les indicateurs d’essais et de paiements affichent « — ».</p>
             </section>
           )}
           {!analytics.configured && (
             <section className="rounded-2xl border border-amber-200 bg-amber-50 p-4 shadow-sm">
               <h2 className="text-sm font-semibold text-amber-900">Configuration GA4 requise</h2>
               <p className="mt-1 text-xs text-amber-800">Variables manquantes : {analytics.missingVars.join(', ')}</p>
+            </section>
+          )}
+          {analytics.error && (
+            <section role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-4 shadow-sm">
+              <h2 className="text-sm font-semibold text-red-900">GA4 indisponible</h2>
+              <p className="mt-1 text-xs text-red-800">{analytics.error}</p>
             </section>
           )}
           {hasQueryError && (
@@ -70,15 +80,15 @@ export default async function AdminAnalyticsPage({
         </div>
       )}
 
-      <AlertsSection m={m} />
+      <PeriodSelector days={days} />
       <AcquisitionSection report={period.report} webVisitors={webVisitors} />
 
-      <Divider label="Comprendre le business" />
-      <EngagementSection m={m} />
+      <Divider label="Usage" />
+      <UsageSection days={days} usage={activity.usage} events={activity.events} />
       <PlatformSection totals={platformTotals} />
 
-      <Divider label="Instrumentation & diagnostics" />
-      <InstrumentationSection m={m} analytics={analytics} />
+      <Divider label="Audience web" />
+      <WebAudienceSection analytics={analytics} />
     </div>
   );
 }

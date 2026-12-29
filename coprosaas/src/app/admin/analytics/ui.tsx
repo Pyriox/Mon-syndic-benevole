@@ -1,18 +1,11 @@
 // Composants d'affichage de la page Analytics.
 import type { ElementType, ReactNode } from 'react';
-import { AlertTriangle, CheckCircle2, TrendingDown, TrendingUp } from 'lucide-react';
-import type { SourceMetric, TrendValue } from './metrics';
+import { TrendingDown, TrendingUp } from 'lucide-react';
 
 // ── Utilitaires d'affichage ─────────────────────────────────────
 
 export function fmtNumber(value: number) {
   return new Intl.NumberFormat('fr-FR').format(value);
-}
-
-export function fmtEur(value: number) {
-  return new Intl.NumberFormat('fr-FR', {
-    style: 'currency', currency: 'EUR', maximumFractionDigits: 0,
-  }).format(value);
 }
 
 function fmtDateTime(value: string) {
@@ -57,8 +50,15 @@ function pct(part: number, total: number) {
 
 // ── Composants UI ───────────────────────────────────────────────
 
+export type TrendValue = {
+  current: number;
+  prev: number;
+  /** Variation en %, `null` si la période précédente est vide. */
+  pct: number | null;
+};
+
 /** `inverse` : une hausse est une mauvaise nouvelle (résiliations, paiements échoués). */
-export function TrendBadge({ trend, previousLabel = '7j prec.', inverse = false }: { trend: TrendValue; previousLabel?: string; inverse?: boolean }) {
+export function TrendBadge({ trend, previousLabel = 'période préc.', inverse = false }: { trend: TrendValue; previousLabel?: string; inverse?: boolean }) {
   if (trend.pct === null) {
     return <span className="text-xs text-gray-400">vs {previousLabel} : {trend.prev}</span>;
   }
@@ -92,31 +92,6 @@ export function StatCard({
         </div>
         <div className={`shrink-0 rounded-xl p-2.5 ${tone}`}>
           <Icon size={18} />
-        </div>
-      </div>
-    </div>
-  );
-}
-
-export function AlertCard({
-  label, value, detail, level,
-}: {
-  label: string; value: string; detail?: string;
-  level: 'ok' | 'warn' | 'error';
-}) {
-  const styles = {
-    ok:    { card: 'border-emerald-200 bg-emerald-50', title: 'text-emerald-800', val: 'text-emerald-700', icon: <CheckCircle2 size={18} className="text-emerald-500 shrink-0" /> },
-    warn:  { card: 'border-amber-200  bg-amber-50',   title: 'text-amber-800',   val: 'text-amber-700',   icon: <AlertTriangle size={18} className="text-amber-500 shrink-0" /> },
-    error: { card: 'border-red-200    bg-red-50',     title: 'text-red-800',     val: 'text-red-700',     icon: <AlertTriangle size={18} className="text-red-500 shrink-0" /> },
-  }[level];
-  return (
-    <div className={`rounded-2xl border p-4 ${styles.card}`}>
-      <div className="flex items-start gap-3">
-        {styles.icon}
-        <div>
-          <p className={`text-xs font-semibold uppercase tracking-wide ${styles.title}`}>{label}</p>
-          <p className={`mt-1 text-2xl font-bold ${styles.val}`}>{value}</p>
-          {detail && <p className={`mt-0.5 text-xs ${styles.title} opacity-75`}>{detail}</p>}
         </div>
       </div>
     </div>
@@ -183,7 +158,7 @@ export function BreakdownBar({ items }: { items: Array<{ label: string; value: n
   );
 }
 
-export function DiagTable({ title, items }: { title: string; items: SourceMetric[] }) {
+export function DiagTable({ title, items }: { title: string; items: Array<{ label: string; value7d: number; value30d: number }> }) {
   return (
     <section className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
       <h3 className="mb-3 text-sm font-semibold text-gray-900">{title}</h3>
@@ -191,19 +166,17 @@ export function DiagTable({ title, items }: { title: string; items: SourceMetric
         <table className="min-w-full text-xs">
           <thead>
             <tr className="border-b border-gray-100 text-left text-[10px] uppercase tracking-wide text-gray-400">
-              <th className="pb-2 pr-4 font-semibold">Signal</th>
+              <th className="pb-2 pr-4 font-semibold">Événement</th>
               <th className="pb-2 pr-4 font-semibold">7 j</th>
-              <th className="pb-2 pr-4 font-semibold">30 j</th>
-              <th className="pb-2 font-semibold">Source</th>
+              <th className="pb-2 font-semibold">30 j</th>
             </tr>
           </thead>
           <tbody>
             {items.map((item) => (
               <tr key={item.label} className="border-b border-gray-50 last:border-0">
                 <td className="py-1.5 pr-4 font-medium text-gray-900">{item.label}</td>
-                <td className="py-1.5 pr-4 text-gray-700">{item.value7d === null ? '—' : fmtNumber(item.value7d)}</td>
-                <td className="py-1.5 pr-4 text-gray-700">{item.value30d === null ? '—' : fmtNumber(item.value30d)}</td>
-                <td className="py-1.5 text-gray-400">{item.source}</td>
+                <td className="py-1.5 pr-4 text-gray-700">{fmtNumber(item.value7d)}</td>
+                <td className="py-1.5 text-gray-700">{fmtNumber(item.value30d)}</td>
               </tr>
             ))}
           </tbody>

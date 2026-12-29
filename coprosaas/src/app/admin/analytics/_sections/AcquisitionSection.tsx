@@ -1,10 +1,8 @@
-import Link from 'next/link';
 import {
   AlertTriangle, Building2, CreditCard, ShieldCheck, ShoppingCart, TrendingUp,
   UserMinus, UserPlus, XCircle,
 } from 'lucide-react';
-import AdminExportLink from '../../AdminExportLink';
-import { PERIOD_METRICS, PERIOD_OPTIONS, periodVariation, type PeriodCounts, type PeriodReport } from '../period';
+import { PERIOD_METRICS, periodVariation, type PeriodCounts, type PeriodReport } from '../period';
 import { fmtNumber, FunnelArrow, FunnelStep, SectionHeader, StatCard } from '../ui';
 
 const CARDS: Record<keyof PeriodCounts, { icon: typeof UserPlus; tone: string; inverse?: boolean }> = {
@@ -24,23 +22,6 @@ export default function AcquisitionSection({ report, webVisitors }: { report: Pe
 
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 text-xs" role="group" aria-label="Période">
-          {PERIOD_OPTIONS.map((option) => (
-            <Link
-              key={option}
-              href={`/admin/analytics?period=${option}`}
-              scroll={false}
-              aria-current={option === days ? 'true' : undefined}
-              className={`rounded-full border px-3 py-1 font-medium ${option === days ? 'border-gray-900 bg-gray-900 text-white' : 'border-gray-200 bg-white text-gray-600 hover:border-gray-400'}`}
-            >
-              {option} jours
-            </Link>
-          ))}
-        </div>
-        <AdminExportLink resource="analytics" params={{ period: String(days) }} />
-      </div>
-
       <section className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
         <SectionHeader
           icon={TrendingUp}

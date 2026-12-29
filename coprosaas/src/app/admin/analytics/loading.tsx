@@ -22,9 +22,6 @@ export default function AnalyticsLoading() {
       {/* Header */}
       <div className="h-36 rounded-2xl bg-slate-800 opacity-60" />
 
-      {/* Alertes */}
-      <SkeletonSection cards={3} />
-
       {/* Funnel */}
       <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
         <div className="mb-4 flex items-center gap-2">
@@ -38,34 +35,22 @@ export default function AnalyticsLoading() {
         </div>
       </div>
 
-      {/* Engagement */}
+      {/* Acquisition */}
+      <SkeletonSection cards={8} />
+
+      {/* Activité */}
       <SkeletonSection cards={4} />
 
-      {/* Feed + signups */}
-      <div className="grid gap-4 xl:grid-cols-2">
-        {[0, 1].map((i) => (
-          <div key={i} className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
-            <div className="mb-4 flex items-center gap-2">
-              <div className="h-6 w-6 rounded-lg bg-gray-100" />
-              <div className="h-4 w-40 rounded bg-gray-100" />
-            </div>
-            <div className="space-y-2.5">
-              {Array.from({ length: 6 }).map((_, j) => (
-                <div key={j} className="flex items-center gap-3">
-                  <div className="h-7 w-7 rounded-full bg-gray-100 shrink-0" />
-                  <div className="h-4 flex-1 rounded bg-gray-100" />
-                  <div className="h-3 w-16 rounded bg-gray-100 shrink-0" />
-                </div>
-              ))}
-            </div>
-          </div>
-        ))}
+      {/* Événements */}
+      <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
+        <div className="space-y-2.5">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <div key={i} className="h-7 rounded bg-gray-100" />
+          ))}
+        </div>
       </div>
 
-      {/* Acquisition */}
-      <SkeletonSection cards={4} />
-
-      {/* GA4 */}
+      {/* Plateforme */}
       <SkeletonSection cards={4} />
     </div>
   );

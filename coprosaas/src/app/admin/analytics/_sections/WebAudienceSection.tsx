@@ -1,10 +1,11 @@
 import { Activity, BarChart3, Eye, Users } from 'lucide-react';
 import type { Ga4AdminAnalytics } from '@/lib/ga4-admin';
-import type { AdminAnalyticsMetrics } from '../metrics';
 import { BreakdownBar, DiagTable, fmtNumber, StatCard } from '../ui';
 
-export default function InstrumentationSection({ m, analytics }: { m: AdminAnalyticsMetrics; analytics: Ga4AdminAnalytics }) {
-  const diagSignalCount = m.gaMetrics.length + m.internalMetrics.length + m.stripeMetrics.length;
+export default function WebAudienceSection({ analytics }: { analytics: Ga4AdminAnalytics }) {
+  // En panne ou non configuré, GA4 ne doit pas afficher de faux zéros.
+  const show = (value: number) => (analytics.configured && !analytics.error ? fmtNumber(value) : '—');
+  const { last7d, last30d, businessEvents7d, businessEvents30d } = analytics;
 
   return (
     <>
@@ -21,29 +22,29 @@ export default function InstrumentationSection({ m, analytics }: { m: AdminAnaly
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
               <StatCard
                 label="Visiteurs uniques (7j)"
-                value={fmtNumber(m.gaWebUsers7d)}
-                hint={`${fmtNumber(m.gaWebUsers30d)} sur 30j`}
+                value={show(last7d.activeUsers)}
+                hint={`${show(last30d.activeUsers)} sur 30j`}
                 icon={Users}
                 tone="bg-slate-100 text-slate-600"
               />
               <StatCard
                 label="Sessions web (7j)"
-                value={fmtNumber(m.gaWebSessions7d)}
+                value={show(last7d.sessions)}
                 hint="sessions GA4 (publiques)"
                 icon={Activity}
                 tone="bg-slate-100 text-slate-600"
               />
               <StatCard
                 label="Pages vues (7j)"
-                value={fmtNumber(m.gaWebPageViews7d)}
+                value={show(last7d.pageViews)}
                 hint="pages_view GA4 publiques"
                 icon={Eye}
                 tone="bg-slate-100 text-slate-600"
               />
               <StatCard
                 label="Pages dashboard (7j)"
-                value={fmtNumber(m.dashboardPageViews7d)}
-                hint={`${fmtNumber(m.dashboardPageViews30d)} sur 30j · dashboard_page_view`}
+                value={show(businessEvents7d.dashboard_page_view ?? 0)}
+                hint={`${show(businessEvents30d.dashboard_page_view ?? 0)} sur 30j · dashboard_page_view`}
                 icon={BarChart3}
                 tone="bg-slate-100 text-slate-600"
               />
@@ -107,35 +108,28 @@ export default function InstrumentationSection({ m, analytics }: { m: AdminAnaly
         </details>
       </section>
 
-      {/* ── Diagnostics bruts ───────────────────────────────── */}
-      <section>
-        <details className="group">
-          <summary className="flex cursor-pointer list-none items-center gap-2 rounded-2xl border border-gray-200 bg-white p-3 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50">
-            <BarChart3 size={15} className="text-gray-400 group-open:text-indigo-500" />
-            Diagnostics bruts (logs internes · GA4 · Stripe)
-            <span className="ml-1 rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-500">{diagSignalCount} signaux</span>
-            <span className="ml-auto text-xs text-gray-400">cliquer pour ouvrir</span>
-          </summary>
-          <div className="mt-3 grid gap-4 xl:grid-cols-3">
-            <DiagTable title="GA4 events bruts" items={m.gaMetrics} />
-            <DiagTable title="Logs internes bruts" items={m.internalMetrics} />
-            <DiagTable title="Stripe brut" items={m.stripeMetrics} />
-          </div>
-          {analytics.topEvents.length > 0 && (
-            <section className="mt-3 rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
-              <h3 className="mb-3 text-sm font-semibold text-gray-900">Top événements GA4 custom (30j)</h3>
-              <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-                {analytics.topEvents.map((event) => (
-                  <div key={event.name} className="flex items-center justify-between rounded-xl border border-gray-100 px-3 py-2">
-                    <p className="text-xs font-medium text-gray-700">{event.name}</p>
-                    <p className="text-sm font-semibold text-gray-900">{fmtNumber(event.count)}</p>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
-        </details>
-      </section>
+      {/* ── Événements GA4 ──────────────────────────────────── */}
+      {analytics.topEvents.length > 0 && (
+        <section>
+          <details className="group">
+            <summary className="flex cursor-pointer list-none items-center gap-2 rounded-2xl border border-gray-200 bg-white p-3 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50">
+              <BarChart3 size={15} className="text-gray-400 group-open:text-indigo-500" />
+              Événements GA4
+              <span className="ml-auto text-xs text-gray-400">cliquer pour ouvrir</span>
+            </summary>
+            <div className="mt-3">
+              <DiagTable
+                title="Événements personnalisés"
+                items={analytics.topEvents.map((event) => ({
+                  label: event.name,
+                  value7d: analytics.businessEvents7d[event.name] ?? 0,
+                  value30d: event.count,
+                }))}
+              />
+            </div>
+          </details>
+        </section>
+      )}
     </>
   );
 }

@@ -1,12 +1,11 @@
 'use client';
 
 import { RefreshCw } from 'lucide-react';
-import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useTransition } from 'react';
+import { refreshAnalyticsData } from './actions';
 
 export function RefreshButton({ fetchedAt }: { fetchedAt: string }) {
-  const router = useRouter();
-  const [pending, setPending] = useState(false);
+  const [pending, startTransition] = useTransition();
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -15,16 +14,14 @@ export function RefreshButton({ fetchedAt }: { fetchedAt: string }) {
   }, []);
 
   function handleRefresh() {
-    setPending(true);
-    router.refresh();
-    // Reset after 3s (Next.js doesn't expose a "done" callback for refresh)
-    setTimeout(() => setPending(false), 3000);
+    startTransition(() => refreshAnalyticsData());
   }
 
   // `now` peut précéder des données tout juste rafraîchies : l'âge reste positif.
   const ageMs = Math.max(0, now - Date.parse(fetchedAt));
   const ageMin = Math.floor(ageMs / 60_000);
-  const stale = ageMin >= 4;
+  // GA4 est mis en cache 15 minutes.
+  const stale = ageMin >= 15;
 
   return (
     <button
@@ -41,8 +38,8 @@ export function RefreshButton({ fetchedAt }: { fetchedAt: string }) {
       {pending
         ? 'Actualisation…'
         : stale
-          ? `Données ${ageMin} min · Actualiser`
-          : `Màj il y a ${ageMin === 0 ? '< 1' : ageMin} min`}
+          ? `GA4 ${ageMin} min · Actualiser`
+          : `GA4 : màj il y a ${ageMin === 0 ? '< 1' : ageMin} min`}
     </button>
   );
 }

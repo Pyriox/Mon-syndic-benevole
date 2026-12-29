@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
+import { getSupportSession } from '@/lib/support-session';
 
 export async function POST() {
   const supabase = await createClient();
@@ -11,6 +12,11 @@ export async function POST() {
 
   if (!user) {
     return NextResponse.json({ ok: false }, { status: 401 });
+  }
+
+  // Session de support : la visite est celle de l'admin, pas l'activité du client.
+  if (await getSupportSession().catch(() => null)) {
+    return NextResponse.json({ sessionId: null });
   }
 
   const admin = createAdminClient();
