@@ -104,20 +104,61 @@ export type AdminSubscriptionLike = {
 
 const SUBSCRIBED_STATUSES = ['active', 'past_due', 'unpaid'];
 
+type SubscriptionExclusions = { excludedCustomerIds: Set<string>; excludedUserIds: Set<string> };
+
+function keepSubscriptions(subscriptions: AdminSubscriptionLike[], { excludedCustomerIds, excludedUserIds }: SubscriptionExclusions) {
+  return subscriptions.filter((sub) => !['incomplete', 'incomplete_expired'].includes(sub.status)
+    && !(sub.customerId && excludedCustomerIds.has(sub.customerId))
+    && !(sub.userId && excludedUserIds.has(sub.userId)));
+}
+
+// Un abandon pendant l'essai n'est pas une résiliation : rien n'a été souscrit.
+const endedAfterPayingTrial = (sub: AdminSubscriptionLike) => sub.status === 'canceled'
+  && (sub.trialEnd == null || (sub.endedAt ?? 0) > sub.trialEnd + DAY_S);
+
+const subscriptionKey = (sub: AdminSubscriptionLike) => sub.customerId ?? sub.id;
+
+/** Essais Stripe terminés sur la fenêtre : convertis (premier paiement après l'essai) ou perdus. */
+export function computeTrialConversion(
+  subscriptions: AdminSubscriptionLike[],
+  { now, windowDays, ...exclusions }: SubscriptionExclusions & { now: Date; windowDays: number },
+) {
+  const nowSeconds = now.getTime() / 1000;
+  const since = nowSeconds - windowDays * DAY_S;
+  const trials = keepSubscriptions(subscriptions, exclusions).filter((sub) => sub.trialEnd != null);
+
+  const isConverted = (sub: AdminSubscriptionLike) => SUBSCRIBED_STATUSES.includes(sub.status) || endedAfterPayingTrial(sub);
+  // Un essai annulé avant son terme est perdu à la date d'annulation, pas à la fin prévue.
+  const outcomeTime = (sub: AdminSubscriptionLike) => (isConverted(sub) ? sub.trialEnd! : (sub.endedAt ?? sub.trialEnd!));
+  const ending = trials.filter((sub) => (isConverted(sub) || sub.status === 'canceled')
+    && outcomeTime(sub) <= nowSeconds && outcomeTime(sub) >= since);
+  // Par client : un essai perdu puis une souscription ultérieure compte comme une conversion.
+  const outcomes = new Map<string, boolean>();
+  for (const sub of ending) {
+    const key = subscriptionKey(sub);
+    outcomes.set(key, (outcomes.get(key) ?? false) || isConverted(sub));
+  }
+  const converted = [...outcomes.values()].filter(Boolean).length;
+  const finished = outcomes.size;
+
+  return {
+    converted,
+    finished,
+    rate: finished > 0 ? Math.round((converted / finished) * 100) : 0,
+    ongoing: new Set(trials.filter((sub) => sub.status === 'trialing' && sub.trialEnd! > nowSeconds).map(subscriptionKey)).size,
+  };
+}
+
 /** Indicateurs calculés depuis Stripe : ils survivent à la suppression d'une copropriété. */
 export function computeSubscriptionStats(
   subscriptions: AdminSubscriptionLike[],
-  { excludedCustomerIds, excludedUserIds, now }: { excludedCustomerIds: Set<string>; excludedUserIds: Set<string>; now: Date },
+  { now, ...exclusions }: SubscriptionExclusions & { now: Date },
 ) {
   const since30 = now.getTime() / 1000 - 30 * DAY_S;
-  const kept = subscriptions.filter((sub) => !['incomplete', 'incomplete_expired'].includes(sub.status)
-    && !(sub.customerId && excludedCustomerIds.has(sub.customerId))
-    && !(sub.userId && excludedUserIds.has(sub.userId)));
-  // Un abandon pendant l'essai n'est pas une résiliation : rien n'a été souscrit.
-  const endedAfterPaying = kept.filter((sub) => sub.status === 'canceled'
-    && (sub.trialEnd == null || (sub.endedAt ?? 0) > sub.trialEnd + DAY_S));
+  const kept = keepSubscriptions(subscriptions, exclusions);
+  const endedAfterPaying = kept.filter(endedAfterPayingTrial);
 
-  const key = (sub: AdminSubscriptionLike) => sub.customerId ?? sub.id;
+  const key = subscriptionKey;
   const subscribed = new Set(kept.filter((sub) => SUBSCRIBED_STATUSES.includes(sub.status)).map(key));
   const ended = new Set(endedAfterPaying.map(key));
   const churned = [...ended].filter((customer) => !subscribed.has(customer)).length;

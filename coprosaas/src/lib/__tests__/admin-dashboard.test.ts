@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   buildEstimatedRevenueMetrics, classifyDeadlines, computeFunnel, computeMonthlyAmount, computeMonthlyCash,
-  computeSubscriptionStats, countActiveAddonCopros, summarizeStripeBilling,
+  computeSubscriptionStats, computeTrialConversion, countActiveAddonCopros, summarizeStripeBilling,
   type AdminDashboardCopro, type AdminSubscriptionLike,
 } from '../admin-dashboard';
 
@@ -101,6 +101,35 @@ describe('computeSubscriptionStats', () => {
     ], { excludedCustomerIds: new Set(), excludedUserIds: new Set(['admin-1']), now: NOW });
 
     expect(stats).toEqual({ mrr: 30, churned: 1, everPaid: 2, churnRate: 50, new30d: 1, cancelled30d: 1 });
+  });
+});
+
+describe('computeTrialConversion', () => {
+  const trialEnd = seconds('2026-12-10T00:00:00Z');
+  const sub = (id: string, status: string, extra: Partial<AdminSubscriptionLike> = {}): AdminSubscriptionLike => ({
+    id, status, customerId: `cus-${id}`, userId: null, created: trialEnd - 14 * 86_400,
+    trialEnd, endedAt: null, monthlyAmount: 30, ...extra,
+  });
+  const options = { excludedCustomerIds: new Set<string>(), excludedUserIds: new Set(['admin-1']), now: NOW, windowDays: 90 };
+
+  it('compte les essais convertis, perdus ou annulés en cours d’essai, sans les essais en cours ni les comptes admin', () => {
+    const stats = computeTrialConversion([
+      sub('paye', 'active'),
+      sub('paye-puis-parti', 'canceled', { endedAt: seconds('2026-12-20T00:00:00Z') }),
+      sub('perdu', 'canceled', { endedAt: trialEnd }),
+      sub('annule-tot', 'canceled', { trialEnd: seconds('2027-01-05T00:00:00Z'), endedAt: seconds('2026-12-12T00:00:00Z') }),
+      sub('relance', 'canceled', { customerId: 'cus-paye', endedAt: trialEnd }),
+      sub('en-cours', 'trialing', { trialEnd: seconds('2027-01-05T00:00:00Z') }),
+      sub('ancien', 'active', { trialEnd: seconds('2026-01-05T00:00:00Z') }),
+      sub('admin', 'active', { userId: 'admin-1' }),
+      sub('sans-essai', 'active', { trialEnd: null }),
+    ], options);
+
+    expect(stats).toEqual({ converted: 2, finished: 4, rate: 50, ongoing: 1 });
+  });
+
+  it('renvoie zéro sans essai terminé', () => {
+    expect(computeTrialConversion([], options)).toEqual({ converted: 0, finished: 0, rate: 0, ongoing: 0 });
   });
 });
 

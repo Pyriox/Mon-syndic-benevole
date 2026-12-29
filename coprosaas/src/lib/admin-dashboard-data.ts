@@ -3,7 +3,7 @@ import 'server-only';
 import { countEmailIncidents } from '@/lib/admin-alerts';
 import { listAllAdminAuthUsers, type AdminAuthUser } from '@/lib/admin-auth-users';
 import {
-  classifyDeadlines, computeFunnel, computeMonthlyCash, computeSignupTrend, computeSubscriptionStats,
+  classifyDeadlines, computeFunnel, computeMonthlyCash, computeSignupTrend, computeSubscriptionStats, computeTrialConversion,
   countActiveAddonCopros, parisMonthKey, stripeWindowStart, summarizeStripeBilling,
   type AdminDashboardCopro, type CoproDeadline,
 } from '@/lib/admin-dashboard';
@@ -43,6 +43,7 @@ export type DashboardData = {
     signups: { last30: number; previous30: number } | null;
     subscriptionRate: { rate: number; subscribed: number; copros: number } | null;
     churn: { rate: number; churned: number; everPaid: number } | null;
+    trialConversion: { rate: number; converted: number; finished: number; ongoing: number; windowDays: number } | null;
   };
   todo: {
     support: number | null;
@@ -85,6 +86,7 @@ type AddonRow = {
 };
 
 const DAY_MS = 86_400_000;
+const TRIAL_CONVERSION_DAYS = 90;
 // Au-delà, le plan protège la copropriété de la suppression automatique.
 const PROTECTED_PLANS = ['actif', 'passe_du'];
 
@@ -163,12 +165,15 @@ export async function loadAdminDashboard(
   }
   const coproIds = new Set(copros?.map((copro) => copro.id));
 
-  const stripeStats = stripe && adminIds && !coprosResult.error
-    ? computeSubscriptionStats(stripe.subscriptions, {
+  const stripeExclusions = stripe && adminIds && !coprosResult.error
+    ? {
       excludedCustomerIds: new Set(coprosResult.data.filter(isAdminCopro).flatMap((copro) => (copro.stripe_customer_id ? [copro.stripe_customer_id] : []))),
       excludedUserIds: adminIds,
-      now,
-    })
+    }
+    : null;
+  const stripeStats = stripe && stripeExclusions ? computeSubscriptionStats(stripe.subscriptions, { ...stripeExclusions, now }) : null;
+  const trialConversion = stripe && stripeExclusions
+    ? computeTrialConversion(stripe.subscriptions, { ...stripeExclusions, now, windowDays: TRIAL_CONVERSION_DAYS })
     : null;
   const cash = stripe ? computeMonthlyCash(stripe.invoices, now) : null;
   const monthKeys = new Set(cash?.months.map((month) => month.key));
@@ -209,6 +214,7 @@ export async function loadAdminDashboard(
         copros: withSyndic.length,
       } : null,
       churn: stripeStats ? { rate: stripeStats.churnRate, churned: stripeStats.churned, everPaid: stripeStats.everPaid } : null,
+      trialConversion: trialConversion ? { ...trialConversion, windowDays: TRIAL_CONVERSION_DAYS } : null,
     },
     todo: {
       support: support.error ? null : support.pendingCount,

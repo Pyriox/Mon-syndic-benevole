@@ -7,11 +7,12 @@ interface Props {
   icon: ElementType;
   color: string;
   danger?: boolean;
+  className?: string;
 }
 
-export default function AdminStatCard({ label, value, sub, icon: Icon, color, danger = false }: Props) {
+export default function AdminStatCard({ label, value, sub, icon: Icon, color, danger = false, className = '' }: Props) {
   return (
-    <div className={`bg-white rounded-xl border shadow-sm p-5 flex items-start gap-4 ${danger ? 'border-red-200 bg-red-50/30' : 'border-gray-200'}`}>
+    <div className={`bg-white rounded-xl border shadow-sm p-5 flex items-start gap-4 ${danger ? 'border-red-200 bg-red-50/30' : 'border-gray-200'} ${className}`}>
       <div className={`p-3 rounded-xl ${color} shrink-0`}><Icon size={18} /></div>
       <div>
         <p className="text-xs text-gray-500 font-medium uppercase tracking-wide">{label}</p>

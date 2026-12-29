@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import Link from 'next/link';
 import {
-  Banknote, CreditCard, LifeBuoy, Mail, Receipt, Send, TrendingDown, TrendingUp, UserPlus, Users, Clock, XCircle, Zap,
+  ArrowRightLeft, Banknote, CreditCard, LifeBuoy, Mail, Receipt, Send, TrendingDown, TrendingUp, UserPlus, Users, Clock, XCircle, Zap,
 } from 'lucide-react';
 import type { DashboardData, FunnelPeriod } from '@/lib/admin-dashboard-data';
 import type { CoproDeadline } from '@/lib/admin-dashboard';
@@ -338,7 +338,7 @@ export default function DashboardView({ data, period, now }: { data: DashboardDa
         </div>
       )}
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <AdminStatCard
           label="Revenu mensuel récurrent"
           value={orDash(kpis.mrr, formatAdminCurrency)}
@@ -375,6 +375,16 @@ export default function DashboardView({ data, period, now }: { data: DashboardDa
           sub={kpis.subscriptionRate ? `${kpis.subscriptionRate.subscribed} abonnées / ${kpis.subscriptionRate.copros} copropriétés avec syndic` : undefined}
           icon={TrendingUp}
           color="bg-teal-100 text-teal-600"
+        />
+        <AdminStatCard
+          label="Conversion essai → payant"
+          value={orDash(kpis.trialConversion, (t) => (t.finished > 0 ? `${t.rate} %` : NONE))}
+          sub={kpis.trialConversion
+            ? `${kpis.trialConversion.converted} / ${kpis.trialConversion.finished} essai${plural(kpis.trialConversion.finished)} terminé${plural(kpis.trialConversion.finished)} (${kpis.trialConversion.windowDays} j) · ${kpis.trialConversion.ongoing} en cours`
+            : undefined}
+          icon={ArrowRightLeft}
+          color="bg-amber-100 text-amber-600"
+          className="lg:col-span-2"
         />
         <AdminStatCard
           label="Taux de résiliation"
