@@ -5,7 +5,7 @@ vi.mock('@/lib/stripe', () => ({
   getAddonKeyFromPrice: (price: string) => (price === 'price_addon' ? 'charges_speciales' : null),
 }));
 
-import { describeCharge, getInvoiceSubscriptionLabel } from '../admin-stripe-charges';
+import { describeCharge, fetchSubscriptionLabelsByPaymentIntent, getInvoiceSubscriptionLabel } from '../admin-stripe-charges';
 
 const line = (price: string, description: string | null = null) => ({
   description,
@@ -21,6 +21,21 @@ describe('describeCharge', () => {
     expect(describeCharge({ ...charge, disputed: true }).label).toBe('Contesté');
     expect(describeCharge({ ...charge, status: 'pending' }).label).toBe('En attente');
     expect(describeCharge(charge).label).toBe('Réussi');
+  });
+});
+
+describe('fetchSubscriptionLabelsByPaymentIntent', () => {
+  it('nomme les paiements demandés en une seule lecture groupée', async () => {
+    const payment = (intent: string, price: string) => ({
+      payment: { payment_intent: intent },
+      invoice: { lines: { data: [line(price)] } },
+    });
+    const list = vi.fn(() => ({ autoPagingToArray: async () => [payment('pi_1', 'price_confort'), payment('pi_autre', 'price_addon')] }));
+
+    const labels = await fetchSubscriptionLabelsByPaymentIntent({ invoicePayments: { list } } as never, ['pi_1']);
+
+    expect(labels).toEqual({ pi_1: 'Confort' });
+    expect(list).toHaveBeenCalledTimes(1);
   });
 });
 

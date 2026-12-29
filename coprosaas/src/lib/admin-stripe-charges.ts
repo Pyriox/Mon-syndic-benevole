@@ -56,23 +56,24 @@ export async function fetchSubscriptionLabelsByPaymentIntent(
   stripe: Stripe,
   paymentIntentIds: string[],
 ): Promise<Record<string, string>> {
-  const uniqueIds = [...new Set(paymentIntentIds)];
-  const results = await Promise.allSettled(
-    uniqueIds.map(async (paymentIntentId) => {
-      const payments = await stripe.invoicePayments.list({
-        payment: { type: 'payment_intent', payment_intent: paymentIntentId },
-        expand: ['data.invoice'],
-        limit: 1,
-      });
-      const invoice = payments.data[0]?.invoice;
-      if (!invoice || typeof invoice === 'string' || !('lines' in invoice)) return null;
-      return getInvoiceSubscriptionLabel(invoice.lines?.data ?? []);
-    }),
-  );
-
+  const wanted = new Set(paymentIntentIds);
   const labels: Record<string, string> = {};
-  results.forEach((result, index) => {
-    if (result.status === 'fulfilled' && result.value) labels[uniqueIds[index]] = result.value;
-  });
+  if (wanted.size === 0) return labels;
+
+  // Une lecture groupée des règlements de factures récents plutôt qu'un appel par paiement.
+  // Le libellé est accessoire : son échec ne doit pas masquer les paiements.
+  try {
+    const payments = await stripe.invoicePayments
+      .list({ limit: 100, expand: ['data.invoice'] })
+      .autoPagingToArray({ limit: 200 });
+    for (const { payment, invoice } of payments) {
+      const intent = typeof payment.payment_intent === 'string' ? payment.payment_intent : payment.payment_intent?.id;
+      if (!intent || !wanted.has(intent) || !invoice || typeof invoice === 'string' || !('lines' in invoice)) continue;
+      const label = getInvoiceSubscriptionLabel(invoice.lines?.data ?? []);
+      if (label) labels[intent] = label;
+    }
+  } catch (error) {
+    console.error('[admin] Libellés des paiements indisponibles :', error);
+  }
   return labels;
 }

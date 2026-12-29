@@ -107,7 +107,7 @@ export const getCachedRecentStripeCharges = unstable_cache(
       description: c.description ?? null,
       paymentIntentId: typeof c.payment_intent === 'string' ? c.payment_intent : null,
     })));
-    // Une requête Stripe par paiement : c'est la partie la plus coûteuse à mettre en cache.
+    // Le libellé des paiements demande une lecture de factures de plus : d'où le cache.
     const labels = await fetchSubscriptionLabelsByPaymentIntent(
       stripe,
       charges.flatMap((c) => (c.paymentIntentId ? [c.paymentIntentId] : [])),

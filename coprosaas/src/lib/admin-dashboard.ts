@@ -1,8 +1,5 @@
 import type { CoproAddon } from '@/lib/subscription';
 
-/** Tarifs catalogue, pour l'affichage : le MRR réel vient de Stripe. */
-export const ADMIN_MRR_PRICES: Record<string, number> = { essentiel: 30, confort: 45, illimite: 80 };
-
 export type AdminStripeInvoiceLike = {
   id: string;
   amount_paid: number;
