@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import Modal from '@/components/ui/Modal';
 import Button from '@/components/ui/Button';
@@ -21,12 +22,13 @@ export default function CoproDelete({ coproprieteId, coproprieteNom }: CoproDele
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [deleted, setDeleted] = useState(false);
+  const [mustCancel, setMustCancel] = useState(false);
 
   const handleDelete = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     setError('');
-
+    setMustCancel(false);
     // Vérification par saisie du nom de la copropriété
     if (confirmName.trim() !== coproprieteNom) {
       setError('Le nom saisi ne correspond pas. Vérifiez la casse et les espaces.');
@@ -42,8 +44,9 @@ export default function CoproDelete({ coproprieteId, coproprieteNom }: CoproDele
         body: JSON.stringify({ password }),
       });
       if (!res.ok) {
-        const data = await res.json().catch(() => ({})) as { error?: string };
+        const data = await res.json().catch(() => ({})) as { error?: string; code?: string };
         setError(data.error ?? 'Impossible de supprimer la copropriété.');
+        setMustCancel(data.code === 'active_subscription');
         setLoading(false);
         return;
       }
@@ -63,7 +66,7 @@ export default function CoproDelete({ coproprieteId, coproprieteNom }: CoproDele
   return (
     <>
       <button
-        onClick={() => { setIsOpen(true); setConfirmName(''); setPassword(''); setError(''); }}
+        onClick={() => { setIsOpen(true); setConfirmName(''); setPassword(''); setError(''); setMustCancel(false); }}
         className="flex items-center gap-2 px-3 py-2 text-sm font-medium rounded-lg
                    text-red-600 hover:bg-red-50 border border-red-200 hover:border-red-300
                    transition-all duration-150"
@@ -134,7 +137,10 @@ export default function CoproDelete({ coproprieteId, coproprieteNom }: CoproDele
           </div>
 
           {error && (
-            <p className="text-sm text-red-600 font-medium">{error}</p>
+            <p className="text-sm text-red-600 font-medium">
+              {error}
+              {mustCancel && <Link href="/abonnement" className="ml-1 underline">Gérer mon abonnement</Link>}
+            </p>
           )}
 
           <div className="flex gap-3 pt-1">
