@@ -6,8 +6,21 @@ import { formatAdminCurrency, formatAdminDate } from '@/lib/admin-format';
 import { appendAdminFrom } from '@/lib/admin-list-params';
 import { formatStripeFetchedAt, getCachedRecentStripeCharges, loadDashboardStripe } from '@/lib/admin-stripe-cache';
 import { describeCharge } from '@/lib/admin-stripe-charges';
+import { findCoproSubscription, findPlanMismatches } from '@/lib/admin-subscriptions';
 import { selectAll } from '@/lib/admin-query';
+import { hasAddonAccess } from '@/lib/subscription';
 import { PlanBadge } from '../AdminBadges';
+import {
+  PlanMismatches, ScheduledCancellations, SUBSCRIPTION_STATUS_LABELS, SubscriberTable, UnpaidInvoices,
+} from './SubscriptionSections';
+
+type AddonRow = {
+  copropriete_id: string;
+  addon_key: string;
+  status: string;
+  current_period_end: string | null;
+  cancel_at_period_end: boolean | null;
+};
 
 type CoproRow = {
   id: string;
@@ -23,15 +36,6 @@ type CoproRow = {
 
 const CHARGE_TONES = { green: 'text-green-600', amber: 'text-amber-700', red: 'text-red-600', gray: 'text-gray-500' } as const;
 
-const SUBSCRIPTION_STATUS_LABELS: Record<string, string> = {
-  active: 'Actif',
-  trialing: 'En essai',
-  past_due: 'En retard de paiement',
-  unpaid: 'Impayé',
-  incomplete: 'Paiement incomplet',
-  paused: 'En pause',
-};
-
 const PLAN_CARDS = [
   { id: 'essentiel', label: 'Essentiel', color: 'bg-blue-500', textColor: 'text-blue-700' },
   { id: 'confort', label: 'Confort', color: 'bg-indigo-500', textColor: 'text-indigo-700' },
@@ -41,7 +45,7 @@ const PLAN_CARDS = [
 export default async function AdminAbonnementsPage() {
   const { admin } = await requireAdminPage();
 
-  const [{ data: allCopros, error: coprosError }, { data: adminUsersRows, error: adminsError }, stripeBilling] = await Promise.all([
+  const [{ data: allCopros, error: coprosError }, { data: adminUsersRows, error: adminsError }, stripeBilling, addons] = await Promise.all([
     selectAll<CoproRow>((from, to) =>
       admin
         .from('coproprietes')
@@ -51,6 +55,14 @@ export default async function AdminAbonnementsPage() {
     ),
     admin.from('admin_users').select('user_id'),
     loadDashboardStripe(),
+    selectAll<AddonRow>((from, to) =>
+      admin
+        .from('copro_addons')
+        .select('copropriete_id, addon_key, status, current_period_end, cancel_at_period_end')
+        .eq('addon_key', 'charges_speciales')
+        .order('copropriete_id')
+        .range(from, to),
+    ),
   ]);
 
   const adminUserIds = new Set((adminUsersRows ?? []).map((r: { user_id: string }) => r.user_id));
@@ -82,7 +94,50 @@ export default async function AdminAbonnementsPage() {
     ? computeSubscriptionStats(stripeBilling.subscriptions, stripeBilling.invoices, { ...adminExclusions(adminUserIds, allCopros), now }).mrr
     : null;
   const coproById = new Map(copros.map((c) => [c.id, c]));
-  const upcomingRenewals = classifyDeadlines(copros, now, { renewalDays: 30 }).renewals;
+  const deadlines = classifyDeadlines(copros, now, { renewalDays: 30 });
+  const upcomingRenewals = deadlines.renewals;
+
+  const addonCoproIds = new Set(addons.data.filter((addon) => hasAddonAccess(addon, now.toISOString())).map((addon) => addon.copropriete_id));
+  const addonCount = copros.filter((c) => addonCoproIds.has(c.id)).length;
+
+  const exclusions = adminExclusions(adminUserIds, allCopros);
+  const coproByCustomer = new Map(allCopros.flatMap((c) => (c.stripe_customer_id ? [[c.stripe_customer_id, c] as const] : [])));
+  const unpaidRows = stripeBilling && dbOk
+    ? stripeBilling.unpaid
+      .filter((invoice) => !(invoice.customerId && exclusions.excludedCustomerIds.has(invoice.customerId)))
+      .map((invoice) => {
+        const copro = invoice.customerId ? coproByCustomer.get(invoice.customerId) : undefined;
+        return { ...invoice, coproId: copro?.id ?? null, coproName: copro?.nom ?? null };
+      })
+    : null;
+  const mismatches = stripeBilling && dbOk ? findPlanMismatches(copros, stripeBilling.subscriptions, now) : [];
+
+  const subscribed = stripeBilling && dbOk
+    ? copros.flatMap((copro) => {
+      const sub = findCoproSubscription(copro, stripeBilling.subscriptions);
+      return sub ? [{ copro, sub }] : [];
+    })
+    : null;
+  const syndicIds = [...new Set((subscribed ?? []).flatMap(({ copro }) => (copro.syndic_id ? [copro.syndic_id] : [])))];
+  const { data: profiles } = syndicIds.length > 0
+    ? await admin.from('profiles').select('id, full_name, email').in('id', syndicIds)
+    : { data: [] };
+  const syndicNames = new Map((profiles ?? []).map((p) => [p.id as string, (p.full_name || p.email) as string | null]));
+  const subscriberRows = subscribed
+    ?.map(({ copro, sub }) => ({
+      coproId: copro.id,
+      coproName: copro.nom,
+      planId: copro.plan_id,
+      syndicId: copro.syndic_id,
+      syndicName: copro.syndic_id ? syndicNames.get(copro.syndic_id) ?? null : null,
+      hasAddon: addonCoproIds.has(copro.id),
+      status: sub.status,
+      yearlyAmount: sub.monthlyAmount * 12,
+      nextDate: copro.plan_period_end,
+      ending: !!copro.plan_cancel_at_period_end,
+      subscriptionId: sub.id,
+    }))
+    .sort((a, b) => (a.nextDate ?? '9999').localeCompare(b.nextDate ?? '9999')) ?? null;
 
   // Sans la liste complète des copropriétés, tout abonnement paraîtrait orphelin : on ne conclut pas.
   const orphanSubscriptions = stripeBilling && !coprosError
@@ -106,6 +161,7 @@ export default async function AdminAbonnementsPage() {
     dbOk ? null : 'copropriétés',
     stripeBilling ? null : 'abonnements Stripe',
     recent ? null : 'paiements Stripe',
+    addons.error ? 'options' : null,
   ].filter(Boolean) as string[];
   // La plus ancienne des deux lectures : ne pas annoncer des données plus fraîches qu'elles ne sont.
   const fetchedAt = [stripeBilling?.fetchedAt, recent?.fetchedAt].filter((value): value is string => !!value).sort()[0];
@@ -224,7 +280,10 @@ export default async function AdminAbonnementsPage() {
         ))}
       </div>
 
-      <div className="grid md:grid-cols-2 gap-6">
+      <PlanMismatches rows={mismatches} />
+      <UnpaidInvoices rows={unpaidRows} />
+
+      <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5">
           <p className="text-sm font-semibold text-gray-800 mb-4">Répartition des plans actifs</p>
           <div className="space-y-4">
@@ -248,6 +307,9 @@ export default async function AdminAbonnementsPage() {
               );
             })}
           </div>
+          {!addons.error && dbOk && (
+            <p className="mt-3 text-xs text-gray-500">{addonCount} avec l’option Charges spéciales</p>
+          )}
           <div className="mt-4 pt-4 border-t border-gray-100 grid grid-cols-4 gap-2 text-center text-xs">
             <div>
               <p className="font-bold text-amber-700">{orDash(nbEssai)}</p>
@@ -297,7 +359,11 @@ export default async function AdminAbonnementsPage() {
             </div>
           )}
         </div>
+
+        <ScheduledCancellations rows={dbOk ? deadlines.cancellations : null} />
       </div>
+
+      <SubscriberTable rows={subscriberRows} />
 
       <section>
         <p className="text-sm font-semibold text-gray-900 mb-3">Accéder par statut</p>
