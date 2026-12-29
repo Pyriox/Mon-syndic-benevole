@@ -127,7 +127,7 @@ export default async function AdminCopropietesPage({
       )}
 
       {/* ── Filters, stats, table ── */}
-      <Suspense><AdminSearch placeholder="Rechercher une copropriete, ville, CP..." defaultValue={q ?? ''} /></Suspense>
+      <Suspense><AdminSearch placeholder="Rechercher une copropriété, ville, CP, syndic…" defaultValue={q ?? ''} /></Suspense>
 
           {/* ── Stats ── */}
           <div className="flex items-center gap-4 flex-wrap">
@@ -280,6 +280,9 @@ export default async function AdminCopropietesPage({
                         <span className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-indigo-50 text-indigo-700 text-xs font-bold">
                           {c.lots_count}
                         </span>
+                        {!!c.nombre_lots && c.nombre_lots !== c.lots_count && (
+                          <p className="mt-1 text-[11px] text-gray-400">{c.nombre_lots} déclarés</p>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-center hidden md:table-cell">
                         <span className="text-xs text-gray-600 font-medium">{c.members_count}</span>

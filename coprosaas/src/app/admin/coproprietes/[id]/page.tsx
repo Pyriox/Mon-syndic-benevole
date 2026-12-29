@@ -5,6 +5,8 @@ export const dynamic = 'force-dynamic';
 
 import { requireAdminPage } from '@/lib/admin-page';
 import { notFound } from 'next/navigation';
+import { Suspense } from 'react';
+import CoproOverview from './CoproOverview';
 import { ArrowLeft, Clock, History, TrendingDown, TrendingUp, Users, FileText, CalendarDays, CreditCard, ExternalLink, Send, ShieldAlert } from 'lucide-react';
 import Link from 'next/link';
 import AdminCoproActions from '../../AdminCoproActions';
@@ -69,7 +71,7 @@ export default async function AdminCoproDetail({
   ] = await Promise.all([
     admin
       .from('coproprietes')
-      .select('id, nom, adresse, code_postal, ville, nombre_lots, plan, plan_id, plan_period_end, plan_cancel_at_period_end, stripe_customer_id, stripe_subscription_id, created_at')
+      .select('id, nom, adresse, code_postal, ville, nombre_lots, syndic_id, plan, plan_id, plan_period_end, plan_cancel_at_period_end, stripe_customer_id, stripe_subscription_id, created_at')
       .eq('id', id)
       .single(),
     admin
@@ -405,6 +407,18 @@ export default async function AdminCoproDetail({
           </section>
         );
       })()}
+
+      <Suspense fallback={<div className="h-40 animate-pulse rounded-xl border border-gray-200 bg-gray-50" />}>
+        <CoproOverview
+          admin={admin}
+          coproId={id}
+          coproNom={copro.nom}
+          syndicId={copro.syndic_id}
+          declaredLots={copro.nombre_lots}
+          stripeCustomerId={copro.stripe_customer_id}
+          hasSubscription={!!copro.stripe_subscription_id}
+        />
+      </Suspense>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
         <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-blue-800">
