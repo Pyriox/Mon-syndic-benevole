@@ -1,5 +1,5 @@
 // Acquisition et rétention sur une période choisie, comparée à la période précédente.
-import { cohortConversionRate, excludeAdminEvents, type IdentifiedEvent } from './cohort';
+import { cohortConversionRate, excludeAdminEvents, excludeInvitedSignups, type IdentifiedEvent } from './cohort';
 
 export const PERIOD_OPTIONS = [7, 30, 90] as const;
 export type PeriodDays = (typeof PERIOD_OPTIONS)[number];
@@ -9,7 +9,7 @@ export const PERIOD_EVENT_TYPES = [
   'payment_failed', 'subscription_cancelled', 'trial_cancelled',
 ];
 
-export type PeriodEvent = IdentifiedEvent & { event_type: string };
+export type PeriodEvent = IdentifiedEvent & { event_type: string; source?: string | null };
 export type PeriodCopro = { created_at: string | null; syndic_id: string | null };
 
 export const PERIOD_METRICS = [
@@ -61,7 +61,7 @@ export function buildPeriodReport({
 }): PeriodReport {
   const currentStart = nowMs - days * DAY_MS;
   const previousStart = nowMs - 2 * days * DAY_MS;
-  const clientEvents = excludeAdminEvents(events, adminUserIds);
+  const clientEvents = excludeInvitedSignups(excludeAdminEvents(events, adminUserIds));
   const clientCopros = copros.filter((copro) => !copro.syndic_id || !adminUserIds.has(copro.syndic_id));
   const time = (value: string | null) => (value ? Date.parse(value) : Number.NaN);
   const isPaid = (event: PeriodEvent) => paidUserEmails.has((event.user_email ?? '').toLowerCase());

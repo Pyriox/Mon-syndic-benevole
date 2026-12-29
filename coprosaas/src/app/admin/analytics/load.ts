@@ -15,6 +15,7 @@ import {
   type UserEventRow,
 } from './metrics';
 import { buildPeriodReport, PERIOD_EVENT_TYPES, type PeriodDays, type PeriodEvent } from './period';
+import { EVENT_SOURCE_COLUMN, excludeInvitedSignups } from './cohort';
 
 type AdminClient = ReturnType<typeof createAdminClient>;
 
@@ -87,7 +88,7 @@ export async function loadPeriodReport(admin: AdminClient, days: PeriodDays, now
   const [shared, events, copros] = await Promise.all([
     sharedPromise,
     selectAll<PeriodEvent>((from, to) => admin.from('user_events')
-      .select('event_type, created_at, user_email, user_id')
+      .select(`event_type, created_at, user_email, user_id, ${EVENT_SOURCE_COLUMN}`)
       .in('event_type', PERIOD_EVENT_TYPES)
       .gte('created_at', sinceIso)
       .order('created_at', { ascending: false }).order('id').range(from, to)),
@@ -125,7 +126,7 @@ export async function loadAnalyticsMetrics(admin: AdminClient, nowMs: number, sh
     { data: recentProfiles,     error: errProfiles },
     activeUsersCountResult,
     { data: activePlanRows,     error: errPlans },
-    activeTrialsCountResult,
+    { data: activeTrialRows,    error: errTrials },
     { data: sessionRows },
     { data: conversionFeedRows },
     { data: signupFeedRows },
@@ -134,7 +135,7 @@ export async function loadAnalyticsMetrics(admin: AdminClient, nowMs: number, sh
     getGa4AdminAnalytics(),
     // Acquisition events 30j
     selectAll<UserEventRow>((from, to) => admin.from('user_events')
-      .select('event_type, created_at, user_email, user_id')
+      .select(`event_type, created_at, user_email, user_id, ${EVENT_SOURCE_COLUMN}`)
       .in('event_type', ['user_registered', 'begin_checkout', 'trial_started', 'subscription_created'])
       .gte('created_at', last30dIso)
       .order('created_at', { ascending: false }).order('id').range(from, to)),
@@ -156,15 +157,18 @@ export async function loadAnalyticsMetrics(admin: AdminClient, nowMs: number, sh
       .gte('last_active_at', last14dIso)
       .order('last_active_at', { ascending: false })
       .limit(500),
-    // Count actifs 30j (source de vérité pour internalActive30d)
-    admin.from('profiles')
-      .select('id', { count: 'exact', head: true })
-      .not('last_active_at', 'is', null)
-      .gte('last_active_at', last30dIso),
+    // Count actifs 30j (source de vérité pour internalActive30d), hors admins
+    sharedPromise.then(({ adminUserIds }) => {
+      const query = admin.from('profiles')
+        .select('id', { count: 'exact', head: true })
+        .not('last_active_at', 'is', null)
+        .gte('last_active_at', last30dIso);
+      return adminUserIds.size > 0 ? query.not('id', 'in', `(${[...adminUserIds].join(',')})`) : query;
+    }),
     // Plan actif pour MRR
     selectAll<PlanDistributionRow>((from, to) => admin.from('coproprietes').select('plan_id, syndic_id').eq('plan', 'actif').order('id').range(from, to)),
     // Essais actifs
-    admin.from('coproprietes').select('id', { count: 'exact', head: true }).eq('plan', 'essai'),
+    selectAll<{ syndic_id: string | null }>((from, to) => admin.from('coproprietes').select('syndic_id').eq('plan', 'essai').order('id').range(from, to)),
     // Sessions 7j
     selectAll<SessionRow>((from, to) => admin.from('user_sessions')
       .select('started_at, ended_at, last_activity_at, user_id')
@@ -176,18 +180,18 @@ export async function loadAnalyticsMetrics(admin: AdminClient, nowMs: number, sh
       .in('event_type', ['subscription_created', 'trial_started', 'payment_failed', 'subscription_cancelled'])
       .order('created_at', { ascending: false })
       .limit(20),
-    // Feed inscriptions — séparé pour garantir la présence
+    // Feed inscriptions — séparé pour garantir la présence ; marge pour les invités écartés ensuite
     admin.from('user_events')
-      .select('event_type, created_at, user_email, user_id, label, severity')
+      .select(`event_type, created_at, user_email, user_id, label, severity, ${EVENT_SOURCE_COLUMN}`)
       .eq('event_type', 'user_registered')
       .order('created_at', { ascending: false })
-      .limit(15),
+      .limit(100),
   ]);
 
   // Combine les deux feeds (déjà triés desc par created_at, merge stable)
   const combinedFeedRows: RecentFeedEvent[] = [
     ...(conversionFeedRows ?? []),
-    ...(signupFeedRows ?? []),
+    ...excludeInvitedSignups((signupFeedRows ?? []) as Array<RecentFeedEvent & { source: string | null }>).slice(0, 15),
   ].sort((a, b) => Date.parse(b.created_at ?? '0') - Date.parse(a.created_at ?? '0'));
 
   const metrics = buildAdminAnalyticsMetrics({
@@ -202,13 +206,14 @@ export async function loadAnalyticsMetrics(admin: AdminClient, nowMs: number, sh
     recentFeedEvents:   combinedFeedRows,
     paidUserEmails:     shared.paidUserEmails,
     activeUsersCount:   activeUsersCountResult.count ?? recentProfiles?.length ?? 0,
-    activeTrialsCount:  activeTrialsCountResult.count ?? 0,
+    activeTrialRows:    (activeTrialRows    ?? []) as Array<{ syndic_id: string | null }>,
     nowMs,
   });
 
   return {
     analytics,
     metrics,
-    hasError: Boolean(shared.hasError || errUserEvents || errBillingAlerts || errCopros || errProfiles || errPlans),
+    hasError: Boolean(shared.hasError || errUserEvents || errBillingAlerts || errCopros || errProfiles || errPlans
+      || errTrials || activeUsersCountResult.error),
   };
 }

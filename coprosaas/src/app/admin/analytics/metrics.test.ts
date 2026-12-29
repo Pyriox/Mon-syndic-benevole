@@ -63,7 +63,7 @@ describe('buildAdminAnalyticsMetrics', () => {
       adminRows,
       activeUsersCount: 1,
       activePlanRows: [] as PlanDistributionRow[],
-      activeTrialsCount: 0,
+      activeTrialRows: [],
       sessionRows: [] as SessionRow[],
       recentFeedEvents: [] as RecentFeedEvent[],
       paidUserEmails: new Set<string>(),
@@ -96,7 +96,7 @@ describe('buildAdminAnalyticsMetrics — churn, conversion et MRR', () => {
       adminRows: [],
       activeUsersCount: 0,
       activePlanRows: [],
-      activeTrialsCount: 0,
+      activeTrialRows: [],
       sessionRows: [],
       recentFeedEvents: [],
       paidUserEmails: new Set<string>(),
@@ -104,6 +104,17 @@ describe('buildAdminAnalyticsMetrics — churn, conversion et MRR', () => {
       ...overrides,
     });
   }
+
+  it('ne compte ni les invités dans les inscriptions ni les copropriétés des admins dans les essais', () => {
+    const metrics = build({
+      recentUserEvents: [ev('user_registered', 2, 'syndic'), { ...ev('user_registered', 1, 'invite'), source: 'invitation' }],
+      activeTrialRows: [{ syndic_id: 'syndic' }, { syndic_id: 'admin-1' }],
+      adminRows: [{ user_id: 'admin-1' }],
+    });
+
+    expect(metrics.internalMetrics.find((item) => item.label === 'Inscriptions')?.value30d).toBe(1);
+    expect(metrics.activeTrials).toBe(1);
+  });
 
   it('calcule le MRR/ARR avec les tarifs du dashboard et isole les plans sans tarif', () => {
     const metrics = build({

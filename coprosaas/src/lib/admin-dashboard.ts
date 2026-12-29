@@ -118,33 +118,43 @@ const endedAfterPayingTrial = (sub: AdminSubscriptionLike) => sub.status === 'ca
 
 const subscriptionKey = (sub: AdminSubscriptionLike) => sub.customerId ?? sub.id;
 
-/** Essais Stripe terminés sur la fenêtre : convertis (premier paiement après l'essai) ou perdus. */
+/**
+ * Essais Stripe terminés sur la fenêtre. Seule une facture réellement payée vaut conversion :
+ * le statut « active » précède l'encaissement et un impayé peut durer des semaines.
+ */
 export function computeTrialConversion(
   subscriptions: AdminSubscriptionLike[],
+  invoices: AdminStripeInvoiceLike[],
   { now, windowDays, ...exclusions }: SubscriptionExclusions & { now: Date; windowDays: number },
 ) {
   const nowSeconds = now.getTime() / 1000;
   const since = nowSeconds - windowDays * DAY_S;
   const trials = keepSubscriptions(subscriptions, exclusions).filter((sub) => sub.trialEnd != null);
+  const paid = new Set(invoices.filter((invoice) => invoice.amount_paid > 0).map((invoice) => invoice.subscriptionId));
 
-  const isConverted = (sub: AdminSubscriptionLike) => SUBSCRIBED_STATUSES.includes(sub.status) || endedAfterPayingTrial(sub);
-  // Un essai annulé avant son terme est perdu à la date d'annulation, pas à la fin prévue.
-  const outcomeTime = (sub: AdminSubscriptionLike) => (isConverted(sub) ? sub.trialEnd! : (sub.endedAt ?? sub.trialEnd!));
-  const ending = trials.filter((sub) => (isConverted(sub) || sub.status === 'canceled')
-    && outcomeTime(sub) <= nowSeconds && outcomeTime(sub) >= since);
-  // Par client : un essai perdu puis une souscription ultérieure compte comme une conversion.
-  const outcomes = new Map<string, boolean>();
-  for (const sub of ending) {
-    const key = subscriptionKey(sub);
-    outcomes.set(key, (outcomes.get(key) ?? false) || isConverted(sub));
+  const converted = new Set<string>();
+  const pending = new Set<string>();
+  const lost = new Set<string>();
+  for (const sub of trials) {
+    const isOver = sub.trialEnd! <= nowSeconds;
+    const outcome = isOver && paid.has(sub.id) ? converted
+      : sub.status === 'canceled' ? lost
+      : isOver ? pending
+      : null;
+    // Un essai annulé avant son terme est perdu à la date d'annulation, pas à la fin prévue.
+    const time = outcome === lost ? (sub.endedAt ?? sub.trialEnd!) : sub.trialEnd!;
+    if (outcome && time >= since && time <= nowSeconds) outcome.add(subscriptionKey(sub));
   }
-  const converted = [...outcomes.values()].filter(Boolean).length;
-  const finished = outcomes.size;
+  // Par client : un essai perdu puis une souscription payée compte comme une conversion.
+  for (const key of converted) pending.delete(key);
+  for (const key of [...converted, ...pending]) lost.delete(key);
+  const finished = converted.size + lost.size;
 
   return {
-    converted,
+    converted: converted.size,
     finished,
-    rate: finished > 0 ? Math.round((converted / finished) * 100) : 0,
+    rate: finished > 0 ? Math.round((converted.size / finished) * 100) : 0,
+    pending: pending.size,
     ongoing: new Set(trials.filter((sub) => sub.status === 'trialing' && sub.trialEnd! > nowSeconds).map(subscriptionKey)).size,
   };
 }

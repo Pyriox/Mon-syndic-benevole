@@ -380,7 +380,7 @@ export default function DashboardView({ data, period, now }: { data: DashboardDa
           label="Conversion essai → payant"
           value={orDash(kpis.trialConversion, (t) => (t.finished > 0 ? `${t.rate} %` : NONE))}
           sub={kpis.trialConversion
-            ? `${kpis.trialConversion.converted} / ${kpis.trialConversion.finished} essai${plural(kpis.trialConversion.finished)} terminé${plural(kpis.trialConversion.finished)} (${kpis.trialConversion.windowDays} j) · ${kpis.trialConversion.ongoing} en cours`
+            ? `${kpis.trialConversion.converted} / ${kpis.trialConversion.finished} essai${plural(kpis.trialConversion.finished)} terminé${plural(kpis.trialConversion.finished)} (${kpis.trialConversion.windowDays} j)${kpis.trialConversion.pending ? ` · ${kpis.trialConversion.pending} en attente de paiement` : ''} · ${kpis.trialConversion.ongoing} en cours`
             : undefined}
           icon={ArrowRightLeft}
           color="bg-amber-100 text-amber-600"

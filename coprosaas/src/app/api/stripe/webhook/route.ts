@@ -308,6 +308,16 @@ export async function POST(req: NextRequest) {
             ]);
             const userEmail = syndicUser?.email;
             if (userEmail && coproData) {
+              // Journalisé avant l'e-mail : un envoi en échec ne doit pas effacer l'événement.
+              await logUserEvent(
+                adminClient,
+                userEmail,
+                subPlan === 'essai' ? 'trial_started' : 'subscription_created',
+                subPlan === 'essai'
+                  ? `Essai démarré — ${coproData.nom}`
+                  : `Abonnement activé — ${coproData.nom} (${getPlanLabel(session.metadata?.plan_id)})`,
+                userId,
+              );
               const prenom = (((syndicUser?.user_metadata?.prenom as string | undefined)?.trim()) ||
                 (syndicUser?.user_metadata?.full_name as string | undefined)?.split(' ')[0]) ?? null;
               const emailParams: SubscriptionEmailParams = {
@@ -332,15 +342,6 @@ export async function POST(req: NextRequest) {
                 legalReference: subId ?? coproId,
                 payload: { planId: session.metadata?.plan_id ?? null, planState: subPlan },
               });
-              await logUserEvent(
-                adminClient,
-                userEmail,
-                subPlan === 'essai' ? 'trial_started' : 'subscription_created',
-                subPlan === 'essai'
-                  ? `Essai démarré — ${coproData.nom}`
-                  : `Abonnement activé — ${coproData.nom} (${getPlanLabel(session.metadata?.plan_id)})`,
-                userId,
-              );
             }
           } catch (e) {
             console.error('[Stripe webhook] Erreur email checkout:', e);
@@ -396,6 +397,13 @@ export async function POST(req: NextRequest) {
               // Priorité au planId issu des items Stripe (fiable après upgrade/downgrade),
               // fallback sur les métadonnées de l'abonnement.
               const resolvedPlanId = subscriptionSnapshot.planId ?? subMeta?.plan_id ?? null;
+              if (isCancelScheduled) {
+                await logUserEvent(adminClient, email, 'subscription_cancel_scheduled', `Résiliation programmée — ${coproNom}`, userId);
+              } else if (isTrialToPaid) {
+                await logUserEvent(adminClient, email, 'subscription_created', `Abonnement activé — ${coproNom} (${getPlanLabel(resolvedPlanId)})`, userId);
+              } else if (isPlanChanged) {
+                await logUserEvent(adminClient, email, 'subscription_plan_changed', `Plan modifié — ${coproNom} (${getPlanLabel(resolvedPlanId)})`, userId);
+              }
               if (isTrialToPaid || isRenewal || isCancelScheduled) {
                 const emailParams: SubscriptionEmailParams = {
                   prenom,
@@ -425,13 +433,6 @@ export async function POST(req: NextRequest) {
                   legalReference: sub['id'] as string,
                   payload: { planId: resolvedPlanId, status: subStatus },
                 });
-              }
-              if (isCancelScheduled) {
-                await logUserEvent(adminClient, email, 'subscription_cancel_scheduled', `Résiliation programmée — ${coproNom}`, userId);
-              } else if (isTrialToPaid) {
-                await logUserEvent(adminClient, email, 'subscription_created', `Abonnement activé — ${coproNom} (${getPlanLabel(resolvedPlanId)})`, userId);
-              } else if (isPlanChanged) {
-                await logUserEvent(adminClient, email, 'subscription_plan_changed', `Plan modifié — ${coproNom} (${getPlanLabel(resolvedPlanId)})`, userId);
               }
             }
           } catch (e) {
@@ -479,6 +480,24 @@ export async function POST(req: NextRequest) {
           const adminClient = createAdminClient();
           const { email, prenom, coproNom, userId } = await getSyndicInfoByCoproId(adminClient, coproId);
           if (email && coproNom) {
+            // Distingue churn payant (a déjà eu subscription_created) vs essai abandonné
+            const { count: paidCount } = await adminClient
+              .from('user_events')
+              .select('id', { count: 'exact', head: true })
+              .eq('event_type', 'subscription_created')
+              .eq('user_email', email.toLowerCase());
+            const churnEventType = (paidCount ?? 0) > 0 ? 'subscription_cancelled' : 'trial_cancelled';
+
+            await logUserEvent(
+              adminClient,
+              email,
+              churnEventType,
+              churnEventType === 'trial_cancelled'
+                ? `Essai abandonné — ${coproNom}`
+                : `Abonnement résilié — ${coproNom}`,
+              userId,
+            );
+
             const emailParams: SubscriptionEmailParams = {
               prenom,
               coproprieteNom: coproNom,
@@ -497,24 +516,6 @@ export async function POST(req: NextRequest) {
               legalReference: sub.id,
               payload: { planId: sub.metadata?.plan_id ?? null },
             });
-
-            // Distingue churn payant (a déjà eu subscription_created) vs essai abandonné
-            const { count: paidCount } = await adminClient
-              .from('user_events')
-              .select('id', { count: 'exact', head: true })
-              .eq('event_type', 'subscription_created')
-              .eq('user_email', email.toLowerCase());
-            const churnEventType = (paidCount ?? 0) > 0 ? 'subscription_cancelled' : 'trial_cancelled';
-
-            await logUserEvent(
-              adminClient,
-              email,
-              churnEventType,
-              churnEventType === 'trial_cancelled'
-                ? `Essai abandonné — ${coproNom}`
-                : `Abonnement résilié — ${coproNom}`,
-              userId,
-            );
           }
         } catch (e) {
           console.error('[Stripe webhook] Erreur email cancelled:', e);
@@ -585,6 +586,7 @@ export async function POST(req: NextRequest) {
         try {
           const { email, prenom, coproNom, userId } = await getSyndicInfoByCoproId(adminClient, copro.id);
           if (email && coproNom) {
+            await logUserEvent(adminClient, email, 'payment_failed', `Paiement échoué — ${coproNom}`, userId);
             const emailParams: SubscriptionEmailParams = {
               prenom,
               coproprieteNom: coproNom,
@@ -603,7 +605,6 @@ export async function POST(req: NextRequest) {
               legalReference: invoice.id,
               payload: { customerId },
             });
-            await logUserEvent(adminClient, email, 'payment_failed', `Paiement échoué — ${coproNom}`, userId);
           }
         } catch (e) {
           console.error('[Stripe webhook] Erreur email payment_failed:', e);

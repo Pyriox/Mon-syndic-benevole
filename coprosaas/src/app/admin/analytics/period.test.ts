@@ -56,6 +56,17 @@ describe('buildPeriodReport', () => {
     expect(report.conversion.trialToPaid).toBe(50);
   });
 
+  it('ne compte pas les copropriétaires invités comme des inscrits', () => {
+    const report = build({
+      events: [ev('user_registered', 3, 'syndic'), { ...ev('user_registered', 2, 'invite'), source: 'invitation' }],
+      syndicIdsWithCopro: new Set(['syndic']),
+    });
+
+    expect(report.current.registrations).toBe(1);
+    expect(report.blockedAtOnboarding).toBe(0);
+    expect(report.conversion.signupToOnboarding).toBe(100);
+  });
+
   it('n’accepte que les périodes proposées', () => {
     expect([parsePeriod('30'), parsePeriod('90'), parsePeriod('365'), parsePeriod(undefined)]).toEqual([30, 90, 7, 7]);
     expect(periodVariation(3, 2)).toBe(50);

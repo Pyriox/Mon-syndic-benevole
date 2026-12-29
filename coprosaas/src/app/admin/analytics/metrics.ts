@@ -1,6 +1,6 @@
 ﻿import { ADMIN_MRR_PRICES, buildEstimatedRevenueMetrics } from '@/lib/admin-dashboard';
 import type { Ga4AdminAnalytics } from '@/lib/ga4-admin';
-import { cohortConversionRate, excludeAdminEvents, identityKeys } from './cohort';
+import { cohortConversionRate, excludeAdminEvents, excludeInvitedSignups, identityKeys } from './cohort';
 
 // ── Types d'entrée ──────────────────────────────────────────────
 
@@ -9,6 +9,7 @@ export type UserEventRow = {
   created_at: string | null;
   user_email: string | null;
   user_id: string | null;
+  source?: string | null;
 };
 
 export type CoproActivityRow = {
@@ -146,7 +147,7 @@ export function buildAdminAnalyticsMetrics({
   adminRows,
   activeUsersCount,
   activePlanRows,
-  activeTrialsCount,
+  activeTrialRows,
   sessionRows,
   recentFeedEvents,
   paidUserEmails,
@@ -160,7 +161,7 @@ export function buildAdminAnalyticsMetrics({
   adminRows: AdminRow[];
   activeUsersCount: number;
   activePlanRows: PlanDistributionRow[];
-  activeTrialsCount: number;
+  activeTrialRows: Array<{ syndic_id: string | null }>;
   sessionRows: SessionRow[];
   recentFeedEvents: RecentFeedEvent[];
   /** Ensemble de tous les emails ayant eu subscription_created (all-time) — pour reclassifier les anciens subscription_cancelled */
@@ -173,7 +174,7 @@ export function buildAdminAnalyticsMetrics({
   const last30dMs = nowMs - 30 * 24 * 60 * 60 * 1000;
   const adminUserIds = new Set(adminRows.map((row) => row.user_id));
 
-  const filteredUserEvents = excludeAdminEvents(recentUserEvents, adminUserIds);
+  const filteredUserEvents = excludeInvitedSignups(excludeAdminEvents(recentUserEvents, adminUserIds));
   const filteredBillingAlerts = excludeAdminEvents(billingAlertEvents, adminUserIds);
   const filteredFeedEvents = excludeAdminEvents(recentFeedEvents, adminUserIds);
   const filteredCopros = recentCopros.filter((copro) => !copro.syndic_id || !adminUserIds.has(copro.syndic_id));
@@ -197,7 +198,7 @@ export function buildAdminAnalyticsMetrics({
     .filter(([planId]) => ADMIN_MRR_PRICES[planId] === undefined)
     .reduce((sum, [, count]) => sum + count, 0);
   const activeSubscriptions = filteredPlanRows.length;
-  const activeTrials = activeTrialsCount;
+  const activeTrials = activeTrialRows.filter((row) => !row.syndic_id || !adminUserIds.has(row.syndic_id)).length;
 
   // Alertes billing
   const paymentFailedEvents = filteredBillingAlerts.filter((e) => e.event_type === 'payment_failed');

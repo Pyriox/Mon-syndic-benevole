@@ -111,25 +111,39 @@ describe('computeTrialConversion', () => {
     trialEnd, endedAt: null, monthlyAmount: 30, ...extra,
   });
   const options = { excludedCustomerIds: new Set<string>(), excludedUserIds: new Set(['admin-1']), now: NOW, windowDays: 90 };
+  const invoice = (subscriptionId: string, amount = 300) => ({
+    id: `in-${subscriptionId}`, subscriptionId, customerId: null, amount_paid: amount, created: trialEnd, billingReason: null,
+  });
 
-  it('compte les essais convertis, perdus ou annulés en cours d’essai, sans les essais en cours ni les comptes admin', () => {
+  it('compte les essais payés ou perdus, sans les essais en cours ni les comptes admin', () => {
     const stats = computeTrialConversion([
       sub('paye', 'active'),
       sub('paye-puis-parti', 'canceled', { endedAt: seconds('2026-12-20T00:00:00Z') }),
       sub('perdu', 'canceled', { endedAt: trialEnd }),
+      sub('jamais-paye', 'canceled', { endedAt: seconds('2026-12-24T00:00:00Z') }),
       sub('annule-tot', 'canceled', { trialEnd: seconds('2027-01-05T00:00:00Z'), endedAt: seconds('2026-12-12T00:00:00Z') }),
       sub('relance', 'canceled', { customerId: 'cus-paye', endedAt: trialEnd }),
       sub('en-cours', 'trialing', { trialEnd: seconds('2027-01-05T00:00:00Z') }),
       sub('ancien', 'active', { trialEnd: seconds('2026-01-05T00:00:00Z') }),
       sub('admin', 'active', { userId: 'admin-1' }),
       sub('sans-essai', 'active', { trialEnd: null }),
-    ], options);
+    ], [invoice('paye'), invoice('paye-puis-parti'), invoice('ancien'), invoice('admin'), invoice('perdu', 0)], options);
 
-    expect(stats).toEqual({ converted: 2, finished: 4, rate: 50, ongoing: 1 });
+    expect(stats).toEqual({ converted: 2, finished: 5, rate: 40, pending: 0, ongoing: 1 });
+  });
+
+  it('met en attente, hors du taux, un essai terminé non encaissé', () => {
+    const stats = computeTrialConversion(
+      [sub('prelevement', 'active'), sub('impaye', 'past_due'), sub('paye', 'active')],
+      [invoice('paye')],
+      options,
+    );
+
+    expect(stats).toEqual({ converted: 1, finished: 1, rate: 100, pending: 2, ongoing: 0 });
   });
 
   it('renvoie zéro sans essai terminé', () => {
-    expect(computeTrialConversion([], options)).toEqual({ converted: 0, finished: 0, rate: 0, ongoing: 0 });
+    expect(computeTrialConversion([], [], options)).toEqual({ converted: 0, finished: 0, rate: 0, pending: 0, ongoing: 0 });
   });
 });
 

@@ -7,6 +7,14 @@ export type IdentifiedEvent = {
   user_id: string | null;
 };
 
+/** `metadata.source` des inscriptions, à sélectionner avec les événements. */
+export const EVENT_SOURCE_COLUMN = 'source:metadata->>source';
+
+/** Un copropriétaire invité rejoint une copropriété : ce n'est pas une acquisition. */
+export function excludeInvitedSignups<T extends { event_type: string; source?: string | null }>(rows: T[]): T[] {
+  return rows.filter((row) => !(row.event_type === 'user_registered' && row.source === 'invitation'));
+}
+
 export function excludeAdminEvents<T extends IdentifiedEvent>(rows: T[], adminUserIds: ReadonlySet<string>): T[] {
   return rows.filter((row) => {
     if (row.user_id) return !adminUserIds.has(row.user_id);

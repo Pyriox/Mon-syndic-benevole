@@ -43,7 +43,7 @@ export type DashboardData = {
     signups: { last30: number; previous30: number } | null;
     subscriptionRate: { rate: number; subscribed: number; copros: number } | null;
     churn: { rate: number; churned: number; everPaid: number } | null;
-    trialConversion: { rate: number; converted: number; finished: number; ongoing: number; windowDays: number } | null;
+    trialConversion: { rate: number; converted: number; finished: number; pending: number; ongoing: number; windowDays: number } | null;
   };
   todo: {
     support: number | null;
@@ -173,7 +173,7 @@ export async function loadAdminDashboard(
     : null;
   const stripeStats = stripe && stripeExclusions ? computeSubscriptionStats(stripe.subscriptions, { ...stripeExclusions, now }) : null;
   const trialConversion = stripe && stripeExclusions
-    ? computeTrialConversion(stripe.subscriptions, { ...stripeExclusions, now, windowDays: TRIAL_CONVERSION_DAYS })
+    ? computeTrialConversion(stripe.subscriptions, stripe.invoices, { ...stripeExclusions, now, windowDays: TRIAL_CONVERSION_DAYS })
     : null;
   const cash = stripe ? computeMonthlyCash(stripe.invoices, now) : null;
   const monthKeys = new Set(cash?.months.map((month) => month.key));

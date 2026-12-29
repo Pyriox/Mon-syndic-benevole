@@ -12,6 +12,9 @@ import { stripe } from '@/lib/stripe';
 const ADMIN_STRIPE_TAG = 'admin-stripe';
 const CACHE_OPTIONS = { revalidate: 300, tags: [ADMIN_STRIPE_TAG] };
 
+const subscriptionIdOf = (value: string | { id: string } | null | undefined) =>
+  (typeof value === 'string' ? value : value?.id ?? null);
+
 export const getCachedDashboardStripe = unstable_cache(
   async (invoicesSince: number) => {
     // Fenêtres bornées + pagination automatique : sans elles, Stripe ne renvoie que 100 objets
@@ -32,7 +35,7 @@ export const getCachedDashboardStripe = unstable_cache(
         amount_paid: inv.amount_paid / 100,
         status: inv.status ?? 'paid',
         customerId: typeof inv.customer === 'string' ? inv.customer : null,
-        subscriptionId: null,
+        subscriptionId: subscriptionIdOf(inv.parent?.subscription_details?.subscription),
         created: inv.created,
         paidAt: inv.status_transitions?.paid_at ?? null,
         billingReason: inv.billing_reason ?? null,
@@ -74,7 +77,7 @@ export const getCachedDashboardStripe = unstable_cache(
       })),
     };
   },
-  ['admin-stripe-dashboard-v3'],
+  ['admin-stripe-dashboard-v4'],
   CACHE_OPTIONS,
 );
 
