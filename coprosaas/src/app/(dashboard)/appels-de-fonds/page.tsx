@@ -7,6 +7,8 @@ export const metadata: Metadata = { title: 'Appels de fonds' };
 import { createClient } from '@/lib/supabase/server';
 import { requireCoproAccess } from '@/lib/supabase/require-copro-access';
 import EmptyState from '@/components/ui/EmptyState';
+import EarlierYearLink from '@/components/ui/EarlierYearLink';
+import { hasRowsBefore } from '@/lib/earlier-year';
 import AppelFondsActions from './AppelFondsActions';
 import AppelFondsCard from './AppelFondsCard';
 import AppelFondsSerieCard from './AppelFondsSerieCard';
@@ -173,6 +175,8 @@ export default async function AppelsDeFondsPage({ searchParams }: { searchParams
   confirmedSeries.sort((a, b) => cancelledRank(isSerieCancelled(a)) - cancelledRank(isSerieCancelled(b)));
 
   const totalCount = confirmedSeries.length + singles.length;
+  const hasEarlier = totalCount === 0
+    && await hasRowsBefore(db, 'appels_de_fonds', 'date_echeance', selectedCoproId ?? 'none', annee);
 
   return (
     <div className="max-w-5xl mx-auto space-y-6">
@@ -249,12 +253,15 @@ export default async function AppelsDeFondsPage({ searchParams }: { searchParams
           ))}
         </div>
       ) : (
-        <EmptyState
-          icon={<Wallet size={48} strokeWidth={1.5} />}
-          title="Aucun appel de fonds"
-          description={isSyndic ? "Pour un appel standard, terminez d’abord votre AG puis importez le budget voté. Sinon, créez un appel exceptionnel." : undefined}
-          action={isSyndic && (canWrite ? <AppelFondsActions coproprietes={coproprietes ?? []} showLabel specialChargesEnabled={specialChargesEnabled} /> : <UpgradeBanner />)}
-        />
+        <>
+          <EmptyState
+            icon={<Wallet size={48} strokeWidth={1.5} />}
+            title={hasEarlier ? `Aucun appel de fonds en ${annee}` : 'Aucun appel de fonds'}
+            description={isSyndic ? "Pour un appel standard, terminez d’abord votre AG puis importez le budget voté. Sinon, créez un appel exceptionnel." : undefined}
+            action={isSyndic && (canWrite ? <AppelFondsActions coproprietes={coproprietes ?? []} showLabel specialChargesEnabled={specialChargesEnabled} /> : <UpgradeBanner />)}
+          />
+          {hasEarlier && <EarlierYearLink annee={annee - 1} />}
+        </>
       )}
     </div>
   );

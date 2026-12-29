@@ -67,7 +67,7 @@ export default function DossierActions() {
             name="nom"
             value={nom}
             onChange={(e) => setNom(e.target.value)}
-            placeholder="Contrats prestataires, Travaux 2025…"
+            placeholder={`Contrats prestataires, Travaux ${new Date().getFullYear()}…`}
             required
           />
           {error && <p className="text-sm text-red-600">{error}</p>}
@@ -287,7 +287,7 @@ export function SubDossierActions({ parentId, dossier, hasDocuments, hasSubs, mo
             name="nom"
             value={nom}
             onChange={(e) => setNom(e.target.value)}
-            placeholder="Ex : 2024, Électricité, Travaux…"
+            placeholder={`Ex : ${new Date().getFullYear()}, Électricité, Travaux…`}
             required
           />
           {error && <p className="text-sm text-red-600">{error}</p>}

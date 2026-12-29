@@ -427,7 +427,7 @@ export default function AGActions({ coproprietes, showLabel, specialChargesEnabl
                 <div className="mt-2 flex items-start gap-2 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-800">
                   <AlertTriangle size={15} className="shrink-0 mt-0.5 text-red-500" />
                   <span>
-                    <strong>Date invalide :</strong> vérifiez le jour, le mois et l&apos;année (ex. : 18/02/2026).
+                    <strong>Date invalide :</strong> vérifiez le jour, le mois et l&apos;année (ex. : 18/02/{new Date().getFullYear()}).
                   </span>
                 </div>
               )}

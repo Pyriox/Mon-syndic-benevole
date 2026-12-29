@@ -272,6 +272,8 @@ export default function AideClient({ initial }: { initial: AideInitialData }) {
   const userRole = initial.userRole;
   const selectedCoproName = initial.selectedCoproName;
   const selectedCoproId = initial.selectedCoproId;
+  // Les exemples suivent l'année en cours : ils ne vieillissent pas.
+  const year = new Date().getFullYear();
 
   // Tickets support (chargés côté serveur)
   const [tickets, setTickets]               = useState<Ticket[]>(initial.tickets);
@@ -504,13 +506,13 @@ export default function AideClient({ initial }: { initial: AideInitialData }) {
           num: '1',
           color: 'bg-purple-100 text-purple-700',
           title: "L'AG vote le budget prévisionnel",
-          body: "Chaque année, l'Assemblée Générale vote le budget de l'exercice suivant. Ex : l'AG de juin 2026 vote le budget 2027.",
+          body: `Chaque année, l'Assemblée Générale vote le budget de l'exercice suivant. Ex : l'AG de juin ${year} vote le budget ${year + 1}.`,
         },
         {
           num: '2',
           color: 'bg-blue-100 text-blue-700',
           title: 'Le syndic crée les appels de fonds',
-          body: "Dans « Appels de fonds », créez une série liée à l'AG : 4 appels trimestriels avec des échéances en 2027 (01/01, 01/04, 01/07, 01/10). Les quotes-parts sont calculées automatiquement selon les tantièmes.",
+          body: `Dans « Appels de fonds », créez une série liée à l'AG : 4 appels trimestriels avec des échéances en ${year + 1} (01/01, 01/04, 01/07, 01/10). Les quotes-parts sont calculées automatiquement selon les tantièmes.`,
         },
         {
           num: '3',
@@ -522,7 +524,7 @@ export default function AideClient({ initial }: { initial: AideInitialData }) {
           num: '4',
           color: 'bg-green-100 text-green-700',
           title: "Le dashboard reflète l'exercice en cours",
-          body: "Les provisions 2027, les dépenses réelles et l'écart prévisionnel s'affichent automatiquement dès que les données sont saisies. Le solde impayé correspond aux appels de fonds échus dont les lignes ne sont pas marquées comme payées.",
+          body: `Les provisions ${year + 1}, les dépenses réelles et l'écart prévisionnel s'affichent automatiquement dès que les données sont saisies. Le solde impayé correspond aux appels de fonds échus dont les lignes ne sont pas marquées comme payées.`,
         },
         {
           num: '5',

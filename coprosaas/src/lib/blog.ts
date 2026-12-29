@@ -24,10 +24,10 @@ export interface BlogPost {
   faqs?: { q: string; a: string }[];
 }
 
-export const posts: BlogPost[] = [
+const drafts: BlogPost[] = [
   {
     slug: 'gerer-copropriete-sans-syndic-professionnel',
-    title: 'Gérer sa copropriété sans syndic professionnel : guide complet 2026',
+    title: 'Gérer sa copropriété sans syndic professionnel : guide complet {annee}',
     metaTitle: 'Gérer sa copropriété sans syndic professionnel',
     description:
       'Est-ce légal de gérer sa copropriété sans syndic professionnel ? Oui — l’ANAH recensait 52 839 syndics bénévoles au 1er janvier 2024. Découvrez les obligations, les erreurs à éviter et les outils pour se lancer sereinement.',
@@ -98,10 +98,10 @@ export const posts: BlogPost[] = [
   },
   {
     slug: 'appel-de-fonds-copropriete-calcul-repartition',
-    title: 'Appel de fonds copropriété : calcul, répartition et erreurs à éviter (2026)',
-    metaTitle: 'Appel de fonds copropriété 2026 : calcul, modèle, répartition',
+    title: 'Appel de fonds copropriété : calcul, répartition et erreurs à éviter ({annee})',
+    metaTitle: 'Appel de fonds copropriété {annee} : calcul, modèle, répartition',
     description:
-      'Appel de fonds copropriété : définition, calcul par tantièmes, modèle d\'avis de paiement, régularisation et impayés. Guide complet 2026 pour syndics bénévoles.',
+      'Appel de fonds copropriété : définition, calcul par tantièmes, modèle d\'avis de paiement, régularisation et impayés. Guide complet {annee} pour syndics bénévoles.',
     publishedAt: '2026-03-19',
     updatedAt: '2026-05-06',
     readingTime: 9,
@@ -169,7 +169,7 @@ export const posts: BlogPost[] = [
   },
   {
     slug: 'fonds-de-travaux-alur-obligations-montant-gestion',
-    title: 'Fonds de travaux ALUR : obligations, montant et gestion pratique (2026)',
+    title: 'Fonds de travaux ALUR : obligations, montant et gestion pratique ({annee})',
     metaTitle: 'Fonds de travaux loi ALUR : obligations, montant, gestion',
     description:
       'Fonds de travaux loi ALUR, obligatoire pour toutes les copropriétés depuis 2025 : montant minimum, déblocage, intérêts, vente d’un lot. Guide complet pour syndics bénévoles.',
@@ -255,7 +255,7 @@ export const posts: BlogPost[] = [
   {
     slug: 'comment-devenir-syndic-benevole',
     title: 'Comment devenir syndic bénévole ? Guide complet : élection, démarches, obligations',
-    metaTitle: 'Comment devenir syndic bénévole ? Guide 2026',
+    metaTitle: 'Comment devenir syndic bénévole ? Guide {annee}',
     description:
       'Élu syndic bénévole ? Voici quoi faire : archives en 15 jours, compte bancaire du syndicat, prestataires notifiés. Checklist + modèles LRAR inclus.',
     // 147 chars
@@ -317,10 +317,10 @@ export const posts: BlogPost[] = [
   },
   {
     slug: 'obligations-syndic-benevole',
-    title: 'Obligations du syndic bénévole : liste complète, délais légaux et sanctions (2026)',
-    metaTitle: 'Obligations du syndic bénévole : guide 2026',
+    title: 'Obligations du syndic bénévole : liste complète, délais légaux et sanctions ({annee})',
+    metaTitle: 'Obligations du syndic bénévole : guide {annee}',
     description:
-      'Syndic bénévole : 11 échéances légales, 5 fautes qui engagent votre responsabilité, modèles convocation/PV/mise en demeure. Checklist 2026 incluse.',
+      'Syndic bénévole : 11 échéances légales, 5 fautes qui engagent votre responsabilité, modèles convocation/PV/mise en demeure. Checklist {annee} incluse.',
     publishedAt: '2026-03-21',
     updatedAt: '2026-04-15',
     readingTime: 9,
@@ -377,8 +377,8 @@ export const posts: BlogPost[] = [
   },
   {
     slug: 'logiciel-syndic-benevole',
-    title: 'Comparatif logiciel syndic bénévole (2026) : comment bien choisir',
-    metaTitle: 'Comparatif logiciel syndic bénévole 2026 : prix et fonctions',
+    title: 'Comparatif logiciel syndic bénévole ({annee}) : comment bien choisir',
+    metaTitle: 'Comparatif logiciel syndic bénévole {annee} : prix et fonctions',
     description:
       'Comment choisir son logiciel de syndic bénévole ? Comparatif des fonctions indispensables, des prix (à partir de 360 €/an) et guide de migration depuis Excel.',
     publishedAt: '2026-03-21',
@@ -496,8 +496,8 @@ export const posts: BlogPost[] = [
   },
   {
     slug: 'assemblee-generale-copropriete-guide',
-    title: 'Assemblée générale copropriété : guide complet 2026 (convocation, votes, PV)',
-    metaTitle: 'Assemblée générale copropriété 2026 : convocation, votes, PV',
+    title: 'Assemblée générale copropriété : guide complet {annee} (convocation, votes, PV)',
+    metaTitle: 'Assemblée générale copropriété {annee} : convocation, votes, PV',
     description:
       'Assemblée générale de copropriété : définition, convocation J-21, ordre du jour, majorités art. 24/25/26, modèle de PV. Guide complet + templates légaux.',
     // 149 chars
@@ -577,7 +577,7 @@ export const posts: BlogPost[] = [
     title: 'Copropriété sans syndic : est-ce légal et que faire ?',
     metaTitle: 'Copropriété sans syndic : est-ce légal ? Que faire',
     description:
-      'Copropriété sans syndic : mandat expiré, démission, révocation... Est-ce légal ? Risques (banque, assurance, vente), sanctions et comment régulariser en 2026.',
+      'Copropriété sans syndic : mandat expiré, démission, révocation... Est-ce légal ? Risques (banque, assurance, vente), sanctions et comment régulariser en {annee}.',
     // 156 chars
     publishedAt: '2026-09-10',
     readingTime: 10,
@@ -644,6 +644,16 @@ export const posts: BlogPost[] = [
     ],
   },
 ];
+
+// « {annee} » suit la date de dernière relecture, pas le calendrier : un guide juridique
+// ne doit pas s'annoncer à jour sans avoir été relu. Pour changer l'année, mettre à jour `updatedAt`.
+function withReviewYear(post: BlogPost): BlogPost {
+  const year = (post.updatedAt ?? post.publishedAt).slice(0, 4);
+  const fill = (text: string) => text.replaceAll('{annee}', year);
+  return { ...post, title: fill(post.title), metaTitle: post.metaTitle && fill(post.metaTitle), description: fill(post.description) };
+}
+
+export const posts: BlogPost[] = drafts.map(withReviewYear);
 
 export function getPost(slug: string): BlogPost | undefined {
   return posts.find((p) => p.slug === slug);

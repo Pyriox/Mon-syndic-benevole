@@ -883,7 +883,7 @@ export default function AppelFondsActions({ coproprietes, showLabel, specialChar
                 label="Titre de l'appel de fonds"
                 value={titre}
                 onChange={(e) => setTitre(e.target.value)}
-                placeholder="Appel de fonds 2026"
+                placeholder={`Appel de fonds ${new Date().getFullYear()}`}
                 required
               />
 

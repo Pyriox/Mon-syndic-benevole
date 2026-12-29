@@ -10,6 +10,8 @@ import Link from 'next/link';
 import Card from '@/components/ui/Card';
 import Badge from '@/components/ui/Badge';
 import EmptyState from '@/components/ui/EmptyState';
+import EarlierYearLink from '@/components/ui/EarlierYearLink';
+import { hasRowsBefore } from '@/lib/earlier-year';
 import AGActions from './AGActions';
 import AnneeSelector from '@/components/ui/AnneeSelector';
 import { formatDate, LABELS_STATUT_AG } from '@/lib/utils';
@@ -55,6 +57,8 @@ export default async function AssembleesPage({ searchParams }: { searchParams: P
 
   // role === null = nouveau compte sans copropriété → traité comme syndic (cohérent avec le layout)
   const isSyndic = userRole === 'syndic' || userRole === null;
+  const hasEarlier = !assemblees?.length
+    && await hasRowsBefore(supabase, 'assemblees_generales', 'date_ag', selectedCoproId ?? 'none', annee);
 
   type AGRow = NonNullable<typeof assemblees>[number];
   const nextActionBadge = (ag: AGRow) => {
@@ -158,12 +162,15 @@ export default async function AssembleesPage({ searchParams }: { searchParams: P
           ))}
         </div>
       ) : (
-        <EmptyState
-          icon={<CalendarDays size={48} strokeWidth={1.5} />}
-          title="Aucune assemblée générale"
-          description={isSyndic ? "Planifiez vos AG, gérez les résolutions et générez les procès-verbaux." : undefined}
-          action={isSyndic && (canWrite ? <AGActions coproprietes={coproprietes ?? []} showLabel specialChargesEnabled={specialChargesEnabled} /> : <UpgradeBanner />)}
-        />
+        <>
+          <EmptyState
+            icon={<CalendarDays size={48} strokeWidth={1.5} />}
+            title={hasEarlier ? `Aucune assemblée générale en ${annee}` : 'Aucune assemblée générale'}
+            description={isSyndic ? "Planifiez vos AG, gérez les résolutions et générez les procès-verbaux." : undefined}
+            action={isSyndic && (canWrite ? <AGActions coproprietes={coproprietes ?? []} showLabel specialChargesEnabled={specialChargesEnabled} /> : <UpgradeBanner />)}
+          />
+          {hasEarlier && <EarlierYearLink annee={annee - 1} />}
+        </>
       )}
     </div>
   );

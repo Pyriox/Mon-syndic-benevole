@@ -191,7 +191,7 @@ export default function DocumentActions({ coproprietes, defaultDossierId, showLa
                 name="nom"
                 value={form.nom}
                 onChange={(e) => setForm((p) => ({ ...p, nom: e.target.value }))}
-                placeholder="PV AG 2024"
+                placeholder={`PV AG ${new Date().getFullYear()}`}
                 required
               />
 

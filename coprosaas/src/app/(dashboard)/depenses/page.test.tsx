@@ -104,8 +104,8 @@ class MockQuery {
     return { data: this.rows[0] ?? null, error: null };
   }
 
-  then(resolve: (value: { data: Row[]; error: null }) => unknown) {
-    return Promise.resolve(resolve({ data: this.rows, error: null }));
+  then(resolve: (value: { data: Row[]; error: null; count: number }) => unknown) {
+    return Promise.resolve(resolve({ data: this.rows, error: null, count: this.rows.length }));
   }
 }
 
@@ -280,5 +280,14 @@ describe('DepensesPage (vue copropriétaire)', () => {
     expect(screen.queryByText(/Détail par clé/i)).toBeNull();
     expect(screen.getByText(/162 \/ 1013/i)).toBeTruthy();
     expect(screen.getByText(/185,83\s*€/i)).toBeTruthy();
+  });
+
+  it('renvoie vers l’année précédente quand l’année affichée est vide, sans prétendre qu’il n’y a rien', async () => {
+    const { default: DepensesPage } = await import('./page');
+
+    render(await DepensesPage({ searchParams: Promise.resolve({ annee: '2027' }) }));
+
+    expect(screen.getByText('Aucune dépense en 2027')).toBeTruthy();
+    expect(screen.getByRole('link', { name: /année 2026/ }).getAttribute('href')).toBe('?annee=2026');
   });
 });

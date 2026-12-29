@@ -17,6 +17,10 @@ const APP_URL = "https://www.mon-syndic-benevole.fr";
 const TITLE   = "Logiciel syndic bénévole | Mon Syndic Bénévole";
 const DESC    = "Logiciel pour syndic bénévole : gérez appels de fonds, charges, AG, documents et incidents simplement. Essai gratuit 14 jours. Dès 360 €/an.";
 
+// Les pages statiques sont régénérées au plus toutes les heures : sans cela, ce qui dépend
+// de la date (l'année du copyright) resterait figé jusqu'au prochain déploiement.
+export const revalidate = 3600;
+
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,

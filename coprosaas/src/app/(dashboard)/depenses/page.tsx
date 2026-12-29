@@ -9,6 +9,8 @@ import { requireCoproAccess } from '@/lib/supabase/require-copro-access';
 import Card from '@/components/ui/Card';
 import Badge from '@/components/ui/Badge';
 import EmptyState from '@/components/ui/EmptyState';
+import EarlierYearLink from '@/components/ui/EarlierYearLink';
+import { hasRowsBefore } from '@/lib/earlier-year';
 import DepenseActions, { DepenseDelete } from './DepenseActions';
 import AnneeSelector from '@/components/ui/AnneeSelector';
 import {
@@ -275,6 +277,7 @@ export default async function DepensesPage({ searchParams }: { searchParams: Pro
     ]);
 
     const depenseIds = (depenses ?? []).map((depense) => depense.id);
+    const hasEarlier = depenseIds.length === 0 && await hasRowsBefore(admin, 'depenses', 'date_depense', scopeId, annee);
     const { data: repartitionsDepenses } = depenseIds.length > 0
       ? await admin
           .from('repartitions_depenses')
@@ -516,11 +519,14 @@ export default async function DepensesPage({ searchParams }: { searchParams: Pro
             </Card>
           </>
         ) : (
-          <EmptyState
-            icon={<Receipt size={48} strokeWidth={1.5} />}
-            title="Aucune dépense enregistrée"
-            description="Aucune dépense n'a été saisie pour cette copropriété."
-          />
+          <>
+            <EmptyState
+              icon={<Receipt size={48} strokeWidth={1.5} />}
+              title={hasEarlier ? `Aucune dépense en ${annee}` : 'Aucune dépense enregistrée'}
+              description={hasEarlier ? 'Les dépenses des années précédentes restent consultables.' : "Aucune dépense n'a été saisie pour cette copropriété."}
+            />
+            {hasEarlier && <EarlierYearLink annee={annee - 1} />}
+          </>
         )}
       </div>
     );
@@ -580,6 +586,7 @@ export default async function DepensesPage({ searchParams }: { searchParams: Pro
   }
 
   const depenseIds = (depenses ?? []).map((depense) => depense.id);
+  const hasEarlier = depenseIds.length === 0 && await hasRowsBefore(supabase, 'depenses', 'date_depense', scopeId, annee);
   const { data: repartitionsDepenses } = depenseIds.length > 0
     ? await supabase
         .from('repartitions_depenses')
@@ -822,12 +829,15 @@ export default async function DepensesPage({ searchParams }: { searchParams: Pro
           )}
         </>
       ) : (
-        <EmptyState
-          icon={<Receipt size={48} strokeWidth={1.5} />}
-          title="Aucune dépense enregistrée"
-          description="Ajoutez vos dépenses pour calculer automatiquement la répartition entre copropriétaires."
-          action={canWrite ? <DepenseActions coproprietes={coproprietes ?? []} depensesDossierId={depDossier?.id} showLabel specialChargesEnabled={specialChargesEnabled} /> : <UpgradeBanner />}
-        />
+        <>
+          <EmptyState
+            icon={<Receipt size={48} strokeWidth={1.5} />}
+            title={hasEarlier ? `Aucune dépense en ${annee}` : 'Aucune dépense enregistrée'}
+            description="Ajoutez vos dépenses pour calculer automatiquement la répartition entre copropriétaires."
+            action={canWrite ? <DepenseActions coproprietes={coproprietes ?? []} depensesDossierId={depDossier?.id} showLabel specialChargesEnabled={specialChargesEnabled} /> : <UpgradeBanner />}
+          />
+          {hasEarlier && <EarlierYearLink annee={annee - 1} />}
+        </>
       )}
 
       {/* Encarts de répartition — visibles uniquement si des dépenses existent */}
