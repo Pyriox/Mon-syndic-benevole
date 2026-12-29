@@ -19,6 +19,7 @@ interface Coproprietaire {
   code_postal: string | null;
   ville: string | null;
   solde: number | null;
+  user_id: string | null;
 }
 
 export default function AdminCoproprietaireActionsLazy({ cp }: { cp: Coproprietaire }) {

@@ -4,9 +4,9 @@
 // PATCH /api/admin/coproprietaires  { coproprietaireId, nom?, prenom?, raison_sociale?,
 //                                     telephone?, email?, adresse?, complement_adresse?,
 //                                     code_postal?, ville?, solde?, solde_reason? }
-//   → modifier les informations d'un copropriétaire
+//   → modifier les informations d'un copropriétaire ; seuls les champs modifiés sont écrits
 //   → un changement de solde exige solde_reason et passe par l'historique des soldes
-//   → si user_id renseigné : synchronise aussi auth.users (email, full_name)
+//   → si user_id renseigné : un e-mail ou un nom modifié est répercuté sur auth.users
 // ============================================================
 import { NextRequest, NextResponse } from 'next/server';
 import { getRequestAdmin } from '@/lib/admin-request';
@@ -81,6 +81,17 @@ export async function PATCH(request: NextRequest) {
   const previous = existing as Record<string, unknown>;
   const coproprieteId = (existing?.copropriete_id as string | null) ?? null;
 
+  // Le formulaire renvoie tous les champs. Seuls ceux qui changent sont écrits : une fiche dont
+  // l'e-mail est périmé ne doit pas rétablir l'ancien identifiant de connexion du compte.
+  for (const field of TEXT_FIELDS) {
+    if (!(field in textUpdates)) continue;
+    const normalize = (value: unknown) => {
+      const text = asTrimmedString(value);
+      return field === 'email' ? text.toLowerCase() : text;
+    };
+    if (normalize(textUpdates[field]) === normalize(previous[field])) delete textUpdates[field];
+  }
+
   const previousSolde = roundToCents(Number(existing?.solde ?? 0));
   const newSolde = requestedSolde !== null && requestedSolde !== previousSolde ? requestedSolde : null;
   if (newSolde !== null && !soldeReason) {
@@ -121,9 +132,9 @@ export async function PATCH(request: NextRequest) {
     }
 
     // Nom → auth.users.user_metadata.full_name (même logique que le profil)
-    const nomChanged     = body.nom             !== undefined;
-    const prenomChanged  = body.prenom          !== undefined;
-    const raisonChanged  = body.raison_sociale  !== undefined;
+    const nomChanged     = 'nom' in textUpdates;
+    const prenomChanged  = 'prenom' in textUpdates;
+    const raisonChanged  = 'raison_sociale' in textUpdates;
     if (nomChanged || prenomChanged || raisonChanged) {
       const raisonSociale = ('raison_sociale' in textUpdates ? textUpdates.raison_sociale : existing?.raison_sociale) ?? '';
       const prenom = ('prenom' in textUpdates ? textUpdates.prenom : existing?.prenom) ?? '';

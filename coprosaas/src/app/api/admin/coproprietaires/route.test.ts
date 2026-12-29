@@ -65,6 +65,25 @@ describe('PATCH /api/admin/coproprietaires', () => {
     }));
   });
 
+  it('ne touche pas à l’identifiant de connexion quand l’e-mail de la fiche n’a pas changé', async () => {
+    const updateUserById = vi.fn().mockResolvedValue({ error: null });
+    const fiche = { user_id: 'compte', copropriete_id: COPRO, solde: 0, nom: 'Durand', email: 'ancienne@example.fr', telephone: null };
+    mocks.getRequestAdmin.mockResolvedValue({
+      user: { id: 'admin-id', email: 'admin@example.fr' },
+      admin: {
+        from: () => ({ select: () => ({ eq: () => ({ single: async () => ({ data: fiche, error: null }) }) }), update }),
+        auth: { admin: { updateUserById } },
+      },
+    });
+
+    // La fiche porte une adresse périmée ; seul le téléphone est corrigé.
+    const response = await PATCH(request({ email: 'Ancienne@example.fr', nom: 'Durand', telephone: '0102030405' }));
+
+    expect(response.status).toBe(200);
+    expect(update).toHaveBeenCalledWith({ telephone: '0102030405' });
+    expect(updateUserById).not.toHaveBeenCalled();
+  });
+
   it('ignore un solde identique', async () => {
     const response = await PATCH(request({ solde: 100 }));
 

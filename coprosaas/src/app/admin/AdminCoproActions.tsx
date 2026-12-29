@@ -18,6 +18,9 @@ interface Props {
   ville?: string | null;
   nombreLots?: number | null;
   inlineMode?: boolean;
+  /** Pour avertir, à la réassignation, que la facturation Stripe ne suit pas. */
+  hasSubscription?: boolean;
+  stripeCustomerId?: string | null;
 }
 
 async function getErrorMessage(response: Response, fallback = 'Une erreur est survenue.') {
@@ -38,6 +41,8 @@ export default function AdminCoproActions({
   ville,
   nombreLots,
   inlineMode = false,
+  hasSubscription,
+  stripeCustomerId,
 }: Props) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -78,51 +83,34 @@ export default function AdminCoproActions({
   const handleEditSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     setError('');
+    setDone('');
     setPendingAction('edit');
 
-    const response = await fetch('/api/admin/coproprietes', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        coproId,
-        nom: editNom,
-        adresse: editAdresse,
-        code_postal: editCodePostal,
-        ville: editVille,
-        nombre_lots: editNbLots ? Number(editNbLots) : undefined,
-      }),
-    });
-
-    setPendingAction(null);
-    if (response.ok) {
-      setEditOpen(false);
-      setDone('Modifié');
-      router.refresh();
-      return;
+    try {
+      const response = await fetch('/api/admin/coproprietes', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          coproId,
+          nom: editNom,
+          adresse: editAdresse,
+          code_postal: editCodePostal,
+          ville: editVille,
+          nombre_lots: editNbLots ? Number(editNbLots) : undefined,
+        }),
+      });
+      if (response.ok) {
+        setEditOpen(false);
+        setDone('Modifié');
+        router.refresh();
+        return;
+      }
+      setError(`Erreur : ${await getErrorMessage(response)}`);
+    } catch {
+      setError('Erreur réseau : vérifiez la copropriété avant de réessayer.');
+    } finally {
+      setPendingAction(null);
     }
-
-    setError(`Erreur : ${await getErrorMessage(response)}`);
-  };
-
-  const postAction = async (body: Record<string, unknown>, successMessage = 'OK') => {
-    setError('');
-    setPendingAction('reassign_syndic');
-
-    const response = await fetch('/api/admin/coproprietes', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-
-    setPendingAction(null);
-    if (response.ok) {
-      setDone(successMessage);
-      router.refresh();
-      return true;
-    }
-
-    setError(`Erreur : ${await getErrorMessage(response)}`);
-    return false;
   };
 
   const submitReassign = async () => {
@@ -132,19 +120,40 @@ export default function AdminCoproActions({
       return;
     }
 
-    const success = await postAction({ action: 'reassign_syndic', coproId, newEmail: nextEmail }, 'Syndic réassigné');
-    if (success) {
-      setReassignOpen(false);
-      setReassignEmail('');
+    setError('');
+    setDone('');
+    setPendingAction('reassign_syndic');
+    try {
+      const response = await fetch('/api/admin/coproprietes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'reassign_syndic', coproId, newEmail: nextEmail }),
+      });
+      if (response.ok) {
+        setDone('Syndic réassigné');
+        setReassignOpen(false);
+        setReassignEmail('');
+        router.refresh();
+        return;
+      }
+      setError(`Erreur : ${await getErrorMessage(response)}`);
+    } catch {
+      setError('Erreur réseau : vérifiez le syndic avant de réessayer.');
+    } finally {
+      setPendingAction(null);
     }
+  };
+
+  const openReassign = () => {
+    setError('');
+    setOpen(false);
+    setReassignEmail('');
+    setReassignOpen(true);
   };
 
   const btnCls = 'inline-flex items-center rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:border-gray-300 disabled:opacity-50 transition-colors';
 
-  if (done) return <span className="text-xs font-medium text-green-600">✓</span>;
-
-  if (inlineMode) {
-    return (
+  const dialogs = (
       <>
         <Modal isOpen={editOpen} onClose={() => setEditOpen(false)} title="Modifier la copropriété" size="lg">
           <form onSubmit={handleEditSubmit} className="space-y-3">
@@ -185,7 +194,22 @@ export default function AdminCoproActions({
           isOpen={reassignOpen}
           onClose={() => setReassignOpen(false)}
           title="Réassigner le syndic"
-          description={<p>Entrez l&apos;adresse email du nouveau syndic pour <strong>{coproNom}</strong>.</p>}
+          description={(
+            <div className="space-y-2">
+              <p>Entrez l&apos;adresse email du nouveau syndic pour <strong>{coproNom}</strong>, après avoir vérifié qu&apos;il a été désigné en assemblée générale.</p>
+              {(hasSubscription || stripeCustomerId) && (
+                <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+                  Stripe ne change pas : l&apos;abonnement, le moyen de paiement et l&apos;e-mail de facturation restent les mêmes.
+                  L&apos;ancien syndic peut continuer à payer.
+                  {stripeCustomerId && (
+                    <a href={`https://dashboard.stripe.com/customers/${stripeCustomerId}`} target="_blank" rel="noopener noreferrer" className="ml-1 underline">
+                      Vérifier dans Stripe
+                    </a>
+                  )}
+                </p>
+              )}
+            </div>
+          )}
           label="Email du nouveau syndic"
           value={reassignEmail}
           onChange={setReassignEmail}
@@ -195,21 +219,30 @@ export default function AdminCoproActions({
           isLoading={pendingAction === 'reassign_syndic'}
           error={error}
         />
+      </>
+  );
 
-        <div className="flex flex-wrap gap-1.5">
+  const feedback = (
+    <>
+      {done && <span role="status" className="text-xs font-medium text-green-600">✓ {done}</span>}
+      {error && !editOpen && !reassignOpen && <p role="alert" className="max-w-[220px] text-[11px] text-red-600">{error}</p>}
+    </>
+  );
+
+  if (inlineMode) {
+    return (
+      <>
+        {dialogs}
+        <div className="flex flex-wrap items-center gap-1.5">
           <button onClick={openEdit} disabled={!!pendingAction} className={btnCls}>
             {pendingAction === 'edit' ? <Loader2 size={12} className="mr-1.5 animate-spin" /> : <Pencil size={12} className="mr-1.5" />}
             Modifier
           </button>
-          <button
-            onClick={() => { setError(''); setReassignEmail(''); setReassignOpen(true); }}
-            disabled={!!pendingAction}
-            className={btnCls}
-          >
+          <button onClick={openReassign} disabled={!!pendingAction} className={btnCls}>
             {pendingAction === 'reassign_syndic' ? <Loader2 size={12} className="mr-1.5 animate-spin" /> : <UserCog size={12} className="mr-1.5" />}
             Réassigner le syndic
           </button>
-          {error && !editOpen && !reassignOpen && <p className="w-full text-[11px] text-red-600">{error}</p>}
+          {feedback}
         </div>
       </>
     );
@@ -217,92 +250,7 @@ export default function AdminCoproActions({
 
   return (
     <>
-      <Modal isOpen={editOpen} onClose={() => setEditOpen(false)} title="Modifier la copropriété" size="lg">
-        <form onSubmit={handleEditSubmit} className="space-y-3">
-          <AdminDialogNotice message={error} />
-          <div>
-            <label className="mb-1 block text-xs font-medium text-gray-700">Nom</label>
-            <input
-              type="text"
-              value={editNom}
-              onChange={(event) => setEditNom(event.target.value)}
-              required
-              className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-gray-700">Adresse</label>
-            <input
-              type="text"
-              value={editAdresse}
-              onChange={(event) => setEditAdresse(event.target.value)}
-              className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="mb-1 block text-xs font-medium text-gray-700">Code postal</label>
-              <input
-                type="text"
-                value={editCodePostal}
-                onChange={(event) => setEditCodePostal(event.target.value)}
-                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-gray-700">Ville</label>
-              <input
-                type="text"
-                value={editVille}
-                onChange={(event) => setEditVille(event.target.value)}
-                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-gray-700">Nombre de lots</label>
-            <input
-              type="number"
-              min={0}
-              value={editNbLots}
-              onChange={(event) => setEditNbLots(event.target.value)}
-              className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
-          </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={() => setEditOpen(false)}
-              className="rounded-lg border border-gray-300 px-3 py-1.5 text-sm text-gray-600 transition-colors hover:bg-gray-50"
-            >
-              Annuler
-            </button>
-            <button
-              type="submit"
-              disabled={pendingAction === 'edit'}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-sm text-white transition-colors hover:bg-blue-700 disabled:opacity-50"
-            >
-              {pendingAction === 'edit' && <Loader2 size={12} className="animate-spin" />}
-              {pendingAction === 'edit' ? 'Enregistrement…' : 'Enregistrer'}
-            </button>
-          </div>
-        </form>
-      </Modal>
-
-      <AdminPromptDialog
-        isOpen={reassignOpen}
-        onClose={() => setReassignOpen(false)}
-        title="Réassigner le syndic"
-        description={<p>Entrez l&apos;adresse email du nouveau syndic pour <strong>{coproNom}</strong>.</p>}
-        label="Email du nouveau syndic"
-        value={reassignEmail}
-        onChange={setReassignEmail}
-        onConfirm={submitReassign}
-        confirmLabel="Réassigner"
-        placeholder="nom@exemple.fr"
-        isLoading={pendingAction === 'reassign_syndic'}
-        error={error}
-      />
+      {dialogs}
 
       <div className="flex flex-col items-end gap-1">
         <div className="relative flex items-center justify-end gap-1">
@@ -338,12 +286,7 @@ export default function AdminCoproActions({
                   Modifier les infos
                 </button>
                 <button
-                  onClick={() => {
-                    setError('');
-                    setOpen(false);
-                    setReassignEmail('');
-                    setReassignOpen(true);
-                  }}
+                  onClick={openReassign}
                   className="flex w-full items-center gap-2.5 px-3 py-2 text-xs text-violet-700 transition-colors hover:bg-violet-50"
                 >
                   <UserCog size={12} className="shrink-0" />
@@ -354,7 +297,7 @@ export default function AdminCoproActions({
           )}
         </div>
 
-        {error && !editOpen && !reassignOpen ? <p className="max-w-[220px] text-right text-[11px] text-red-600">{error}</p> : null}
+        {feedback}
       </div>
     </>
   );

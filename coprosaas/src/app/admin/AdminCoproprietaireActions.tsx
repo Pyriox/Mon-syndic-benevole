@@ -19,6 +19,8 @@ interface Coproprietaire {
   code_postal: string | null;
   ville: string | null;
   solde: number | null;
+  /** Compte lié : changer l'e-mail ou le nom de la fiche le modifie aussi. */
+  user_id: string | null;
 }
 
 export default function AdminCoproprietaireActions({ cp }: { cp: Coproprietaire }) {
@@ -41,6 +43,7 @@ export default function AdminCoproprietaireActions({ cp }: { cp: Coproprietaire 
   const [soldeReason,        setSoldeReason]       = useState('');
 
   const soldeChanged = solde.trim() !== '' && Number(solde) !== (cp.solde ?? 0);
+  const emailChanged = email.trim().toLowerCase() !== (cp.email ?? '').trim().toLowerCase();
 
   const openEdit = () => {
     // reset to current values
@@ -55,6 +58,8 @@ export default function AdminCoproprietaireActions({ cp }: { cp: Coproprietaire 
     setVille(cp.ville          ?? '');
     setSolde(String(cp.solde   ?? 0));
     setSoldeReason('');
+    setError('');
+    setDone(false);
     setEditOpen(true);
   };
 
@@ -64,39 +69,43 @@ export default function AdminCoproprietaireActions({ cp }: { cp: Coproprietaire 
     e.preventDefault();
     setLoading(true);
     setError('');
-    const res = await fetch('/api/admin/coproprietaires', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        coproprietaireId: cp.id,
-        nom,
-        prenom,
-        raison_sociale: raisonSociale,
-        telephone,
-        email,
-        adresse,
-        complement_adresse: complementAdresse,
-        code_postal: codePostal,
-        ville,
-        // Envoyé seulement s'il a été modifié, pour ne pas écraser un solde qui a bougé entre-temps.
-        ...(soldeChanged ? { solde: Number(solde), solde_reason: soldeReason } : {}),
-      }),
-    });
-    setLoading(false);
-    if (res.ok) {
-      setEditOpen(false);
-      setDone(true);
-      router.refresh();
-    } else {
-      const { error: apiError } = await res.json();
-      setError(apiError ?? 'Une erreur est survenue.');
+    try {
+      const res = await fetch('/api/admin/coproprietaires', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          coproprietaireId: cp.id,
+          nom,
+          prenom,
+          raison_sociale: raisonSociale,
+          telephone,
+          email,
+          adresse,
+          complement_adresse: complementAdresse,
+          code_postal: codePostal,
+          ville,
+          // Envoyé seulement s'il a été modifié, pour ne pas écraser un solde qui a bougé entre-temps.
+          ...(soldeChanged ? { solde: Number(solde), solde_reason: soldeReason } : {}),
+        }),
+      });
+      if (res.ok) {
+        setEditOpen(false);
+        setDone(true);
+        router.refresh();
+      } else {
+        const data = await res.json().catch(() => ({})) as { error?: string };
+        setError(data.error ?? 'Une erreur est survenue.');
+      }
+    } catch {
+      setError('Erreur réseau : vérifiez la fiche avant de réessayer.');
+    } finally {
+      setLoading(false);
     }
   };
 
-  if (done) return <span className="text-xs text-green-600 font-medium">✓ Modifié</span>;
-
   return (
     <>
+      {done && <span role="status" className="text-xs text-green-600 font-medium">✓ Modifié</span>}
       {editOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
@@ -143,6 +152,12 @@ export default function AdminCoproprietaireActions({ cp }: { cp: Coproprietaire 
                     className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
                 </div>
               </div>
+              {emailChanged && cp.user_id && (
+                <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  Cette fiche est liée à un compte : son identifiant de connexion deviendra cette adresse, immédiatement
+                  et sans vérification.
+                </p>
+              )}
               <div>
                 <label className="block text-xs font-medium text-gray-700 mb-1">Adresse</label>
                 <input type="text" value={adresse} onChange={(e) => setAdresse(e.target.value)}

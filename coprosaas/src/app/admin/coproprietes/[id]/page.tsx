@@ -54,7 +54,7 @@ export default async function AdminCoproDetail({
       .single(),
     admin
       .from('coproprietaires')
-      .select('id, nom, prenom, raison_sociale, telephone, email, adresse, complement_adresse, code_postal, ville, solde, lot_id')
+      .select('id, nom, prenom, raison_sociale, telephone, email, adresse, complement_adresse, code_postal, ville, solde, lot_id, user_id')
       .eq('copropriete_id', id)
       .order('nom', { ascending: true }),
     admin
@@ -244,6 +244,8 @@ export default async function AdminCoproDetail({
           codePostal={(copro as { code_postal?: string | null }).code_postal ?? null}
           ville={(copro as { ville?: string | null }).ville ?? null}
           nombreLots={(copro as { nombre_lots?: number | null }).nombre_lots ?? null}
+          hasSubscription={!!copro.stripe_subscription_id}
+          stripeCustomerId={copro.stripe_customer_id}
           inlineMode
         />
       </div>

@@ -387,7 +387,7 @@ export default async function AdminCopropietesPage({
                             {typeof c.syndic_email === 'string' && c.syndic_email.length > 0 && (!c.syndic_id || !adminUserIds.has(c.syndic_id)) && (
                               <AdminImpersonate email={c.syndic_email} iconOnly />
                             )}
-                            <AdminCoproActions coproId={c.id} coproNom={c.nom} isOrphaned={!c.syndic_id} adresse={c.adresse} codePostal={c.code_postal} ville={c.ville} nombreLots={c.nombre_lots} />
+                            <AdminCoproActions coproId={c.id} coproNom={c.nom} isOrphaned={!c.syndic_id} adresse={c.adresse} codePostal={c.code_postal} ville={c.ville} nombreLots={c.nombre_lots} hasSubscription={!!c.stripe_subscription_id} stripeCustomerId={c.stripe_customer_id} />
                           </div>
                           {(c.stripe_subscription_id || c.stripe_customer_id) && (
                             <AdminStripeSyncButton coproId={c.id} coproNom={c.nom} />
