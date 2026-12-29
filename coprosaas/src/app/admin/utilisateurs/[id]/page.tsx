@@ -1,11 +1,11 @@
 import Link from 'next/link';
-import { AlertTriangle, ArrowLeft, Building2, CheckCircle2, Clock, LifeBuoy, Mail, MapPin, Phone, ShieldAlert, User2 } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Building2, CheckCircle2, Clock, LifeBuoy, MapPin, Phone, ShieldAlert, User2 } from 'lucide-react';
 import { requireAdminPage } from '@/lib/admin-page';
 import { formatDateFR } from '@/lib/emails/base';
 import { getPendingDeletion } from '@/lib/pending-deletion';
 import { appendAdminFrom, buildAdminPath, resolveAdminBackHref } from '@/lib/admin-list-params';
 import { formatAdminDateTime } from '@/lib/admin-format';
-import { lastVisitAt, splitLinkedCopros } from '@/lib/admin-users';
+import { lastVisitAt, splitLinkedCopros, unverifiedDeletionDate } from '@/lib/admin-users';
 import AdminImpersonate from '../../AdminImpersonate';
 import AdminCopyId from '../../AdminCopyId';
 import AdminUserEventTimeline from '../../AdminUserEventTimeline';
@@ -15,13 +15,14 @@ import AdminUserSuspendAction from '../../AdminUserSuspendAction';
 import AdminUserActionsDetail from '../../AdminUserActionsDetail';
 import AdminUserMarketingAction from '../../AdminUserMarketingAction';
 import { PlanBadge, RoleBadge } from '../../AdminBadges';
+import AccountActivity, { type ManagedCopro } from './AccountActivity';
 
 const EVENT_CATEGORY_MAP = {
-  billing: ['trial_started', 'subscription_created', 'subscription_cancelled', 'trial_cancelled', 'subscription_cancel_scheduled', 'payment_succeeded', 'payment_failed', 'begin_checkout', 'checkout_session_expired', 'checkout_3ds_failed'],
+  billing: ['trial_started', 'subscription_created', 'subscription_cancelled', 'trial_cancelled', 'subscription_cancel_scheduled', 'subscription_plan_changed', 'payment_succeeded', 'payment_failed', 'begin_checkout', 'checkout_session_expired', 'checkout_3ds_failed'],
   account: ['account_confirmed', 'user_registered', 'password_reset_requested', 'password_reset_completed', 'login_success', 'login_failed', 'email_confirmation_resent', 'ticket_created', 'account_deletion_requested', 'account_deletion_cancelled'],
   admin: ['admin_user_deleted', 'admin_resend_confirmation', 'admin_reset_password', 'admin_force_confirm', 'admin_invitation_cancelled', 'admin_role_revoked', 'admin_role_granted', 'admin_role_changed', 'admin_account_suspended', 'admin_account_unsuspended', 'admin_user_updated', 'admin_invitation_deleted', 'admin_syndic_reassigned', 'admin_copro_updated', 'admin_impersonation_link_created', 'admin_impersonation_opened', 'admin_impersonation_closed', 'admin_coproprietaire_updated', 'admin_appel_fonds_edit', 'admin_appel_fonds_cancel', 'admin_appel_fonds_delete'],
   copro: ['copropriete_created', 'copropriete_updated', 'coproprietaire_added', 'coproprietaire_updated', 'coproprietaire_deleted', 'lot_added', 'lot_updated', 'lot_deleted', 'document_added', 'document_updated', 'document_deleted', 'ag_created', 'ag_updated', 'ag_status_changed', 'ag_pv_envoye', 'appel_fonds_created', 'appel_fonds_deleted', 'appel_fonds_status_changed', 'paiement_confirme', 'paiement_annule', 'depense_created', 'depense_updated', 'depense_deleted', 'invitation_accepted'],
-  reminders: ['onboarding_copro_reminder_j2_sent', 'onboarding_copro_reminder_j7_sent', 'onboarding_copro_reminder_j14_sent', 'onboarding_copro_reminder_j21_sent', 'onboarding_copro_reminder_j30_sent', 'checkout_abandon_j1_reminder_sent', 'checkout_abandon_j3_reminder_sent', 'churn_reactivation_j7_sent', 'churn_reactivation_j30_sent'],
+  reminders: ['onboarding_copro_reminder_j2_sent', 'onboarding_copro_reminder_j7_sent', 'onboarding_copro_reminder_j14_sent', 'onboarding_copro_reminder_j21_sent', 'onboarding_copro_reminder_j30_sent', 'checkout_abandon_j1_reminder_sent', 'checkout_abandon_j3_reminder_sent', 'churn_reactivation_j7_sent', 'churn_reactivation_j30_sent', 'dormant_account_warning_sent'],
   email: ['email_delivery'],
 } as const;
 
@@ -56,7 +57,7 @@ export default async function AdminUtilisateurProfilePage({
     admin.auth.admin.getUserById(id),
     admin.from('admin_users').select('user_id').eq('user_id', id).maybeSingle(),
     admin.from('profiles').select('last_active_at, full_name, suspended_at, unsubscribe_marketing').eq('id', id).maybeSingle(),
-    admin.from('coproprietes').select('id, nom, plan, plan_id, created_at, stripe_subscription_id').eq('syndic_id', id).order('created_at', { ascending: false }),
+    admin.from('coproprietes').select('id, nom, plan, plan_id, created_at, stripe_subscription_id, stripe_customer_id, plan_period_end, plan_cancel_at_period_end').eq('syndic_id', id).order('created_at', { ascending: false }),
   ]);
 
   const authUser = authUserRes.data.user;
@@ -147,7 +148,7 @@ export default async function AdminUtilisateurProfilePage({
       : Promise.resolve({ data: [], error: null }),
   ]);
 
-  const syndicCopros = (syndicCoprosRes.data ?? []) as { id: string; nom: string; plan: string | null; plan_id: string | null; created_at: string; stripe_subscription_id: string | null }[];
+  const syndicCopros = (syndicCoprosRes.data ?? []) as Array<ManagedCopro & { created_at: string; stripe_subscription_id: string | null }>;
   const hasSubscription = syndicCopros.some((c) => c.stripe_subscription_id);
 
   const memberRowsRaw = [
@@ -334,27 +335,6 @@ export default async function AdminUtilisateurProfilePage({
                 {fullName || authUser.email || 'Utilisateur'}
               </h1>
               <p className="text-sm text-gray-500 mt-1">{authUser.email ?? '—'}</p>
-              <div className="mt-2 flex flex-wrap gap-1.5 text-xs">
-                <span className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 font-medium text-indigo-700">
-                  {linkedCoproCount} copropriété{linkedCoproCount > 1 ? 's' : ''} liée{linkedCoproCount > 1 ? 's' : ''}
-                </span>
-                <span className="inline-flex items-center rounded-full border border-gray-200 bg-gray-50 px-2 py-0.5 font-medium text-gray-700">
-                  {openTicketCount ?? '—'} ticket{(openTicketCount ?? 0) > 1 ? 's' : ''} ouvert{(openTicketCount ?? 0) > 1 ? 's' : ''}
-                </span>
-                <span className="inline-flex items-center rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 font-medium text-blue-700">
-                  {allEvents.length} événements récents
-                </span>
-                {countEventsForLevel('warning') > 0 && (
-                  <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 font-medium text-amber-700">
-                    {countEventsForLevel('warning')} warning{countEventsForLevel('warning') > 1 ? 's' : ''}
-                  </span>
-                )}
-                {countEventsForLevel('error') > 0 && (
-                  <span className="inline-flex items-center rounded-full border border-red-200 bg-red-50 px-2 py-0.5 font-medium text-red-700">
-                    {countEventsForLevel('error')} erreur{countEventsForLevel('error') > 1 ? 's' : ''}
-                  </span>
-                )}
-              </div>
             </div>
             <div className="flex items-center gap-2 flex-wrap">
               <RoleBadge role={role} />
@@ -374,40 +354,33 @@ export default async function AdminUtilisateurProfilePage({
             </div>
             <div className="bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
               <p className="text-gray-500">Email confirmé</p>
-              <p className="font-semibold text-gray-800 mt-0.5">{authUser.email_confirmed_at ? 'Oui' : 'Non'}</p>
+              <p className="font-semibold text-gray-800 mt-0.5">
+                {authUser.email_confirmed_at ? 'Oui' : isAdmin ? 'Non' : `Non · suppression auto à partir du ${formatDateFR(unverifiedDeletionDate(authUser.created_at))}`}
+              </p>
             </div>
             <div className="bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
-              <p className="text-gray-500">Tickets ouverts</p>
-              <p className="font-semibold text-gray-800 mt-0.5">{openTicketCount ?? '—'}</p>
+              <p className="text-gray-500">Dernière visite</p>
+              <p className="font-semibold text-gray-800 mt-0.5">
+                {lastActive ? formatAdminDateTime(lastActive) : 'Jamais connecté'}
+                {lastActive && <span className="ml-1.5 font-normal text-gray-500">{lastSignal ? '(activité récente)' : '(dernière connexion)'}</span>}
+              </p>
             </div>
           </div>
 
-          <div className="mt-4 grid lg:grid-cols-2 gap-3 text-xs">
-            <div className="bg-white border border-gray-200 rounded-lg px-3 py-2">
-              <p className="text-gray-500 mb-1">Données du compte</p>
-              <div className="space-y-1.5 text-gray-700">
-                <p><span className="text-gray-500">ID :</span> {authUser.id}</p>
-                <p><span className="text-gray-500">Email :</span> {authUser.email ?? '—'}</p>
-                <p><span className="text-gray-500">Téléphone :</span> {phones[0] ?? '—'}</p>
-                <p><span className="text-gray-500">Dernière visite :</span> {lastActive ? formatAdminDateTime(lastActive) : 'Jamais connecté'}{lastActive && <span className="ml-1.5 text-xs text-gray-400">{lastSignal ? '(activité récente)' : '(dernière connexion)'}</span>}</p>
-                <p><span className="text-gray-500">E-mails marketing :</span>{' '}
-                  <AdminUserMarketingAction userId={id} userEmail={authUser.email ?? ''} unsubscribeMarketing={unsubscribeMarketing} />
-                </p>
-              </div>
-            </div>
-
-            <div className="bg-white border border-gray-200 rounded-lg px-3 py-2">
-              <p className="text-gray-500 mb-1">Coordonnées connues (fiches liées)</p>
-              <div className="space-y-1.5 text-gray-700">
-                <p className="flex items-center gap-1.5"><Phone size={12} className="text-gray-400" /> {phones.join(' · ') || '—'}</p>
-                {addresses.length === 0 ? (
-                  <p className="flex items-center gap-1.5"><MapPin size={12} className="text-gray-400" /> —</p>
-                ) : (
-                  addresses.map((addr) => (
-                    <p key={addr} className="flex items-start gap-1.5"><MapPin size={12} className="text-gray-400 mt-[2px] shrink-0" /><span>{addr}</span></p>
-                  ))
-                )}
-              </div>
+          <div className="mt-4 rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs">
+            <p className="text-gray-500 mb-1">Coordonnées et préférences</p>
+            <div className="space-y-1.5 text-gray-700">
+              <p className="flex items-center gap-1.5"><Phone size={12} className="text-gray-400" /> {phones.join(' · ') || '—'}</p>
+              {addresses.length === 0 ? (
+                <p className="flex items-center gap-1.5"><MapPin size={12} className="text-gray-400" /> —</p>
+              ) : (
+                addresses.map((addr) => (
+                  <p key={addr} className="flex items-start gap-1.5"><MapPin size={12} className="text-gray-400 mt-[2px] shrink-0" /><span>{addr}</span></p>
+                ))
+              )}
+              <p><span className="text-gray-500">E-mails marketing :</span>{' '}
+                <AdminUserMarketingAction userId={id} userEmail={authUser.email ?? ''} unsubscribeMarketing={unsubscribeMarketing} />
+              </p>
             </div>
           </div>
 
@@ -555,7 +528,9 @@ export default async function AdminUtilisateurProfilePage({
         <section className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
           <div className="px-4 py-3 border-b border-gray-100 bg-gray-50 flex items-center gap-2">
             <LifeBuoy size={14} className="text-gray-500" />
-            <p className="text-sm font-semibold text-gray-800">Support (10 derniers)</p>
+            <p className="text-sm font-semibold text-gray-800">
+              Support (10 derniers){openTicketCount ? ` · ${openTicketCount} ouvert${openTicketCount > 1 ? 's' : ''}` : ''}
+            </p>
           </div>
           {(ticketsRes.data ?? []).length === 0 ? (
             <p className="px-4 py-6 text-sm text-gray-400">Aucun ticket.</p>
@@ -577,6 +552,8 @@ export default async function AdminUtilisateurProfilePage({
           )}
         </section>
       </div>
+
+      <AccountActivity admin={admin} userId={id} copros={syndicCopros} coprosFailed={Boolean(syndicCoprosRes.error)} />
 
       <section className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
         <div className="px-4 py-3 border-b border-gray-100 bg-gray-50 space-y-3">
@@ -651,11 +628,6 @@ export default async function AdminUtilisateurProfilePage({
           emptyMessage={allEvents.length === 0 ? 'Aucun événement.' : 'Aucun événement pour ces filtres.'}
         />
       </section>
-
-      <div className="text-xs text-gray-400 flex items-center gap-1.5">
-        <Mail size={12} />
-        Email de référence: {authUser.email ?? '—'}
-      </div>
     </div>
   );
 }

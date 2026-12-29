@@ -1,5 +1,6 @@
 // Lecture des filtres d'URL des listes admin, partagée entre les pages et les exports CSV.
 import type { EmailDeliveryStatus } from '@/lib/email-delivery';
+import { USER_STATUS_FILTERS } from '@/lib/admin-users';
 
 type Get = (key: string) => string | null | undefined;
 
@@ -10,10 +11,12 @@ export function parseAdminUsersFilters(get: Get) {
   const role = get('role');
   const verified = get('verified');
   const sort = get('sort');
+  const status = get('status');
   return {
     search: (get('q') ?? '').trim().toLowerCase(),
     role: role === 'admin' || role === 'syndic' || role === 'membre' ? role : 'all',
     verified: verified === 'yes' || verified === 'no' ? verified : 'all',
+    status: USER_STATUS_FILTERS.find((value) => value === status) ?? 'all',
     sort: sort === 'created' || sort === 'tickets' ? sort : 'last_active',
     order: get('order') === 'asc' ? 'asc' : 'desc',
   } as const;

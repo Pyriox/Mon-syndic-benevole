@@ -2,8 +2,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getRequestAdmin } from '@/lib/admin-request';
 import { parseAdminUsersFilters } from '@/lib/admin-list-filters';
-import { fetchAdminUsersOverview, type AdminUserRow } from '@/lib/admin-overview';
-import { csvResponse, collectExportRows, csvDate, EXPORT_MAX_ROWS, toCsv } from '@/lib/csv';
+import { fetchAccounts } from '@/lib/admin-users-list';
+import { csvResponse, csvDate, EXPORT_MAX_ROWS, toCsv } from '@/lib/csv';
 import { lastVisitAt } from '@/lib/admin-users';
 import { logAdminAction } from '@/lib/user-event-log';
 
@@ -14,11 +14,9 @@ export async function GET(request: NextRequest) {
   if (!context) return NextResponse.json({ error: 'Non autorisé' }, { status: 403 });
 
   const filters = parseAdminUsersFilters((key) => request.nextUrl.searchParams.get(key));
-  const { rows, truncated, error } = await collectExportRows<AdminUserRow>(200, async (limit, offset) => {
-    const result = await fetchAdminUsersOverview(context.admin, { ...filters, limit, offset });
-    return { rows: result.data?.rows ?? null, error: result.error };
-  });
+  const { accounts, truncated, error } = await fetchAccounts(context.admin, filters, 'all');
   if (error) return NextResponse.json({ error: 'Export impossible' }, { status: 500 });
+  const rows = accounts;
 
   const lines = rows.map((user) => [
     user.email,

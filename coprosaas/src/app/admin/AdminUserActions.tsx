@@ -83,6 +83,7 @@ export default function AdminUserActions({ userEmail, isConfirmed, isSelf }: Pro
             <button
               ref={buttonRef}
               onClick={toggleOpen}
+              aria-label={`Actions pour ${userEmail}`}
               className="rounded-lg p-1.5 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700"
             >
               <MoreHorizontal size={15} />

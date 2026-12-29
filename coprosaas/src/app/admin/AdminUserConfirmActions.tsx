@@ -2,7 +2,7 @@
 
 // Composant client : actions de confirmation e-mail sur la page détail utilisateur
 import { useState } from 'react';
-import { Loader2, MailCheck, MailOpen, ShieldCheck } from 'lucide-react';
+import { KeyRound, Loader2, MailCheck, MailOpen, ShieldCheck } from 'lucide-react';
 import { AdminConfirmDialog } from './AdminActionDialog';
 
 interface Props {
@@ -16,6 +16,9 @@ export default function AdminUserConfirmActions({ userId, userEmail, isConfirmed
   const [resendDone, setResendDone] = useState(false);
   const [resendLoading, setResendLoading] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [resetOpen, setResetOpen] = useState(false);
+  const [resetLoading, setResetLoading] = useState(false);
+  const [resetDone, setResetDone] = useState(false);
   const [confirmLoading, setConfirmLoading] = useState(false);
   const [forceDone, setForceDone] = useState(false);
   const [welcomeLoading, setWelcomeLoading] = useState(false);
@@ -70,6 +73,16 @@ export default function AdminUserConfirmActions({ userId, userEmail, isConfirmed
     }
   };
 
+  const handleResetPassword = async () => {
+    setResetLoading(true);
+    try {
+      if (await postUserAction({ action: 'reset_password', email: userEmail })) setResetDone(true);
+    } finally {
+      setResetLoading(false);
+      setResetOpen(false);
+    }
+  };
+
   if (forceDone) {
     return (
       <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-medium text-emerald-700">
@@ -81,15 +94,34 @@ export default function AdminUserConfirmActions({ userId, userEmail, isConfirmed
   return (
     <>
       {isConfirmed ? (
-        <button
-          onClick={handleResendWelcome}
-          disabled={welcomeLoading || welcomeDone}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:border-blue-300 disabled:opacity-60 transition-all"
-          title="Renvoie l'e-mail de bienvenue"
-        >
-          {welcomeLoading ? <Loader2 size={12} className="animate-spin" /> : <MailOpen size={12} />}
-          {welcomeDone ? 'Bienvenue envoyé' : 'Renvoyer bienvenue'}
-        </button>
+        <>
+          <button
+            onClick={() => setResetOpen(true)}
+            disabled={resetLoading || resetDone}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:border-blue-300 disabled:opacity-60 transition-all"
+          >
+            {resetLoading ? <Loader2 size={12} className="animate-spin" /> : <KeyRound size={12} />}
+            {resetDone ? 'Reset envoyé' : 'Réinitialiser le mot de passe'}
+          </button>
+          <button
+            onClick={handleResendWelcome}
+            disabled={welcomeLoading || welcomeDone}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:border-blue-300 disabled:opacity-60 transition-all"
+            title="Renvoie l'e-mail de bienvenue"
+          >
+            {welcomeLoading ? <Loader2 size={12} className="animate-spin" /> : <MailOpen size={12} />}
+            {welcomeDone ? 'Bienvenue envoyé' : 'Renvoyer bienvenue'}
+          </button>
+          <AdminConfirmDialog
+            isOpen={resetOpen}
+            onClose={() => setResetOpen(false)}
+            title="Réinitialiser le mot de passe"
+            description={<p>Envoyer à <strong>{userEmail}</strong> un e-mail de réinitialisation du mot de passe ?</p>}
+            confirmLabel="Envoyer l’e-mail"
+            onConfirm={() => void handleResetPassword()}
+            isLoading={resetLoading}
+          />
+        </>
       ) : (
         <>
           <button

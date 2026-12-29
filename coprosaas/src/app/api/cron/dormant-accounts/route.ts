@@ -34,6 +34,7 @@ import { getCronAuthState } from '@/lib/cron-auth';
 import { formatDateFR } from '@/lib/emails/base';
 import { deleteAccount } from '@/lib/delete-account';
 import { getPendingDeletion } from '@/lib/pending-deletion';
+import { UNVERIFIED_RETENTION_DAYS } from '@/lib/admin-users';
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://www.mon-syndic-benevole.fr';
 const resend = new Resend(process.env.RESEND_API_KEY);
@@ -97,7 +98,7 @@ export async function GET(req: NextRequest) {
   // ════════════════════════════════════════════════════════════════════════════
   // SECTION A — Suppression des comptes à e-mail non vérifié (J+14)
   // ════════════════════════════════════════════════════════════════════════════
-  const unverifiedCutoff = addDays(today, -14);
+  const unverifiedCutoff = addDays(today, -UNVERIFIED_RETENTION_DAYS);
   const unverifiedToDelete = allAuthUsers.filter((u) => {
     if (adminIdSet.has(u.id)) return false;
     if (u.email_confirmed_at) return false; // email confirmé → hors scope

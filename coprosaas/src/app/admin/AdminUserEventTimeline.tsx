@@ -100,6 +100,7 @@ export const EVENT_META: Record<string, { icon: string; label: string; color: st
   ag_pv_envoye: { icon: '📤', label: 'PV AG envoyé', color: 'text-sky-600 bg-sky-50 border-sky-200' },
   account_deletion_requested: { icon: '🗑', label: 'Suppression du compte demandée', color: 'text-red-700 bg-red-50 border-red-200' },
   account_deletion_cancelled: { icon: '↺', label: 'Compte réactivé', color: 'text-emerald-700 bg-emerald-50 border-emerald-200' },
+  dormant_account_warning_sent: { icon: '⚠', label: 'Avertissement d’inactivité', color: 'text-amber-700 bg-amber-50 border-amber-200' },
   email_delivery: { icon: '✉', label: 'Email', color: 'text-violet-600 bg-violet-50 border-violet-200' },
 };
 
