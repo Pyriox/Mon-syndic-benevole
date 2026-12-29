@@ -5,6 +5,7 @@ import { formatDateFR } from '@/lib/emails/base';
 import { getPendingDeletion } from '@/lib/pending-deletion';
 import { appendAdminFrom, buildAdminPath, resolveAdminBackHref } from '@/lib/admin-list-params';
 import { formatAdminDateTime } from '@/lib/admin-format';
+import { lastVisitAt, splitLinkedCopros } from '@/lib/admin-users';
 import AdminImpersonate from '../../AdminImpersonate';
 import AdminCopyId from '../../AdminCopyId';
 import AdminUserEventTimeline from '../../AdminUserEventTimeline';
@@ -79,8 +80,8 @@ export default async function AdminUtilisateurProfilePage({
     memberByIdRes,
     memberByEmailRes,
     ticketsRes,
+    openTicketsRes,
     eventsRes,
-    lastEventRes,
     lastSessionRes,
     emailDeliveriesRes,
     reminderEventsRes,
@@ -103,6 +104,13 @@ export default async function AdminUtilisateurProfilePage({
           .order('updated_at', { ascending: false })
           .limit(10)
       : Promise.resolve({ data: [], error: null }),
+    email
+      ? admin
+          .from('support_tickets')
+          .select('id', { count: 'exact', head: true })
+          .eq('user_email', email)
+          .neq('status', 'resolu')
+      : Promise.resolve({ count: 0, error: null }),
     admin
       .from('user_events')
       .select('id, event_type, label, created_at, severity, metadata, copropriete_id')
@@ -111,16 +119,6 @@ export default async function AdminUtilisateurProfilePage({
       .in('event_type', USER_LEVEL_EVENT_TYPES)
       .order('created_at', { ascending: false })
       .limit(200),
-    // Dernière activité réelle (toutes actions métier, pas seulement connexion)
-    email
-      ? admin
-          .from('user_events')
-          .select('created_at')
-          .eq('user_email', email)
-          .order('created_at', { ascending: false })
-          .limit(1)
-          .maybeSingle()
-      : Promise.resolve({ data: null, error: null }),
     // Dernière session active (heartbeat, le plus fiable)
     admin
       .from('user_sessions')
@@ -163,19 +161,16 @@ export default async function AdminUtilisateurProfilePage({
     return true;
   });
 
-  const lastVisit = (profileRes.data as { last_active_at: string | null } | null)?.last_active_at ?? null;
+  const profileLastActive = (profileRes.data as { last_active_at: string | null } | null)?.last_active_at ?? null;
   const unsubscribeMarketing = (profileRes.data as { unsubscribe_marketing: boolean } | null)?.unsubscribe_marketing ?? false;
-  const lastEventAt = (lastEventRes.data as { created_at: string } | null)?.created_at ?? null;
   const lastSessionAt = (lastSessionRes.data as { last_activity_at: string } | null)?.last_activity_at ?? null;
-  // Prend le timestamp le plus récent parmi : session heartbeat, heartbeat profil, dernier event, dernière connexion
-  const candidates = [lastSessionAt, lastVisit, lastEventAt, authUser.last_sign_in_at].filter((v): v is string => !!v);
-  const lastActive = candidates.length > 0 ? candidates.sort().at(-1)! : null;
-  const lastActiveSource: 'session' | 'heartbeat' | 'event' | 'login' | null =
-    !lastActive ? null
-    : lastActive === lastSessionAt ? 'session'
-    : lastActive === lastVisit ? 'heartbeat'
-    : lastActive === lastEventAt ? 'event'
-    : 'login';
+  const lastSignal = [lastSessionAt, profileLastActive].filter((v): v is string => !!v).sort().at(-1) ?? null;
+  const lastActive = lastVisitAt(lastSignal, authUser.last_sign_in_at);
+  const hasLoadError = [
+    adminRoleRes, profileRes, syndicCoprosRes, memberByIdRes, memberByEmailRes, ticketsRes,
+    openTicketsRes, eventsRes, lastSessionRes, emailDeliveriesRes, reminderEventsRes,
+  ].some((result) => result.error);
+  const openTicketCount = openTicketsRes.error ? null : openTicketsRes.count ?? 0;
   const fullName = ((authUser.user_metadata as Record<string, string> | null)?.full_name
     ?? (profileRes.data as { full_name: string | null } | null)?.full_name
     ?? null);
@@ -286,14 +281,20 @@ export default async function AdminUtilisateurProfilePage({
   const addresses = Array.from(new Set<string>(memberRows
     .map((m) => [m.adresse, m.complement_adresse, m.code_postal, m.ville].filter(Boolean).join(', ').trim())
     .filter((v) => v.length > 0)));
-  const linkedCoproCount = isMember ? memberRows.length : syndicCopros.length;
+  const linked = splitLinkedCopros(
+    syndicCopros.map((c) => ({ id: c.id })),
+    memberRows.map((m) => ({ id: m.copropriete_id })),
+  );
+  const linkedCoproCount = linked.managed.length + linked.memberOnly.length;
+  const otherRole = isMember ? (syndicCopros.length > 0 ? 'syndic' as const : null) : (linked.memberOnly.length > 0 ? 'membre' as const : null);
   const supportCount = (ticketsRes.data ?? []).length;
   const accountSignals = [
     isSuspended ? 'Compte suspendu par un administrateur' : null,
+    syndicCopros.some((c) => c.plan === 'passe_du') ? 'Abonnement en impayé' : null,
     !authUser.email_confirmed_at ? 'E-mail non confirmé' : null,
-    !lastActive ? 'Aucune activité récente remontée' : null,
-    linkedCoproCount === 0 ? 'Aucune copropriété liée' : null,
-    supportCount > 0 ? `${supportCount} ticket${supportCount > 1 ? 's' : ''} support en suivi` : null,
+    !lastActive ? 'Jamais connecté' : null,
+    !hasLoadError && linkedCoproCount === 0 ? 'Aucune copropriété liée' : null,
+    openTicketCount ? `${openTicketCount} ticket${openTicketCount > 1 ? 's' : ''} support ouvert${openTicketCount > 1 ? 's' : ''}` : null,
   ].filter((value): value is string => Boolean(value));
   const currentPageHref = buildAdminPath(`/admin/utilisateurs/${id}`, {
     from,
@@ -320,6 +321,11 @@ export default async function AdminUtilisateurProfilePage({
           {from ? 'Retour au contexte précédent' : 'Retour aux utilisateurs'}
         </Link>
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5">
+          {hasLoadError && (
+            <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+              Certaines données n’ont pas pu être chargées : cette fiche est incomplète. Rechargez la page avant toute action.
+            </div>
+          )}
           <div className="flex items-start justify-between gap-4 flex-wrap">
             <div>
               <h1 className="text-xl font-bold text-gray-900 flex items-center gap-2">
@@ -332,7 +338,7 @@ export default async function AdminUtilisateurProfilePage({
                   {linkedCoproCount} copropriété{linkedCoproCount > 1 ? 's' : ''} liée{linkedCoproCount > 1 ? 's' : ''}
                 </span>
                 <span className="inline-flex items-center rounded-full border border-gray-200 bg-gray-50 px-2 py-0.5 font-medium text-gray-700">
-                  {supportCount} ticket{supportCount > 1 ? 's' : ''} support
+                  {openTicketCount ?? '—'} ticket{(openTicketCount ?? 0) > 1 ? 's' : ''} ouvert{(openTicketCount ?? 0) > 1 ? 's' : ''}
                 </span>
                 <span className="inline-flex items-center rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 font-medium text-blue-700">
                   {allEvents.length} événements récents
@@ -351,6 +357,7 @@ export default async function AdminUtilisateurProfilePage({
             </div>
             <div className="flex items-center gap-2 flex-wrap">
               <RoleBadge role={role} />
+              {otherRole && !isAdmin && <RoleBadge role={otherRole} />}
               {pendingDeletion && (
                 <span className="rounded-full border border-red-200 bg-red-50 px-2 py-0.5 text-[11px] font-semibold text-red-700">
                   Suppression prévue le {formatDateFR(pendingDeletion.scheduled_for)}
@@ -369,8 +376,8 @@ export default async function AdminUtilisateurProfilePage({
               <p className="font-semibold text-gray-800 mt-0.5">{authUser.email_confirmed_at ? 'Oui' : 'Non'}</p>
             </div>
             <div className="bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
-              <p className="text-gray-500">Tickets support</p>
-              <p className="font-semibold text-gray-800 mt-0.5">{(ticketsRes.data ?? []).length}</p>
+              <p className="text-gray-500">Tickets ouverts</p>
+              <p className="font-semibold text-gray-800 mt-0.5">{openTicketCount ?? '—'}</p>
             </div>
           </div>
 
@@ -381,7 +388,7 @@ export default async function AdminUtilisateurProfilePage({
                 <p><span className="text-gray-500">ID :</span> {authUser.id}</p>
                 <p><span className="text-gray-500">Email :</span> {authUser.email ?? '—'}</p>
                 <p><span className="text-gray-500">Téléphone :</span> {phones[0] ?? '—'}</p>
-                <p><span className="text-gray-500">Dernière visite :</span> {lastActive ? formatAdminDateTime(lastActive) : '—'}{lastActiveSource === 'session' || lastActiveSource === 'event' ? <span className="ml-1.5 text-xs text-gray-400">(activité récente)</span> : lastActiveSource === 'login' ? <span className="ml-1.5 text-xs text-gray-400">(dernière connexion)</span> : null}</p>
+                <p><span className="text-gray-500">Dernière visite :</span> {lastActive ? formatAdminDateTime(lastActive) : 'Jamais connecté'}{lastActive && <span className="ml-1.5 text-xs text-gray-400">{lastSignal ? '(activité récente)' : '(dernière connexion)'}</span>}</p>
                 <p><span className="text-gray-500">E-mails marketing :</span>{' '}
                   <AdminUserMarketingAction userId={id} unsubscribeMarketing={unsubscribeMarketing} />
                 </p>
@@ -485,10 +492,13 @@ export default async function AdminUtilisateurProfilePage({
           </div>
 
           <div className="divide-y divide-gray-100">
-            {!isMember && syndicCopros.length === 0 && (
-              <p className="px-4 py-6 text-sm text-gray-400">Aucune copropriété gérée.</p>
+            {syndicCopros.length > 0 && memberRows.length > 0 && (
+              <p className="px-4 py-2 text-xs font-semibold uppercase tracking-wide text-gray-500">Gérées comme syndic</p>
             )}
-            {!isMember && syndicCopros.map((c) => (
+            {!isMember && syndicCopros.length === 0 && memberRows.length === 0 && (
+              <p className="px-4 py-6 text-sm text-gray-400">{hasLoadError ? 'Copropriétés indisponibles.' : 'Aucune copropriété gérée.'}</p>
+            )}
+            {syndicCopros.map((c) => (
               <div key={c.id} className="px-4 py-3 flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <Link href={appendAdminFrom(`/admin/coproprietes/${c.id}`, currentPageHref)} className="text-sm font-medium text-gray-800 hover:text-indigo-700 hover:underline truncate">
@@ -500,10 +510,13 @@ export default async function AdminUtilisateurProfilePage({
               </div>
             ))}
 
-            {isMember && memberRows.length === 0 && (
-              <p className="px-4 py-6 text-sm text-gray-400">Aucune fiche copropriétaire liée.</p>
+            {isMember && memberRows.length === 0 && syndicCopros.length === 0 && (
+              <p className="px-4 py-6 text-sm text-gray-400">{hasLoadError ? 'Copropriétés indisponibles.' : 'Aucune fiche copropriétaire liée.'}</p>
             )}
-            {isMember && memberRows.map((m) => {
+            {syndicCopros.length > 0 && memberRows.length > 0 && (
+              <p className="px-4 py-2 text-xs font-semibold uppercase tracking-wide text-gray-500">Fiches copropriétaire</p>
+            )}
+            {memberRows.map((m) => {
               const copro = Array.isArray(m.coproprietes) ? m.coproprietes[0] : m.coproprietes;
               const displayName = m.raison_sociale || [m.prenom, m.nom].filter(Boolean).join(' ') || '—';
               const needsLink = !m.user_id || m.user_id !== id;

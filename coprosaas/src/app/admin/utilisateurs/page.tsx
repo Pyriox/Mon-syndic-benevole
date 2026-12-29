@@ -16,6 +16,9 @@ import { Suspense } from 'react';
 import { Users, UserCheck, CheckCircle2, LifeBuoy } from 'lucide-react';
 
 import { requireAdminPage } from '@/lib/admin-page';
+import { listAllAdminAuthUsers } from '@/lib/admin-auth-users';
+import { excludeAdminsFromKpis, lastVisitAt, splitLinkedCopros } from '@/lib/admin-users';
+import { getPendingDeletion } from '@/lib/pending-deletion';
 import { parseAdminUsersFilters } from '@/lib/admin-list-filters';
 import { formatRelativeDayLabel } from '@/lib/admin-date';
 import { appendAdminFrom, buildAdminListHref } from '@/lib/admin-list-params';
@@ -34,9 +37,7 @@ function timeAgo(s: string | null | undefined): string {
   return formatRelativeDayLabel(s);
 }
 
-function getInactivityBadge(lastActivityAt: string | null | undefined, hasActiveOrTrial: boolean) {
-  if (!lastActivityAt || hasActiveOrTrial) return null;
-
+function getInactivityBadge(lastActivityAt: string) {
   const diffInDays = Math.floor((Date.now() - new Date(lastActivityAt).getTime()) / 86400000);
 
   if (diffInDays >= 60) {
@@ -80,9 +81,12 @@ export default async function AdminUtilisateursPage({
 
   const overviewParams = { search: query, role: roleFilter, verified: verifiedFilter, sort: sortBy, order: sortOrder, limit: PAGE_SIZE } as const;
 
-  const [firstPage, kpisResult] = await Promise.all([
+  const [firstPage, kpisResult, adminsResult, authUsers] = await Promise.all([
     fetchAdminUsersOverview(admin, { ...overviewParams, offset: (currentPage - 1) * PAGE_SIZE }),
     fetchAdminUsersKpis(admin),
+    fetchAdminUsersOverview(admin, { role: 'admin', limit: 200 }),
+    // Les suppressions programmées ne sont lisibles que dans les métadonnées Auth.
+    listAllAdminAuthUsers(admin, 1000).then((result) => result.users, () => null),
   ]);
 
   const total = firstPage.data?.total ?? 0;
@@ -93,20 +97,30 @@ export default async function AdminUtilisateursPage({
     ? await fetchAdminUsersOverview(admin, { ...overviewParams, offset: (safePage - 1) * PAGE_SIZE })
     : firstPage;
   const pagedUsers: AdminUserRow[] = pageResult.data?.rows ?? [];
-  const dataError = pageResult.error ?? kpisResult.error;
-  const kpiData = kpisResult.data;
+  const dataError = pageResult.error ?? kpisResult.error ?? adminsResult.error;
+  // Sans la liste des admins, les compteurs clients ne peuvent pas être calculés.
+  const kpiData = kpisResult.data && adminsResult.data
+    ? excludeAdminsFromKpis(kpisResult.data, adminsResult.data.rows, new Date())
+    : null;
+  const adminCount = adminsResult.data?.total ?? 0;
+  const allAccounts = kpisResult.data?.total ?? total;
 
-  // Copropriétés liées, uniquement pour les comptes de la page affichée
-  const memberUsers = pagedUsers.filter((u) => u.meta_role === 'copropriétaire');
-  const syndicIds = pagedUsers.filter((u) => u.meta_role !== 'copropriétaire').map((u) => u.id);
-  const memberEmails = [...new Set(memberUsers.flatMap((u) => (u.email ? [u.email, u.email.toLowerCase()] : [])))];
+  const pendingDeletions = new Map((authUsers ?? []).flatMap((account) => {
+    const pending = getPendingDeletion(account.app_metadata);
+    return pending ? [[account.id, pending.scheduled_for] as const] : [];
+  }));
+
+  // Copropriétés liées, uniquement pour les comptes de la page affichée. Un même compte
+  // peut gérer une copropriété et être copropriétaire d'une autre : on cherche les deux.
+  const userIds = pagedUsers.map((u) => u.id);
+  const memberEmails = [...new Set(pagedUsers.flatMap((u) => (u.email ? [u.email, u.email.toLowerCase()] : [])))];
 
   const [syndicCoprosResult, memberByUserResult, memberByEmailResult] = await Promise.all([
-    syndicIds.length > 0
-      ? admin.from('coproprietes').select('id, nom, plan, plan_id, syndic_id').in('syndic_id', syndicIds)
+    userIds.length > 0
+      ? admin.from('coproprietes').select('id, nom, plan, plan_id, syndic_id').in('syndic_id', userIds)
       : Promise.resolve({ data: [], error: null }),
-    memberUsers.length > 0
-      ? admin.from('coproprietaires').select('user_id, email, copropriete_id').in('user_id', memberUsers.map((u) => u.id))
+    userIds.length > 0
+      ? admin.from('coproprietaires').select('user_id, email, copropriete_id').in('user_id', userIds)
       : Promise.resolve({ data: [], error: null }),
     memberEmails.length > 0
       ? admin.from('coproprietaires').select('user_id, email, copropriete_id').in('email', memberEmails)
@@ -172,11 +186,11 @@ export default async function AdminUtilisateursPage({
 
   const currentListHref = hrefWith({ page: String(safePage) });
 
-  const kpis: Array<{ label: string; value: string | number; sub: string; color: string; Icon: ElementType }> = [
-    { label: 'Total',    value: kpiData ? nbUsers : '—',     sub: `+${kpiData?.new_30d ?? 0} ce mois`,   color: 'bg-blue-100 text-blue-600',    Icon: Users },
-    { label: 'Syndics',  value: kpiData ? syndicCount : '—', sub: `${kpiData?.syndics_verified ?? 0} vérifiés`, color: 'bg-indigo-100 text-indigo-600', Icon: UserCheck },
-    { label: 'Membres',  value: kpiData ? memberCount : '—', sub: `${kpiData?.members_verified ?? 0} vérifiés`, color: 'bg-teal-100 text-teal-600', Icon: Users },
-    { label: 'Vérifiés', value: kpiData ? `${confirmedPct} %` : '—', sub: `${nbUnconfirmed} en attente`, color: 'bg-green-100 text-green-600', Icon: CheckCircle2 },
+  const kpis: Array<{ label: string; value: string | number; sub?: string; color: string; Icon: ElementType }> = [
+    { label: 'Total',    value: kpiData ? nbUsers : '—',     sub: kpiData ? `+${kpiData.new_30d} sur 30 jours` : undefined, color: 'bg-blue-100 text-blue-600',    Icon: Users },
+    { label: 'Syndics',  value: kpiData ? syndicCount : '—', sub: kpiData ? `${kpiData.syndics_verified} vérifiés` : undefined, color: 'bg-indigo-100 text-indigo-600', Icon: UserCheck },
+    { label: 'Membres',  value: kpiData ? memberCount : '—', sub: kpiData ? `${kpiData.members_verified} vérifiés` : undefined, color: 'bg-teal-100 text-teal-600', Icon: Users },
+    { label: 'Vérifiés', value: kpiData ? `${confirmedPct} %` : '—', sub: kpiData ? `${nbUnconfirmed} en attente` : undefined, color: 'bg-green-100 text-green-600', Icon: CheckCircle2 },
   ];
 
   return (
@@ -188,7 +202,7 @@ export default async function AdminUtilisateursPage({
           <h1 className="text-xl font-bold text-gray-900">Utilisateurs</h1>
           <p className="text-sm text-gray-500 mt-1">
             {kpiData
-              ? `${nbUsers} comptes · ${syndicCount} syndics · ${memberCount} membres · +${kpiData.new_7d} cette semaine`
+              ? `${nbUsers} comptes · ${syndicCount} syndics · ${memberCount} membres · +${kpiData.new_7d} sur 7 jours · hors ${adminCount} admin`
               : 'Compteurs indisponibles'}
           </p>
         </div>
@@ -202,11 +216,13 @@ export default async function AdminUtilisateursPage({
         </div>
       )}
 
-      {(dataError || linksError) && (
+      {(dataError || linksError || !authUsers) && (
         <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
           {dataError
             ? 'Impossible de charger la liste des utilisateurs : les données affichées sont incomplètes. Vérifiez que la migration 20261227_admin_aggregates est appliquée, puis rechargez la page.'
-            : 'Les copropriétés liées n’ont pas pu être chargées : les badges « Sans copro » peuvent être inexacts.'}
+            : linksError
+              ? 'Les copropriétés liées n’ont pas pu être chargées : les badges « Sans copro » peuvent être inexacts.'
+              : 'Les suppressions programmées n’ont pas pu être vérifiées.'}
         </div>
       )}
 
@@ -269,7 +285,7 @@ export default async function AdminUtilisateursPage({
               {hasActiveFilters ? 'Vue d’analyse filtrée' : 'Vue globale des comptes'}
             </p>
             <p className="text-xs text-slate-500 mt-1">
-              {total} résultat(s) · {kpiData?.inactive_30d ?? 0} inactif(s) depuis 30 jours ou plus · {kpiData?.ticket_users ?? 0} utilisateur(s) avec ticket support.
+              {total} résultat(s){kpiData ? ` · sur l’ensemble des comptes : ${kpiData.inactive_30d} inactif(s) depuis 30 jours ou plus, ${kpiData.ticket_users} avec un ticket ouvert` : ''}.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-[11px]">
@@ -295,8 +311,8 @@ export default async function AdminUtilisateursPage({
         <div className="px-4 py-3 border-b border-gray-100 bg-gray-50 flex items-center justify-between gap-3">
           <p className="text-sm font-semibold text-gray-700">
             {query || roleFilter !== 'all' || verifiedFilter !== 'all'
-              ? `${total} / ${nbUsers} utilisateurs`
-              : `${total} utilisateurs`}
+              ? `${total} résultat(s) sur ${allAccounts} comptes`
+              : `${total} comptes, admins compris`}
           </p>
           <AdminExportLink
             resource="users"
@@ -327,15 +343,23 @@ export default async function AdminUtilisateursPage({
               const isAdmin  = u.is_admin;
               const userRole: 'admin' | 'syndic' | 'membre' = isAdmin ? 'admin' : isMember ? 'membre' : 'syndic';
 
-              const linkedCopros = isMember
-                ? (coprosByUserId[u.id] ?? coprosByEmail[emailKey] ?? [])
-                : (coprosBySyndic[u.id] ?? []);
-              const hasActiveSubscription = linkedCopros.some((copro) => copro.plan === 'actif');
-              const hasTrialInProgress = linkedCopros.some((copro) => !copro.plan || copro.plan === 'essai');
-              const activityRef = u.last_active_at ?? u.last_sign_in_at ?? u.created_at;
-              const inactivityBadge = userRole === 'admin'
-                ? null
-                : getInactivityBadge(activityRef, hasActiveSubscription || hasTrialInProgress);
+              const { managed, memberOnly } = splitLinkedCopros(
+                coprosBySyndic[u.id] ?? [],
+                [...(coprosByUserId[u.id] ?? []), ...(coprosByEmail[emailKey] ?? [])],
+              );
+              const linkedCopros = [
+                ...managed.map((copro) => ({ ...copro, asMember: false })),
+                ...memberOnly.map((copro) => ({ ...copro, asMember: true })),
+              ];
+              // La facturation ne concerne que les copropriétés que le compte gère.
+              const hasActiveSubscription = managed.some((copro) => copro.plan === 'actif');
+              const hasUnpaid = managed.some((copro) => copro.plan === 'passe_du');
+              const hasCancelled = !hasActiveSubscription && managed.some((copro) => copro.plan === 'resilie');
+              const hasTrialInProgress = managed.some((copro) => !copro.plan || copro.plan === 'essai');
+              const otherRole = isMember ? (managed.length > 0 ? 'syndic' as const : null) : (memberOnly.length > 0 ? 'membre' as const : null);
+              const lastVisit = lastVisitAt(u.last_active_at, u.last_sign_in_at);
+              const inactivityBadge = userRole === 'admin' ? null : getInactivityBadge(lastVisit ?? u.created_at);
+              const pendingDeletion = pendingDeletions.get(u.id);
 
               const avatarCls = userRole === 'admin'  ? 'bg-blue-100 text-blue-700'
                               : userRole === 'syndic' ? 'bg-indigo-100 text-indigo-700'
@@ -379,7 +403,8 @@ export default async function AdminUtilisateursPage({
                                 <Link
                                   key={copro.id}
                                   href={appendAdminFrom(`/admin/coproprietes/${copro.id}`, currentListHref)}
-                                  className="inline-flex text-[11px] px-1.5 py-0.5 rounded border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
+                                  title={copro.asMember ? 'Copropriétaire' : 'Syndic'}
+                                  className={`inline-flex text-[11px] px-1.5 py-0.5 rounded border ${copro.asMember ? 'border-teal-200 bg-teal-50 text-teal-700 hover:bg-teal-100' : 'border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100'}`}
                                 >
                                   {copro.nom}
                                 </Link>
@@ -398,12 +423,39 @@ export default async function AdminUtilisateursPage({
 
                   {/* Rôle */}
                   <td className="px-4 py-3 hidden sm:table-cell">
-                    <RoleBadge role={userRole} />
+                    <div className="flex flex-col items-start gap-1">
+                      <RoleBadge role={userRole} />
+                      {otherRole && !isAdmin && <RoleBadge role={otherRole} />}
+                    </div>
                   </td>
 
                   {/* Statut / alertes */}
                   <td className="px-4 py-3">
                     <div className="flex flex-wrap gap-1.5">
+                      {u.suspended && (
+                        <span className="inline-flex text-xs font-semibold text-red-700 bg-red-50 border border-red-300 rounded px-1.5 py-0.5">
+                          Suspendu
+                        </span>
+                      )}
+
+                      {pendingDeletion && (
+                        <span className="inline-flex text-xs font-semibold text-red-700 bg-red-50 border border-red-300 rounded px-1.5 py-0.5">
+                          Suppression le {formatAdminDate(pendingDeletion)}
+                        </span>
+                      )}
+
+                      {hasUnpaid && (
+                        <span className="inline-flex text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded px-1.5 py-0.5">
+                          Impayé
+                        </span>
+                      )}
+
+                      {hasCancelled && (
+                        <span className="inline-flex text-xs text-orange-700 bg-orange-50 border border-orange-200 rounded px-1.5 py-0.5">
+                          Résilié
+                        </span>
+                      )}
+
                       {u.email_confirmed_at ? (
                         <span className="inline-flex items-center gap-1 text-xs text-green-700 bg-green-50 border border-green-200 rounded px-1.5 py-0.5">
                           <span className="w-1.5 h-1.5 rounded-full bg-green-500" />
@@ -422,7 +474,7 @@ export default async function AdminUtilisateursPage({
                         </span>
                       )}
 
-                      {!hasActiveSubscription && hasTrialInProgress && userRole !== 'membre' && (
+                      {!hasActiveSubscription && hasTrialInProgress && (
                         <span className="inline-flex items-center gap-1 text-xs text-blue-700 bg-blue-50 border border-blue-200 rounded px-1.5 py-0.5">
                           Essai en cours
                         </span>
@@ -451,8 +503,8 @@ export default async function AdminUtilisateursPage({
 
                   {/* Dernière visite */}
                   <td className="px-4 py-3 hidden md:table-cell">
-                    <p className="text-xs font-medium text-gray-700 leading-tight">{timeAgo(activityRef)}</p>
-                    <p className="text-[11px] text-gray-400 leading-tight">{formatAdminDate(activityRef)}</p>
+                    <p className="text-xs font-medium text-gray-700 leading-tight">{lastVisit ? timeAgo(lastVisit) : 'Jamais connecté'}</p>
+                    {lastVisit && <p className="text-[11px] text-gray-400 leading-tight">{formatAdminDate(lastVisit)}</p>}
                     <p className="text-[11px] text-gray-300 leading-tight">Inscrit le {formatAdminDate(u.created_at)}</p>
                   </td>
 

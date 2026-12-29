@@ -3,7 +3,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getRequestAdmin } from '@/lib/admin-request';
 import { parseAdminUsersFilters } from '@/lib/admin-list-filters';
 import { fetchAdminUsersOverview, type AdminUserRow } from '@/lib/admin-overview';
-import { collectExportRows, csvDate, csvResponse, EXPORT_MAX_ROWS, toCsv } from '@/lib/csv';
+import { csvResponse, collectExportRows, csvDate, EXPORT_MAX_ROWS, toCsv } from '@/lib/csv';
+import { lastVisitAt } from '@/lib/admin-users';
 import { logAdminAction } from '@/lib/user-event-log';
 
 export const maxDuration = 60;
@@ -27,7 +28,7 @@ export async function GET(request: NextRequest) {
     user.suspended,
     user.tickets,
     csvDate(user.created_at),
-    csvDate(user.last_active_at ?? user.last_sign_in_at),
+    csvDate(lastVisitAt(user.last_active_at, user.last_sign_in_at)),
   ]);
   if (truncated) lines.push([`Export tronqué aux ${EXPORT_MAX_ROWS} premières lignes`]);
 
