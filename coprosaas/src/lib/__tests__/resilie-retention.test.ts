@@ -58,7 +58,10 @@ function makeAdmin(options: { failTable?: string; files?: Record<string, Array<{
 
   const storage = {
     from: () => ({
-      list: async (dir: string) => ({ data: options.files?.[dir] ?? [], error: null }),
+      list: async (dir: string, search?: { search?: string }) => ({
+        data: (options.files?.[dir] ?? []).filter((file) => !search?.search || file.name.includes(search.search)),
+        error: null,
+      }),
       remove: async (paths: string[]) => {
         removed.push(paths);
         return { error: null };
@@ -78,13 +81,14 @@ describe('deleteCoproprieteData', () => {
           { name: 'sous-dossier', id: null },
         ],
         'copro-1/sous-dossier': [{ name: 'b.pdf', id: 'obj-2' }],
+        incidents: [{ name: 'incidents-1-111.jpg', id: 'obj-3' }, { name: 'autre-222.jpg', id: 'obj-4' }],
       },
     });
 
     const result = await deleteCoproprieteData(admin, 'copro-1');
 
     expect(result).toEqual({ ok: true });
-    expect(removed.flat().sort()).toEqual(['copro-1/a.pdf', 'copro-1/sous-dossier/b.pdf']);
+    expect(removed.flat().sort()).toEqual(['copro-1/a.pdf', 'copro-1/sous-dossier/b.pdf', 'incidents/incidents-1-111.jpg']);
 
     const deletedTables = calls
       .filter((c) => c.ops.some(([op]) => op === 'delete'))
@@ -94,7 +98,7 @@ describe('deleteCoproprieteData', () => {
   });
 
   it('retourne une erreur sans supprimer la copropri\u00e9t\u00e9 si une \u00e9tape \u00e9choue', async () => {
-    const { admin, calls } = makeAdmin({ failTable: 'incidents' });
+    const { admin, calls } = makeAdmin({ failTable: 'documents' });
 
     const result = await deleteCoproprieteData(admin, 'copro-1');
 

@@ -2,7 +2,6 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { createClient } from '@/lib/supabase/lazy-client';
 import Modal from '@/components/ui/Modal';
 import Button from '@/components/ui/Button';
 import Input from '@/components/ui/Input';
@@ -15,7 +14,6 @@ interface CoproDeleteProps {
 
 export default function CoproDelete({ coproprieteId, coproprieteNom }: CoproDeleteProps) {
   const router = useRouter();
-  const supabase = createClient();
 
   const [isOpen, setIsOpen] = useState(false);
   const [confirmName, setConfirmName] = useState('');
@@ -36,64 +34,16 @@ export default function CoproDelete({ coproprieteId, coproprieteNom }: CoproDele
       return;
     }
 
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) { setLoading(false); return; }
-
-    const { error: passwordError } = await supabase.auth.signInWithPassword({
-      email: user.email ?? '',
-      password,
-    });
-    if (passwordError) {
-      setError('Mot de passe incorrect.');
-      setLoading(false);
-      return;
-    }
-
+    // Le serveur revérifie le mot de passe et supprime fichiers puis données
     try {
-      const [{ data: depenses }, { data: appels }, { data: ags }] = await Promise.all([
-        supabase.from('depenses').select('id').eq('copropriete_id', coproprieteId),
-        supabase.from('appels_de_fonds').select('id').eq('copropriete_id', coproprieteId),
-        supabase.from('assemblees_generales').select('id').eq('copropriete_id', coproprieteId),
-      ]);
-
-      const depenseIds = depenses?.map((d) => d.id) ?? [];
-      const appelIds = appels?.map((a) => a.id) ?? [];
-      const agIds = ags?.map((a) => a.id) ?? [];
-
-      const resolutionIds = agIds.length > 0
-        ? ((await supabase.from('resolutions').select('id').in('ag_id', agIds)).data?.map((r) => r.id) ?? [])
-        : [];
-
-      // Suppression en cascade (phase 1) : tables enfants
-      await Promise.all([
-        depenseIds.length > 0
-          ? supabase.from('repartitions_depenses').delete().in('depense_id', depenseIds)
-          : Promise.resolve({ error: null }),
-        appelIds.length > 0
-          ? supabase.from('lignes_appels_de_fonds').delete().in('appel_id', appelIds)
-          : Promise.resolve({ error: null }),
-        resolutionIds.length > 0
-          ? supabase.from('resolutions').delete().in('id', resolutionIds)
-          : Promise.resolve({ error: null }),
-      ]);
-
-      // Phase 2 : tables principales de la copropriété
-      await Promise.all([
-        supabase.from('depenses').delete().eq('copropriete_id', coproprieteId),
-        supabase.from('appels_de_fonds').delete().eq('copropriete_id', coproprieteId),
-        supabase.from('assemblees_generales').delete().eq('copropriete_id', coproprieteId),
-        supabase.from('incidents').delete().eq('copropriete_id', coproprieteId),
-        supabase.from('documents').delete().eq('copropriete_id', coproprieteId),
-      ]);
-
-      await supabase.from('coproprietaires').delete().eq('copropriete_id', coproprieteId);
-      await supabase.from('lots').delete().eq('copropriete_id', coproprieteId);
-
-      // Suppression de la copropriété
-      const { error: delError } = await supabase.from('coproprietes').delete().eq('id', coproprieteId);
-
-      if (delError) {
-        setError('Erreur lors de la suppression : ' + delError.message);
+      const res = await fetch(`/api/coproprietes/${coproprieteId}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({})) as { error?: string };
+        setError(data.error ?? 'Impossible de supprimer la copropriété.');
         setLoading(false);
         return;
       }

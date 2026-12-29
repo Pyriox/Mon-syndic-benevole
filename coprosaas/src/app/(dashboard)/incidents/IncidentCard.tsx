@@ -291,9 +291,9 @@ export default function IncidentCard({ incident, isSyndic, canWrite }: IncidentC
 
   async function handleDelete() {
     setLoading(true);
-    const { error } = await supabase.from('incidents').delete().eq('id', incident.id);
+    const res = await fetch(`/api/incidents/${incident.id}`, { method: 'DELETE' }).catch(() => null);
     setLoading(false);
-    if (!error) setDeleted(true);
+    if (res?.ok) setDeleted(true);
   }
 
   async function handlePhotoUpload(e: React.ChangeEvent<HTMLInputElement>) {

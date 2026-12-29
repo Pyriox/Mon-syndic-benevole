@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { hasMagicBytes } from '@/lib/utils-file';
 import { buildCoproStorageDownloadHref, extractStoragePath } from '@/lib/storage-path';
+import { removeIncidentPhotos } from '@/lib/incident-photos';
 
 const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 const MAX_SIZE = 5 * 1024 * 1024; // 5 Mo
@@ -107,7 +108,13 @@ export async function POST(
   }
 
   // Mettre à jour l'incident
-  await admin.from('incidents').update({ photo_url: upload.path }).eq('id', incidentId);
+  const { error: updateError } = await admin.from('incidents').update({ photo_url: upload.path }).eq('id', incidentId);
+  if (updateError) {
+    return NextResponse.json({ error: 'Erreur lors de l\'enregistrement de la photo.' }, { status: 500 });
+  }
+
+  await removeIncidentPhotos(admin, incident.id, upload.path)
+    .catch((err) => console.error(`[incidents/photo] ancienne photo de ${incidentId} non supprimée :`, err));
 
   return NextResponse.json({ url: buildCoproStorageDownloadHref(incident.copropriete_id, upload.path) });
 }

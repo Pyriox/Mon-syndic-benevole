@@ -1,9 +1,10 @@
 // ============================================================
 // Suppression définitive des données d'une copropriété (fichiers + base).
-// Même séquence que CoproDelete.tsx, côté serveur (cron de rétention).
+// Utilisée par la suppression demandée par le syndic et par les purges de rétention.
 // Idempotente : en cas d'échec partiel, un nouvel appel reprend la suppression.
 // ============================================================
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { listIncidentPhotos } from './incident-photos';
 
 const BUCKET = 'documents';
 const PAGE_SIZE = 100;
@@ -43,7 +44,13 @@ export async function deleteCoproprieteData(
   coproId: string,
 ): Promise<{ ok: boolean; error?: string }> {
   try {
+    const incidents = await admin.from('incidents').select('id').eq('copropriete_id', coproId);
+    must('select incidents', incidents);
+
     const paths = await listStoragePaths(admin, coproId);
+    for (const incident of incidents.data ?? []) {
+      paths.push(...await listIncidentPhotos(admin, incident.id as string));
+    }
     for (let i = 0; i < paths.length; i += PAGE_SIZE) {
       const { error } = await admin.storage.from(BUCKET).remove(paths.slice(i, i + PAGE_SIZE));
       if (error) throw new Error(`storage.remove: ${error.message}`);
