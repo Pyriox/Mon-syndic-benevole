@@ -5,11 +5,23 @@ vi.mock('@/lib/stripe', () => ({
   getAddonKeyFromPrice: (price: string) => (price === 'price_addon' ? 'charges_speciales' : null),
 }));
 
-import { getInvoiceSubscriptionLabel } from '../admin-stripe-charges';
+import { describeCharge, getInvoiceSubscriptionLabel } from '../admin-stripe-charges';
 
 const line = (price: string, description: string | null = null) => ({
   description,
   pricing: { price_details: { price } },
+});
+
+describe('describeCharge', () => {
+  const charge = { status: 'succeeded', amount: 360, amountRefunded: 0, disputed: false };
+
+  it('ne présente pas comme réussi un paiement remboursé, contesté ou en attente', () => {
+    expect(describeCharge({ ...charge, amountRefunded: 360 }).label).toBe('Remboursé');
+    expect(describeCharge({ ...charge, amountRefunded: 100 }).label).toBe('Remboursé en partie');
+    expect(describeCharge({ ...charge, disputed: true }).label).toBe('Contesté');
+    expect(describeCharge({ ...charge, status: 'pending' }).label).toBe('En attente');
+    expect(describeCharge(charge).label).toBe('Réussi');
+  });
 });
 
 describe('getInvoiceSubscriptionLabel', () => {

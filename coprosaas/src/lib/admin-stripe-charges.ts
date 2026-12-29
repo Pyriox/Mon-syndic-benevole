@@ -36,6 +36,21 @@ export function getInvoiceSubscriptionLabel(lines: InvoiceLineLike[]): string | 
   return labels.length > 0 ? labels.join(' + ') : null;
 }
 
+export type ChargeState = { label: string; tone: 'green' | 'amber' | 'red' | 'gray' };
+
+/** Un paiement « réussi » chez Stripe le reste après remboursement ou contestation. */
+export function describeCharge(charge: { status: string; amount: number; amountRefunded: number; disputed: boolean }): ChargeState {
+  if (charge.disputed) return { label: 'Contesté', tone: 'red' };
+  if (charge.status === 'failed') return { label: 'Échoué', tone: 'red' };
+  if (charge.status === 'pending') return { label: 'En attente', tone: 'amber' };
+  if (charge.amountRefunded > 0) {
+    return charge.amountRefunded >= charge.amount
+      ? { label: 'Remboursé', tone: 'gray' }
+      : { label: 'Remboursé en partie', tone: 'amber' };
+  }
+  return charge.status === 'succeeded' ? { label: 'Réussi', tone: 'green' } : { label: charge.status, tone: 'gray' };
+}
+
 // Retourne l'abonnement facturé par paiement (clé : id du PaymentIntent).
 export async function fetchSubscriptionLabelsByPaymentIntent(
   stripe: Stripe,

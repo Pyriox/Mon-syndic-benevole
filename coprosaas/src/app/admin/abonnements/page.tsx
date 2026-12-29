@@ -1,9 +1,11 @@
 import Link from 'next/link';
 import { CreditCard, TrendingUp, Banknote, BarChart3, Clock, CheckCircle2, XCircle, ExternalLink } from 'lucide-react';
 import { requireAdminPage } from '@/lib/admin-page';
-import { adminExclusions, ADMIN_MRR_PRICES, computeSubscriptionStats, findOrphanSubscriptions } from '@/lib/admin-dashboard';
+import { adminExclusions, ADMIN_MRR_PRICES, classifyDeadlines, computeSubscriptionStats, findOrphanSubscriptions } from '@/lib/admin-dashboard';
 import { formatAdminCurrency, formatAdminDate } from '@/lib/admin-format';
+import { appendAdminFrom } from '@/lib/admin-list-params';
 import { formatStripeFetchedAt, getCachedRecentStripeCharges, loadDashboardStripe } from '@/lib/admin-stripe-cache';
+import { describeCharge } from '@/lib/admin-stripe-charges';
 import { selectAll } from '@/lib/admin-query';
 import { PlanBadge } from '../AdminBadges';
 
@@ -15,8 +17,11 @@ type CoproRow = {
   stripe_customer_id: string | null;
   stripe_subscription_id: string | null;
   plan_period_end: string | null;
+  plan_cancel_at_period_end: boolean | null;
   syndic_id: string | null;
 };
+
+const CHARGE_TONES = { green: 'text-green-600', amber: 'text-amber-700', red: 'text-red-600', gray: 'text-gray-500' } as const;
 
 const SUBSCRIPTION_STATUS_LABELS: Record<string, string> = {
   active: 'Actif',
@@ -40,7 +45,7 @@ export default async function AdminAbonnementsPage() {
     selectAll<CoproRow>((from, to) =>
       admin
         .from('coproprietes')
-        .select('id, nom, plan, plan_id, stripe_customer_id, stripe_subscription_id, plan_period_end, syndic_id')
+        .select('id, nom, plan, plan_id, stripe_customer_id, stripe_subscription_id, plan_period_end, plan_cancel_at_period_end, syndic_id')
         .order('id')
         .range(from, to),
     ),
@@ -49,30 +54,35 @@ export default async function AdminAbonnementsPage() {
   ]);
 
   const adminUserIds = new Set((adminUsersRows ?? []).map((r: { user_id: string }) => r.user_id));
+  // Sans les deux listes, aucun compteur de la base n'est fiable : « — » plutôt que zéro.
+  const dbOk = !coprosError && !adminsError;
   // Les copropriétés des comptes admin ne comptent pas dans les métriques (même règle que le dashboard).
-  const copros = allCopros.filter((c) => !c.syndic_id || !adminUserIds.has(c.syndic_id));
+  const copros = dbOk ? allCopros.filter((c) => !c.syndic_id || !adminUserIds.has(c.syndic_id)) : [];
+  const orDash = (value: number) => (dbOk ? value : '—');
 
   const nbActifs = copros.filter((c) => c.plan === 'actif').length;
   const nbEssai = copros.filter((c) => !c.plan || c.plan === 'essai').length;
   const nbInactif = copros.filter((c) => c.plan === 'inactif').length;
   const nbPasseDu = copros.filter((c) => c.plan === 'passe_du').length;
+  const nbResilie = copros.filter((c) => c.plan === 'resilie').length;
 
   const planBreakdown: Record<string, number> = { essentiel: 0, confort: 0, illimite: 0 };
   for (const c of copros) {
     if (c.plan === 'actif' && c.plan_id) planBreakdown[c.plan_id] = (planBreakdown[c.plan_id] ?? 0) + 1;
   }
-  const conversionPct = copros.length > 0 ? Math.round((nbActifs / copros.length) * 100) : 0;
+  // Même définition que le dashboard : sans syndic, une copropriété ne peut pas s'abonner.
+  const withSyndic = copros.filter((c) => c.syndic_id);
+  const subscribedPct = withSyndic.length > 0
+    ? Math.round((withSyndic.filter((c) => c.plan === 'actif').length / withSyndic.length) * 100)
+    : 0;
 
   const now = new Date();
   // Même MRR que le dashboard et Analytics.
-  const mrr = stripeBilling && !adminsError && !coprosError
+  const mrr = stripeBilling && dbOk
     ? computeSubscriptionStats(stripeBilling.subscriptions, stripeBilling.invoices, { ...adminExclusions(adminUserIds, allCopros), now }).mrr
     : null;
-  const nowIso = now.toISOString();
-  const in30d = new Date(now.getTime() + 30 * 86400000).toISOString();
-  const upcomingRenewals = copros.filter(
-    (c) => c.plan === 'actif' && c.plan_period_end && c.plan_period_end >= nowIso && c.plan_period_end <= in30d,
-  );
+  const coproById = new Map(copros.map((c) => [c.id, c]));
+  const upcomingRenewals = classifyDeadlines(copros, now, { renewalDays: 30 }).renewals;
 
   // Sans la liste complète des copropriétés, tout abonnement paraîtrait orphelin : on ne conclut pas.
   const orphanSubscriptions = stripeBilling && !coprosError
@@ -84,48 +94,48 @@ export default async function AdminAbonnementsPage() {
     if (c.stripe_customer_id) customerToCopro[c.stripe_customer_id] = c.nom;
   }
 
-  let stripeCharges: Awaited<ReturnType<typeof getCachedRecentStripeCharges>>['charges'] = [];
-  let stripeStatus: 'ok' | 'warning' = 'ok';
-  let stripeStatusMessage = '';
+  let recent: Awaited<ReturnType<typeof getCachedRecentStripeCharges>> | null = null;
   try {
-    const recent = await getCachedRecentStripeCharges();
-    stripeCharges = recent.charges;
-    stripeStatusMessage = `Données Stripe de ${formatStripeFetchedAt(recent.fetchedAt)} (lecture seule, actualisées au plus toutes les 5 min).`;
-    if (stripeCharges.length === 0) {
-      stripeStatus = 'warning';
-      stripeStatusMessage = 'Aucun paiement Stripe récent trouvé.';
-    }
+    recent = await getCachedRecentStripeCharges();
   } catch (error) {
-    stripeStatus = 'warning';
-    stripeStatusMessage = `Stripe indisponible : ${error instanceof Error ? error.message : 'erreur inconnue'}. Les plans restent visibles d’après la base.`;
+    console.error('[admin/abonnements] Paiements Stripe indisponibles :', error);
   }
+  const stripeCharges = recent?.charges ?? [];
+
+  const unavailable = [
+    dbOk ? null : 'copropriétés',
+    stripeBilling ? null : 'abonnements Stripe',
+    recent ? null : 'paiements Stripe',
+  ].filter(Boolean) as string[];
+  // La plus ancienne des deux lectures : ne pas annoncer des données plus fraîches qu'elles ne sont.
+  const fetchedAt = [stripeBilling?.fetchedAt, recent?.fetchedAt].filter((value): value is string => !!value).sort()[0];
 
   const kpis: { label: string; value: string | number; sub: string; icon: React.ElementType; color: string }[] = [
     {
       label: 'ARR',
       value: mrr === null ? '—' : formatAdminCurrency(mrr * 12),
-      sub: mrr === null ? 'Stripe indisponible' : `MRR : ${formatAdminCurrency(mrr)} · remises déduites`,
+      sub: mrr === null ? 'Indisponible' : `MRR : ${formatAdminCurrency(mrr)} · remises déduites`,
       icon: Banknote,
       color: 'bg-emerald-100 text-emerald-600',
     },
     {
       label: 'Abonnés actifs',
-      value: nbActifs,
-      sub: `${conversionPct} % des copropriétés`,
+      value: orDash(nbActifs),
+      sub: dbOk ? `${subscribedPct} % des copropriétés avec syndic` : 'Indisponible',
       icon: CreditCard,
       color: 'bg-blue-100 text-blue-600',
     },
     {
-      label: 'Trials',
-      value: nbEssai,
+      label: 'Essais',
+      value: orDash(nbEssai),
       sub: 'Essai gratuit',
       icon: TrendingUp,
       color: 'bg-amber-100 text-amber-600',
     },
     {
-      label: 'Impayés/Inactifs',
-      value: nbPasseDu + nbInactif,
-      sub: `${nbPasseDu} impayés · ${nbInactif} inactifs`,
+      label: 'Impayés',
+      value: orDash(nbPasseDu),
+      sub: dbOk ? `À part : ${nbInactif} sans abonnement · ${nbResilie} résiliées` : 'Indisponible',
       icon: BarChart3,
       color: nbPasseDu > 0 ? 'bg-red-100 text-red-600' : 'bg-gray-100 text-gray-400',
     },
@@ -136,6 +146,7 @@ export default async function AdminAbonnementsPage() {
     { href: '/admin/coproprietes?plan=essai', label: 'En essai', count: nbEssai, link: 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100', dot: 'bg-amber-500', value: 'text-amber-700' },
     { href: '/admin/coproprietes?plan=passe_du', label: 'Impayés', count: nbPasseDu, link: 'border-red-200 bg-red-50 text-red-800 hover:bg-red-100', dot: 'bg-red-500', value: 'text-red-700' },
     { href: '/admin/coproprietes?plan=inactif', label: 'Inactifs', count: nbInactif, link: 'border-gray-200 bg-gray-50 text-gray-600 hover:bg-gray-100', dot: 'bg-gray-400', value: 'text-gray-500' },
+    { href: '/admin/coproprietes?plan=resilie', label: 'Résiliées', count: nbResilie, link: 'border-orange-200 bg-orange-50 text-orange-800 hover:bg-orange-100', dot: 'bg-orange-500', value: 'text-orange-700' },
   ];
 
   return (
@@ -147,11 +158,13 @@ export default async function AdminAbonnementsPage() {
         </p>
       </div>
 
-      <div
-        className={`rounded-xl border px-4 py-3 text-sm ${stripeStatus === 'ok' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-amber-200 bg-amber-50 text-amber-800'}`}
-      >
-        {stripeStatusMessage}
-      </div>
+      {unavailable.length > 0 ? (
+        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+          Données indisponibles : {unavailable.join(', ')}. Les indicateurs concernés affichent « — » ; rechargez la page.
+        </div>
+      ) : fetchedAt && (
+        <p className="text-xs text-gray-500">Données Stripe de {formatStripeFetchedAt(fetchedAt)}, actualisées au plus toutes les 5 min.</p>
+      )}
 
       {orphanSubscriptions === null ? (
         <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
@@ -226,7 +239,7 @@ export default async function AdminAbonnementsPage() {
                       <span className={`font-semibold ${textColor}`}>{label}</span>
                       <span className="text-gray-400 text-xs">· {formatAdminCurrency(ADMIN_MRR_PRICES[id] ?? 0)}/mois</span>
                     </div>
-                    <span className="font-bold text-gray-800">{nb}</span>
+                    <span className="font-bold text-gray-800">{orDash(nb)}</span>
                   </div>
                   <div className="h-1.5 bg-gray-100 rounded-full overflow-hidden">
                     <div className={`h-full rounded-full ${color}`} style={{ width: `${Math.min(pct, 100)}%` }} />
@@ -237,19 +250,19 @@ export default async function AdminAbonnementsPage() {
           </div>
           <div className="mt-4 pt-4 border-t border-gray-100 grid grid-cols-4 gap-2 text-center text-xs">
             <div>
-              <p className="font-bold text-amber-700">{nbEssai}</p>
+              <p className="font-bold text-amber-700">{orDash(nbEssai)}</p>
               <p className="text-amber-600">Essai</p>
             </div>
             <div>
-              <p className="font-bold text-green-700">{nbActifs}</p>
+              <p className="font-bold text-green-700">{orDash(nbActifs)}</p>
               <p className="text-green-600">Actifs</p>
             </div>
             <div>
-              <p className="font-bold text-gray-500">{nbInactif}</p>
+              <p className="font-bold text-gray-500">{orDash(nbInactif)}</p>
               <p className="text-gray-500">Inactifs</p>
             </div>
             <div>
-              <p className="font-bold text-red-600">{nbPasseDu}</p>
+              <p className="font-bold text-red-600">{orDash(nbPasseDu)}</p>
               <p className="text-red-600">Impayés</p>
             </div>
           </div>
@@ -265,20 +278,21 @@ export default async function AdminAbonnementsPage() {
             )}
           </p>
           {upcomingRenewals.length === 0 ? (
-            <p className="text-sm text-gray-500 py-4 text-center">Aucun renouvellement imminent</p>
+            <p className="text-sm text-gray-500 py-4 text-center">{dbOk ? 'Aucun renouvellement imminent' : 'Liste indisponible'}</p>
           ) : (
             <div className="space-y-2">
-              {upcomingRenewals.map((c) => (
-                <div
-                  key={c.id}
-                  className="flex items-center justify-between bg-amber-50 border border-amber-100 rounded-lg px-3 py-2"
+              {upcomingRenewals.map((renewal) => (
+                <Link
+                  key={renewal.id}
+                  href={appendAdminFrom(`/admin/coproprietes/${renewal.id}`, '/admin/abonnements')}
+                  className="flex items-center justify-between bg-amber-50 border border-amber-100 rounded-lg px-3 py-2 hover:bg-amber-100"
                 >
                   <div>
-                    <p className="text-sm font-medium text-gray-800">{c.nom}</p>
-                    <PlanBadge plan={c.plan} planId={c.plan_id} />
+                    <p className="text-sm font-medium text-gray-800">{renewal.nom}</p>
+                    <PlanBadge plan="actif" planId={coproById.get(renewal.id)?.plan_id ?? null} />
                   </div>
-                  <p className="text-xs font-semibold text-amber-700">{formatAdminDate(c.plan_period_end)}</p>
-                </div>
+                  <p className="text-xs font-semibold text-amber-700">{formatAdminDate(renewal.date)}</p>
+                </Link>
               ))}
             </div>
           )}
@@ -295,7 +309,7 @@ export default async function AdminAbonnementsPage() {
               className={`inline-flex items-center gap-1.5 rounded-lg border px-4 py-2.5 text-sm font-medium transition-colors ${link}`}
             >
               <span className={`w-2 h-2 rounded-full shrink-0 ${dot}`} /> {label}{' '}
-              <span className={`ml-1 font-bold ${value}`}>{count}</span>
+              <span className={`ml-1 font-bold ${value}`}>{orDash(count)}</span>
             </Link>
           ))}
         </div>
@@ -318,7 +332,7 @@ export default async function AdminAbonnementsPage() {
         </div>
         {stripeCharges.length === 0 ? (
           <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-8 text-center">
-            <p className="text-sm text-gray-400">Aucun paiement ou Stripe non configuré</p>
+            <p className="text-sm text-gray-400">{recent ? 'Aucun paiement récent' : 'Paiements indisponibles'}</p>
           </div>
         ) : (
           <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-x-auto">
@@ -336,10 +350,10 @@ export default async function AdminAbonnementsPage() {
               <tbody className="divide-y divide-gray-100">
                 {stripeCharges.map((ch) => {
                   const coproNom = ch.customerId ? (customerToCopro[ch.customerId] ?? null) : null;
-                  const isFailed = ch.status === 'failed';
-                  const isOk = ch.status === 'succeeded';
+                  const state = describeCharge(ch);
+                  const StateIcon = state.tone === 'green' ? CheckCircle2 : state.tone === 'red' ? XCircle : Clock;
                   return (
-                    <tr key={ch.id} className={`hover:bg-gray-50 transition-colors ${isFailed ? 'bg-red-50/40' : ''}`}>
+                    <tr key={ch.id} className={`hover:bg-gray-50 transition-colors ${state.tone === 'red' ? 'bg-red-50/40' : ''}`}>
                       <td className="px-4 py-3">
                         <a
                           href={`https://dashboard.stripe.com/charges/${ch.id}`}
@@ -360,9 +374,12 @@ export default async function AdminAbonnementsPage() {
                         {ch.subscriptionLabel ?? <span className="text-gray-300">—</span>}
                       </td>
                       <td className="px-4 py-3 text-right">
-                        <span className={`text-sm font-bold ${isFailed ? 'text-red-600' : 'text-gray-800'}`}>
+                        <span className={`text-sm font-bold ${state.tone === 'red' ? 'text-red-600' : 'text-gray-800'} ${state.label === 'Remboursé' ? 'line-through' : ''}`}>
                           {formatAdminCurrency(ch.amount)}
                         </span>
+                        {ch.amountRefunded > 0 && (
+                          <p className="text-[11px] text-gray-500">{formatAdminCurrency(ch.amountRefunded)} remboursés</p>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-xs text-gray-500 hidden lg:table-cell">
                         {new Date(ch.created * 1000).toLocaleDateString('fr-FR', {
@@ -372,17 +389,9 @@ export default async function AdminAbonnementsPage() {
                         })}
                       </td>
                       <td className="px-4 py-3">
-                        {isOk ? (
-                          <span className="flex items-center gap-1 text-xs font-medium text-green-600">
-                            <CheckCircle2 size={12} /> Réussi
-                          </span>
-                        ) : isFailed ? (
-                          <span className="flex items-center gap-1 text-xs font-medium text-red-600">
-                            <XCircle size={12} /> Échoué
-                          </span>
-                        ) : (
-                          <span className="text-xs text-gray-400">{ch.status}</span>
-                        )}
+                        <span className={`flex items-center gap-1 text-xs font-medium ${CHARGE_TONES[state.tone]}`}>
+                          <StateIcon size={12} /> {state.label}
+                        </span>
                       </td>
                     </tr>
                   );

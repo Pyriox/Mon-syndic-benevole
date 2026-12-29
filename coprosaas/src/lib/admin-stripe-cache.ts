@@ -99,6 +99,8 @@ export const getCachedRecentStripeCharges = unstable_cache(
     const charges = filterVisibleStripeCharges(list.data.map((c) => ({
       id: c.id,
       amount: c.amount / 100,
+      amountRefunded: c.amount_refunded / 100,
+      disputed: c.disputed,
       status: c.status,
       created: c.created,
       customerId: typeof c.customer === 'string' ? c.customer : null,
@@ -119,7 +121,7 @@ export const getCachedRecentStripeCharges = unstable_cache(
       })),
     };
   },
-  ['admin-stripe-recent-charges'],
+  ['admin-stripe-recent-charges-v2'],
   CACHE_OPTIONS,
 );
 

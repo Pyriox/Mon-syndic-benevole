@@ -264,7 +264,11 @@ export type AdminDashboardCopro = {
 export type CoproDeadline = { id: string; nom: string; date: string };
 
 /** Échéances à venir : une résiliation programmée n'est ni un renouvellement ni un essai à convertir. */
-export function classifyDeadlines(copros: AdminDashboardCopro[], now: Date) {
+export function classifyDeadlines(
+  copros: Array<Pick<AdminDashboardCopro, 'id' | 'nom' | 'plan' | 'plan_period_end' | 'plan_cancel_at_period_end'>>,
+  now: Date,
+  { renewalDays = 14 }: { renewalDays?: number } = {},
+) {
   const nowMs = now.getTime();
   const renewals: CoproDeadline[] = [];
   const trials: CoproDeadline[] = [];
@@ -278,7 +282,7 @@ export function classifyDeadlines(copros: AdminDashboardCopro[], now: Date) {
     const entry = { id: copro.id, nom: copro.nom, date: copro.plan_period_end as string };
     if (copro.plan_cancel_at_period_end) cancellations.push(entry);
     else if (isTrial && end <= nowMs + 7 * DAY_S * 1000) trials.push(entry);
-    else if (!isTrial && end <= nowMs + 14 * DAY_S * 1000) renewals.push(entry);
+    else if (!isTrial && end <= nowMs + renewalDays * DAY_S * 1000) renewals.push(entry);
   }
 
   const byDate = (a: CoproDeadline, b: CoproDeadline) => a.date.localeCompare(b.date);

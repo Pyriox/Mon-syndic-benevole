@@ -140,7 +140,8 @@ export function mapStripeSubscriptionStatus(
 ): 'actif' | 'essai' | 'passe_du' | 'inactif' | 'resilie' {
   if (status === 'active') return 'actif';
   if (status === 'trialing') return 'essai';
-  if (status === 'past_due') return 'passe_du';
+  // `unpaid` : Stripe a cessé de relancer, mais la somme reste due. Ce n'est pas une absence d'abonnement.
+  if (status === 'past_due' || status === 'unpaid') return 'passe_du';
   if (status === 'canceled') {
     // Abonnement prépayé annulé mais période encore en cours → accès maintenu
     if (periodEnd && periodEnd > new Date().toISOString()) return 'actif';

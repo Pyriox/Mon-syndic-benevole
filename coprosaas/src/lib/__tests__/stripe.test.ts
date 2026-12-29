@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { extractStripeSubscriptionSnapshot } from '../stripe';
+import { extractStripeSubscriptionSnapshot, mapStripeSubscriptionStatus } from '../stripe';
+
+describe('mapStripeSubscriptionStatus', () => {
+  it('garde en impayé un abonnement que Stripe a cessé de relancer', () => {
+    expect(mapStripeSubscriptionStatus('unpaid')).toBe('passe_du');
+  });
+});
 
 describe('extractStripeSubscriptionSnapshot', () => {
   it('uses the subscription item current_period_end instead of the billing anchor', () => {

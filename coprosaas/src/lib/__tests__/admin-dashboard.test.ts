@@ -216,6 +216,16 @@ describe('classifyDeadlines', () => {
     expect(result.trials.map((row) => row.id)).toEqual(['essai']);
     expect(result.cancellations.map((row) => row.id)).toEqual(['essai-arrete', 'arrete']);
   });
+
+  it('élargit la fenêtre de renouvellement sans y remettre les résiliations', () => {
+    const result = classifyDeadlines(
+      [copro('b', 'actif', 25), copro('a', 'actif', 3), copro('arrete', 'actif', 20, true)],
+      NOW,
+      { renewalDays: 30 },
+    );
+
+    expect(result.renewals.map((row) => row.id)).toEqual(['a', 'b']);
+  });
 });
 
 describe('computeFunnel', () => {
