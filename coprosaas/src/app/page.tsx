@@ -7,13 +7,14 @@ import {
   AlertTriangle, FileText, Wallet, ArrowRight,
   Shield, Scale, ArrowUp, BellRing, Banknote,
   LayoutDashboard, HelpCircle, UserCircle, LogOut, CreditCard,
-  X, Clock, ChevronDown, Settings, Bell,
+  X, ChevronDown, Settings, Bell,
 } from 'lucide-react';
 import SiteLogo from '@/components/ui/SiteLogo';
 import LandingNav from './LandingNav';
 import PublicEnhancements from './PublicEnhancements';
 import CtaLink from '@/components/ui/CtaLink';
 import PublicFooter from '@/components/layout/PublicFooter';
+import { PRICING_PLANS } from '@/lib/pricing-plans';
 import Link from 'next/link';
 
 // ── Métadonnées spécifiques à la page d'accueil ──────────────
@@ -61,28 +62,24 @@ export const metadata: Metadata = {
 
 const planFeatures = [
   'Copropriétaires illimités',
+  'Espace copropriétaire',
   'Suivi des dépenses & répartition automatique',
   'Appels de fonds PDF & e-mail',
+  'Fonds de travaux ALUR',
   'Assemblées Générales complètes (votes, PV)',
   'Convocations & PV envoyés par e-mail',
   'Gestion documentaire par dossiers',
   'Suivi des incidents & travaux',
+  'Notifications automatiques',
   'Tableau de bord temps réel',
   'Support par e-mail inclus',
 ];
 
-const comparisonRows = [
-  ['Coût annuel (10 lots)', '1 500 – 3 000 €', 'À partir de 360 €'],
-  ['Engagement', 'Contrat 1–3 ans', 'Résiliable à tout moment'],
-  ['Accès à vos données', 'Sur demande', 'Temps réel, 24h/24'],
-  ['Délai de réponse', 'Plusieurs jours', 'Immédiat'],
-  ['Convocations & PV AG', 'Souvent en supplément', '✓ Incluses'],
-  ['GED Documents en ligne', '✗ Rarement', '✓ Incluse'],
-  ['Tableau de bord live', '✗', '✓'],
-  ['Transparence des comptes', 'Partielle', '✓ Totale'],
-] as const;
-
-const comparisonRowsMobile = comparisonRows.slice(0, 4);
+const PLAN_BADGES = {
+  essentiel: 'Le plus populaire',
+  confort: 'Copros moyennes',
+  illimite: 'Grandes copros',
+} as const;
 
 export default function HomePage() {
   const jsonLd = {
@@ -207,15 +204,15 @@ export default function HomePage() {
       <LandingNav />
 
       <header>
-        <section className="relative overflow-hidden bg-gradient-to-br from-slate-900 via-blue-950 to-indigo-950 text-white" aria-label="Présentation">
+        <section className="relative overflow-hidden bg-gradient-to-br from-slate-900 via-blue-950 to-slate-900 text-white" aria-label="Présentation">
         {/* Orbs décoratifs */}
         <div className="hidden sm:block absolute top-0 left-1/4 w-96 h-96 bg-blue-500/20 rounded-full blur-3xl pointer-events-none" />
-        <div className="hidden sm:block absolute bottom-0 right-1/4 w-80 h-80 bg-indigo-500/20 rounded-full blur-3xl pointer-events-none" />
+        <div className="hidden sm:block absolute bottom-0 right-1/4 w-80 h-80 bg-blue-500/10 rounded-full blur-3xl pointer-events-none" />
 
         <div className="relative max-w-5xl mx-auto px-4 sm:px-6 pt-24 sm:pt-32 pb-12 sm:pb-16 text-center">
           <h1 className="text-3xl sm:text-5xl md:text-6xl font-extrabold leading-tight mb-5 sm:mb-6 tracking-tight">
             Gérez votre copropriété<br />
-            <span className="bg-gradient-to-r from-blue-400 to-indigo-400 bg-clip-text text-transparent">
+            <span className="bg-gradient-to-r from-blue-400 to-sky-300 bg-clip-text text-transparent">
               sans syndic professionnel
             </span>
           </h1>
@@ -246,15 +243,15 @@ export default function HomePage() {
             </a>
           </div>
 
-          <p className="text-sm text-blue-300/70 -mt-6 mb-2">
+          <p className="text-sm text-blue-200 -mt-6 mb-2">
             Déjà inscrit ?{' '}
-            <Link href="/login" className="underline underline-offset-2 hover:text-white transition-colors">
+            <Link href="/login" className="inline-block py-1.5 underline underline-offset-2 hover:text-white transition-colors">
               Se connecter
             </Link>
           </p>
 
           {/* Badges rassurants */}
-          <div className="flex flex-wrap items-center justify-center gap-3 sm:gap-6 text-xs sm:text-sm text-blue-200/70">
+          <div className="flex flex-wrap items-center justify-center gap-3 sm:gap-6 text-xs sm:text-sm text-blue-200">
             <span className="flex items-center gap-1.5"><CheckCircle size={14} className="text-green-400" /> 14 jours offerts</span>
             <span className="flex items-center gap-1.5"><CheckCircle size={14} className="text-green-400" /> Sans engagement</span>
             <span className="flex items-center gap-1.5"><Shield size={14} className="text-green-400" /> Données hébergées en Europe</span>
@@ -266,395 +263,47 @@ export default function HomePage() {
 
       <main>
 
-      {/* ═══════ PROBLÈME ═══════ */}
-      <section aria-labelledby="probleme-heading" className="bg-white py-10 sm:py-20 px-4 sm:px-6">
-        <div className="max-w-5xl mx-auto">
-          <div className="text-center mb-12">
-            <h2 id="probleme-heading" className="text-3xl md:text-4xl font-bold text-gray-900 mb-4">
-              Logiciel syndic bénévole vs cabinet professionnel&nbsp;: la comparaison honnête
-            </h2>
-            <p className="text-lg text-gray-500 max-w-2xl mx-auto">
-              Pour une copropriété de <strong className="text-gray-700">10 lots</strong>, le coût annuel
-              d&apos;un cabinet professionnel dépasse souvent les 3&nbsp;000&nbsp;€ — hors honoraires supplémentaires
-              pour travaux et contentieux.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-10">
-            {/* Syndic pro */}
-            <div className="bg-red-50 border border-red-100 rounded-2xl p-6 sm:p-8">
-              <div className="flex items-center gap-2 mb-4">
-                <div className="w-8 h-8 bg-red-100 rounded-xl flex items-center justify-center shrink-0">
-                  <X size={16} className="text-red-500" />
-                </div>
-                <p className="font-bold text-gray-800">Cabinet syndic professionnel</p>
-              </div>
-              <div className="mb-5">
-                <p className="text-4xl sm:text-5xl font-extrabold text-red-500">1 500 – 3 000 €</p>
-                <p className="text-sm text-gray-500 mt-1">par an &middot; pour 10 lots &middot; hors honoraires travaux</p>
-              </div>
-              <ul className="space-y-2">
-                {[
-                  'Contrat de 1 à 3 ans, résiliation compliquée',
-                  'Honoraires supplémentaires sur chaque travaux',
-                  'Accès à vos données sur demande uniquement',
-                  'Délai de réponse de plusieurs jours',
-                  'Comptabilité opaque, difficilement vérifiable',
-                ].map((pain) => (
-                  <li key={pain} className="flex items-start gap-2 text-sm text-gray-600">
-                    <X size={14} className="text-red-400 mt-0.5 shrink-0" />
-                    {pain}
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            {/* Mon Syndic Bénévole */}
-            <div className="bg-blue-600 rounded-2xl p-6 sm:p-8 text-white relative overflow-hidden">
-              <div className="absolute -bottom-8 -right-8 w-40 h-40 bg-white/5 rounded-full" />
-              <div className="relative">
-                <div className="flex items-center gap-2 mb-4">
-                  <div className="w-8 h-8 bg-white/20 rounded-xl flex items-center justify-center shrink-0">
-                    <CheckCircle size={16} className="text-white" />
-                  </div>
-                  <p className="font-bold text-white">Mon Syndic Bénévole</p>
-                </div>
-                <div className="mb-5">
-                  <p className="text-4xl sm:text-5xl font-extrabold text-white">360 €</p>
-                  <p className="text-sm text-blue-200 mt-1">par an &middot; plan Essentiel &middot; 10 lots</p>
-                </div>
-                <ul className="space-y-2">
-                  {[
-                    'Résiliable à tout moment, sans frais ni préavis',
-                    "Toutes les fonctionnalités incluses d'office",
-                    'Accès à vos données en temps réel, 24h/24',
-                    'Interface intuitive, opérationnel en 30 minutes',
-                    'Comptabilité transparente, partageable',
-                  ].map((benefit) => (
-                    <li key={benefit} className="flex items-start gap-2 text-sm text-blue-100">
-                      <CheckCircle size={14} className="text-green-300 mt-0.5 shrink-0" />
-                      {benefit}
-                    </li>
-                  ))}
-                </ul>
-                <div className="mt-6 bg-white/15 rounded-xl p-3 flex items-center gap-3">
-                  <Banknote size={18} className="text-yellow-300 shrink-0" />
-                  <div>
-                    <p className="text-xs text-blue-200 font-medium">Économies annuelles</p>
-                    <p className="text-xl font-extrabold text-yellow-300">jusqu&apos;à 2 600 €/an</p>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-10 md:hidden space-y-3">
-            {comparisonRowsMobile.map(([label, pro, nous]) => (
-              <div key={label} className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
-                <p className="text-sm font-semibold text-gray-900">{label}</p>
-                <div className="mt-3 grid gap-2">
-                  <div className="rounded-xl border border-gray-200 bg-gray-50 px-3 py-2.5">
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">Syndic professionnel</p>
-                    <p className="mt-1 text-sm text-gray-700">{pro}</p>
-                  </div>
-                  <div className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-2.5">
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-blue-700">Mon Syndic Bénévole</p>
-                    <p className="mt-1 text-sm font-semibold text-blue-800">{nous}</p>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div className="mt-10 hidden md:block w-full overflow-x-auto rounded-2xl shadow-sm">
-            <div className="bg-white border border-gray-200 rounded-2xl overflow-hidden min-w-[480px]">
-              <div className="grid grid-cols-3 bg-gray-50 border-b border-gray-200 text-sm font-semibold">
-                <div className="py-4 px-5 text-gray-400" />
-                <div className="py-4 px-4 text-center text-gray-600 border-l border-gray-200">Syndic professionnel</div>
-                <div className="py-4 px-4 text-center text-blue-700 border-l border-gray-200 bg-blue-50/60">Mon Syndic Bénévole</div>
-              </div>
-              {comparisonRows.map(([label, pro, nous], i) => (
-                <div key={label} className={`grid grid-cols-3 text-sm border-b border-gray-100 last:border-0 ${i % 2 === 1 ? 'bg-gray-50/40' : ''}`}>
-                  <div className="py-3.5 px-5 text-gray-700 font-medium">{label}</div>
-                  <div className="py-3.5 px-4 text-center text-gray-500 border-l border-gray-100">{pro}</div>
-                  <div className="py-3.5 px-4 text-center font-semibold text-blue-700 border-l border-gray-100 bg-blue-50/20">{nous}</div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="text-center mt-8">
-            <p className="text-gray-500 text-base mb-4">
-              C&apos;est votre copropriété. La loi vous autorise à la gérer vous-même — syndic bénévole, sans agrémentation requise.
-            </p>
-            <CtaLink href="/register" ctaLocation="landing_comparison" className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-500 text-white font-bold px-7 py-3.5 rounded-xl transition-colors text-sm">
-              Commencer l&apos;essai gratuit — 14 jours offerts <ArrowRight size={14} />
-            </CtaLink>
-          </div>
-        </div>
-      </section>
-
-      {/* ── L'histoire derrière le projet ── */}
-      <section aria-labelledby="histoire-heading" className="bg-gradient-to-br from-slate-900 via-blue-950 to-indigo-950 py-10 sm:py-20 px-4 sm:px-6">
-        <div className="max-w-5xl mx-auto">
-          <div className="text-center mb-12">
-            <p className="text-sm font-semibold text-blue-300 uppercase tracking-widest mb-3">L&apos;histoire derrière le projet</p>
-            <h2 id="histoire-heading" className="text-3xl md:text-4xl font-bold text-white">
-              Le problème que rencontrent tous les syndics bénévoles
-            </h2>
-          </div>
-
-          {/* Témoignage fondateur */}
-          <div className="bg-white/5 border border-white/15 rounded-2xl p-6 sm:p-8 mb-12 max-w-2xl mx-auto">
-            <div className="text-blue-300/40 text-6xl font-serif leading-none mb-2 select-none">&ldquo;</div>
-            <blockquote className="text-blue-100 text-base sm:text-lg leading-relaxed mb-6">
-              <p className="sm:hidden">
-                Avec un syndic pro, tout coûtait cher et manquait de clarté. Avec Excel, tout était à refaire chaque trimestre. J&apos;ai donc créé l&apos;outil que j&apos;aurais aimé avoir comme syndic bénévole.
-              </p>
-              <div className="hidden sm:block space-y-3">
-                <p>
-                  On avait un syndic professionnel.{' '}
-                  <span className="text-white font-medium">Factures qu&apos;on ne comprenait pas, impossible de les joindre, un forfait de base et des frais sur tout le reste.</span>{' '}
-                  En AG, on a décidé de s&apos;en passer.
-                </p>
-                <p>
-                  On a essayé avec Excel et Google Drive. <span className="text-white font-medium">Chaque trimestre, je recommençais de zéro</span> : recalculer les quotes-parts, retrouver qui avait payé, envoyer les convocations à la main&hellip; C&apos;était chronophage et stressant.
-                </p>
-                <p>
-                  Je n&apos;ai pas trouvé d&apos;outil fait pour ça — alors{' '}
-                  <span className="text-white font-medium">je l&apos;ai construit moi-même.</span>
-                </p>
-              </div>
-            </blockquote>
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 bg-blue-500/30 rounded-full flex items-center justify-center shrink-0">
-                <UserCircle size={20} className="text-blue-300" />
-              </div>
-              <div>
-                <p className="text-white font-semibold text-sm">Fabien</p>
-                <p className="text-blue-300/60 text-xs">Fondateur &amp; syndic bénévole</p>
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 mb-10">
-            {[
-              {
-                value: '14 jours',
-                label: "d'essai gratuit",
-                sublabel: 'Résiliable à tout moment',
-                Icon: Building2,
-                color: 'text-blue-400',
-              },
-              {
-                value: "jusqu'à 2 600 €",
-                label: 'économisés par an',
-                sublabel: 'vs un cabinet syndic professionnel',
-                Icon: Banknote,
-                color: 'text-yellow-400',
-              },
-              {
-                value: '30 min',
-                label: 'pour démarrer',
-                sublabel: 'de la création à votre premier appel de fonds',
-                Icon: Clock,
-                color: 'text-green-400',
-              },
-            ].map(({ value, label, sublabel, Icon, color }) => (
-              <div key={label} className="text-center bg-white/5 border border-white/10 rounded-2xl px-6 py-8">
-                <Icon size={28} className={`${color} mx-auto mb-4`} />
-                <p className={`text-3xl sm:text-4xl font-extrabold ${color} mb-2 whitespace-nowrap`}>{value}</p>
-                <p className="text-base font-semibold text-white mb-1">{label}</p>
-                <p className="text-sm text-blue-200/60">{sublabel}</p>
-              </div>
-            ))}
-          </div>
-
-          <div className="text-center">
-            <CtaLink href="/register" ctaLocation="landing_testimonials" className="inline-flex items-center justify-center gap-2 bg-white text-blue-700 font-bold px-8 py-4 rounded-2xl hover:bg-blue-50 transition-colors text-base shadow-lg shadow-blue-900/30 w-full sm:w-auto">
-              Commencer l&apos;essai gratuit <ArrowRight size={16} />
-            </CtaLink>
-          </div>
-        </div>
-      </section>
-
-      {/* ══════════════════════════════ SOLUTION ══════════════════════════════ */}
-      <section id="fonctionnalites" aria-labelledby="solution-heading" className="bg-gray-50 py-10 sm:py-20 px-4 sm:px-6 border-y border-gray-100">
-        <div className="max-w-5xl mx-auto">
-          <div className="text-center mb-14">
-            <h2 id="solution-heading" className="text-3xl md:text-4xl font-bold text-gray-900 mb-4">
-              Les fonctionnalités du logiciel syndic bénévole —{' '}
-              <span className="text-blue-600">à partir de 360&nbsp;€/an</span>
-            </h2>
-            <p className="text-lg text-gray-500 max-w-2xl mx-auto">
-              Mon Syndic Bénévole vous donne les mêmes outils qu&apos;un cabinet syndic, sans le contrat ni les frais.
-              Aucune connaissance juridique requise.
-            </p>
-          </div>
-
-          {/* 4 modules clés */}
-
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4 mb-6 sm:mb-8">
-            {[
-              { Icon: Wallet, bg: 'bg-blue-100', fg: 'text-blue-600', title: 'Appels de fonds', desc: 'Génération auto, répartition par tantièmes, export PDF & e-mail.' },
-              { Icon: CalendarDays, bg: 'bg-indigo-100', fg: 'text-indigo-600', title: 'Assemblées générales', desc: 'Convocations légales, votes, procès-verbal en un clic.' },
-              { Icon: Receipt, bg: 'bg-violet-100', fg: 'text-violet-600', title: 'Dépenses & charges', desc: 'Suivi des factures, répartition copropriétaire, tableau de bord.' },
-              { Icon: FileText, bg: 'bg-purple-100', fg: 'text-purple-600', title: 'Gestion documentaire', desc: "Archivage centralisé, dossiers par catégorie, accès partagé." },
-            ].map(({ Icon, bg, fg, title, desc }) => (
-              <div key={title} className="bg-white border border-gray-200 rounded-2xl p-5">
-                <div className={`w-10 h-10 ${bg} rounded-xl flex items-center justify-center mb-3`}>
-                  <Icon size={18} className={fg} />
-                </div>
-                <h3 className="font-bold text-gray-900 text-sm mb-1.5">{title}</h3>
-                <p className="text-xs text-gray-500 leading-relaxed">{desc}</p>
-              </div>
-            ))}
-          </div>
-
-          <p className="sm:hidden text-center text-sm text-gray-500 mb-6">
-            Appels de fonds, AG, dépenses, documents, incidents et support inclus.
-          </p>
-
-          {/* Inclus également */}
-          <div className="hidden sm:flex bg-white border border-gray-200 rounded-2xl px-6 py-5 flex-wrap gap-x-6 gap-y-2.5 items-center justify-center">
-            <span className="text-xs font-semibold text-gray-500 uppercase tracking-widest w-full text-center mb-1">Inclus également dans tous les plans</span>
-            {['Suivi incidents & travaux', 'Espace copropriétaire', 'Notifications automatiques', 'Fonds de travaux ALUR', 'Tableau de bord temps réel', 'Support par e-mail'].map((f) => (
-              <span key={f} className="flex items-center gap-1.5 text-sm text-gray-600">
-                <CheckCircle size={13} className="text-green-600 shrink-0" /> {f}
-              </span>
-            ))}
-          </div>
-
-          <div className="mt-10 text-center">
-            <CtaLink href="/register" ctaLocation="landing_features" className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-500 text-white font-bold px-8 py-4 rounded-xl transition-colors text-base">
-              Commencer l&apos;essai gratuit <ArrowRight size={16} />
-            </CtaLink>
-            <p className="mt-3 text-sm text-gray-500">14 jours offerts &middot; Résiliable à tout moment</p>
-          </div>
-        </div>
-      </section>
-
-      {/* ══════════════════════════════ COMMENT ÇA MARCHE ══════════════════════════════ */}
-      <section aria-labelledby="howto-heading" className="bg-gray-50 border-y border-gray-100 py-10 sm:py-20 px-4 sm:px-6">
-        <div className="max-w-5xl mx-auto">
-          <div className="text-center mb-14">
-            <p className="text-sm font-semibold text-blue-600 uppercase tracking-widest mb-3">Comment ça marche</p>
-            <h2 id="howto-heading" className="text-3xl md:text-4xl font-bold text-gray-900 mb-4">
-              Logiciel syndic bénévole&nbsp;: opérationnel en 30 minutes
-            </h2>
-            <p className="text-lg text-gray-500 max-w-2xl mx-auto">
-              Aucune formation, aucune migration. Suivez les 4 étapes et votre copropriété est en ligne.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
-            {[
-              {
-                step: '01', bg: 'bg-blue-600', ring: 'ring-blue-100', textColor: 'text-blue-600',
-                Icon: Building2, time: '5 min',
-                title: 'Créez votre copropriété',
-                desc: "Renseignez l'adresse, ajoutez chaque lot et ses tantièmes généraux et spéciaux. L'interface vous guide pas à pas.",
-                detail: ['Adresse et données de base', 'Lots et tantièmes', 'Documents fondateurs'],
-              },
-              {
-                step: '02', bg: 'bg-indigo-600', ring: 'ring-indigo-100', textColor: 'text-indigo-600',
-                Icon: Users, time: '5 min',
-                title: 'Invitez vos copropriétaires',
-                desc: "Renseignez les coordonnées de chaque copropriétaire. Chacun reçoit une invitation et accède à son espace personnel sécurisé.",
-                detail: ['Nom, e-mail, numéro de lot', 'Invitation automatique par e-mail', 'Espace personnel dédié'],
-              },
-              {
-                step: '03', bg: 'bg-violet-600', ring: 'ring-violet-100', textColor: 'text-violet-600',
-                Icon: Wallet, time: '10 min',
-                title: 'Configurez appels de fonds et charges',
-                desc: "Saisissez votre budget prévisionnel. Mon Syndic Bénévole calcule automatiquement la quote-part de chaque copropriétaire et génère les appels de fonds.",
-                detail: ['Budget prévisionnel annuel', 'Appels de fonds trimestriels', 'Fonds de travaux ALUR séparé'],
-              },
-              {
-                step: '04', bg: 'bg-purple-600', ring: 'ring-purple-100', textColor: 'text-purple-600',
-                Icon: LayoutDashboard, time: 'Au quotidien',
-                title: 'Gérez depuis votre tableau de bord',
-                desc: "Trésorerie en temps réel, relances automatiques, AG, dépôt de documents — tout au même endroit, depuis n'importe quel appareil.",
-                detail: ['Suivi des paiements et impayés', 'AG et procès-verbaux', 'Documents et incidents'],
-              },
-            ].map(({ step, bg, ring, textColor, Icon, time, title, desc, detail }) => (
-              <div key={step} className="bg-white border border-gray-200 rounded-2xl p-6 sm:p-7 flex gap-5 hover:border-gray-300 hover:shadow-sm transition-all">
-                <div className="shrink-0 flex flex-col items-center gap-2">
-                  <div className={`w-12 h-12 ${bg} ring-8 ${ring} rounded-2xl flex items-center justify-center shadow-md`}>
-                    <Icon size={20} className="text-white" />
-                  </div>
-                  <span className={`text-xs font-bold ${textColor}`}>{step}</span>
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2 mb-2">
-                    <h3 className="font-bold text-gray-900 text-base">{title}</h3>
-                    <span className="text-xs bg-gray-100 text-gray-500 px-2 py-0.5 rounded-full font-medium shrink-0">{time}</span>
-                  </div>
-                  <p className="text-sm text-gray-500 leading-relaxed mb-3">{desc}</p>
-                  <ul className="hidden sm:block space-y-1.5">
-                    {detail.map((d) => (
-                      <li key={d} className="flex items-center gap-2 text-xs text-gray-600">
-                        <CheckCircle size={11} className="text-green-600 shrink-0" /> {d}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div className="mt-10 text-center">
-            <CtaLink href="/register" ctaLocation="landing_howto" className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-500 text-white font-bold px-8 py-4 rounded-xl transition-colors text-base">
-              Commencer l&apos;essai gratuit <ArrowRight size={16} />
-            </CtaLink>
-            <p className="mt-3 text-sm text-gray-500">Opérationnel en 30 minutes · Aucune formation requise</p>
-          </div>
-        </div>
-      </section>
-
       {/* ══════════════════════════════ DÉMO ══════════════════════════════ */}
-      <section id="demo" aria-labelledby="demo-heading" className="relative overflow-hidden bg-gradient-to-br from-slate-900 via-blue-950 to-indigo-950 py-10 sm:py-20 px-4 sm:px-6">
-        <div className="hidden sm:block absolute top-0 left-1/4 w-96 h-96 bg-blue-500/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="hidden sm:block absolute bottom-0 right-1/4 w-80 h-80 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="relative max-w-5xl mx-auto">
+      <section id="demo" aria-labelledby="demo-heading" className="bg-gray-50 py-10 sm:py-20 px-4 sm:px-6">
+        <div className="max-w-5xl mx-auto">
           <div className="text-center mb-10 sm:mb-14">
-            <p className="text-sm font-semibold text-blue-300 uppercase tracking-widest mb-3">Aperçu de l&apos;interface</p>
-            <h2 id="demo-heading" className="text-3xl md:text-4xl font-bold text-white mb-4">
+            <p className="text-sm font-semibold text-blue-600 uppercase tracking-widest mb-3">Aperçu de l&apos;interface</p>
+            <h2 id="demo-heading" className="text-3xl md:text-4xl font-bold text-gray-900 mb-4">
               Gestion de copropriété en temps réel :{' '}
-              <span className="bg-gradient-to-r from-blue-400 to-indigo-400 bg-clip-text text-transparent">tout centraliser en un seul outil</span>
+              <span className="text-blue-600">tout centraliser en un seul outil</span>
             </h2>
-            <p className="text-blue-200/70 text-lg max-w-xl mx-auto">
+            <p className="text-gray-600 text-lg max-w-xl mx-auto">
               Tableau de bord, appels de fonds, AG, dépenses et incidents — tout au même endroit, depuis n&apos;importe quel appareil.
             </p>
           </div>
           {/* ── Mobile simplified preview ── */}
-          <div className="sm:hidden max-w-xs mx-auto px-4 mt-6 pb-0">
-            <div className="rounded-2xl overflow-hidden border border-white/10 shadow-2xl shadow-black/40">
+          <div className="sm:hidden max-w-xs mx-auto mt-6" role="img" aria-label="Aperçu du tableau de bord d’une copropriété fictive">
+            <div className="rounded-2xl overflow-hidden border border-gray-200 shadow-xl">
               <div className="bg-gray-800 px-3 py-2.5 flex items-center gap-2">
                 <div className="flex gap-1.5">
                   <div className="w-2.5 h-2.5 rounded-full bg-red-500" />
                   <div className="w-2.5 h-2.5 rounded-full bg-yellow-500" />
                   <div className="w-2.5 h-2.5 rounded-full bg-green-500" />
                 </div>
-                <span className="text-[10px] text-gray-400 mx-auto">mon-syndic-benevole.fr</span>
+                <span className="text-xs text-gray-300 mx-auto">mon-syndic-benevole.fr</span>
               </div>
               <div className="bg-gray-50 p-3 space-y-2">
                 <div className="flex items-center gap-2 bg-white border border-gray-100 rounded-xl p-2.5 mb-1">
                   <SiteLogo size={22} />
                   <div>
-                    <p className="text-[10px] font-bold text-gray-900">Résidence Les Acacias</p>
-                    <p className="text-[9px] text-blue-600 font-medium">8 lots · 980 tantièmes</p>
+                    <p className="text-xs font-bold text-gray-900">Résidence Les Acacias</p>
+                    <p className="text-[11px] text-blue-700 font-medium">12 lots · 10 copropriétaires</p>
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   {[
-                    { label: 'Copropriétaires', value: '6', color: 'text-blue-600' },
-                    { label: 'Lots', value: '8', color: 'text-indigo-600' },
-                    { label: 'Charges 2026', value: '4 870 €', color: 'text-violet-600' },
-                    { label: 'Incidents', value: '1 ouvert', color: 'text-amber-600' },
+                    { label: 'Trésorerie', value: '+12 540 €', color: 'text-blue-700' },
+                    { label: 'Dépenses de l’année', value: '4 320 €', color: 'text-gray-900' },
+                    { label: 'Impayés', value: '640 €', color: 'text-red-600' },
+                    { label: 'Incidents', value: '2 ouverts', color: 'text-amber-700' },
                   ].map(({ label, value, color }) => (
                     <div key={label} className="bg-white border border-gray-100 rounded-xl p-2.5">
-                      <p className="text-[9px] text-gray-400">{label}</p>
+                      <p className="text-[11px] text-gray-600">{label}</p>
                       <p className={`text-sm font-bold ${color}`}>{value}</p>
                     </div>
                   ))}
@@ -664,19 +313,19 @@ export default function HomePage() {
                     <CalendarDays size={12} className="text-blue-600" />
                   </div>
                   <div className="min-w-0">
-                    <p className="text-[10px] font-semibold text-gray-800 truncate">AGO 2026 — 30 mars · 10h00</p>
-                    <p className="text-[9px] text-gray-400">7 copropriétaires invités</p>
+                    <p className="text-xs font-semibold text-gray-800 truncate">AG — 30 mars · 10h00</p>
+                    <p className="text-[11px] text-gray-600">7 copropriétaires invités</p>
                   </div>
-                  <span className="shrink-0 text-[8px] bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded-full font-medium">Planifiée</span>
+                  <span className="shrink-0 text-[11px] bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded-full font-medium">Planifiée</span>
                 </div>
               </div>
             </div>
           </div>
   
           {/* ── Mock Dashboard Preview ── */}
-          <div id="apercu" className="relative max-w-5xl mx-auto px-6 pb-0 hidden sm:block">
+          <div id="apercu" className="relative max-w-5xl mx-auto px-6 pb-0 hidden sm:block [&_.text-gray-300]:text-gray-500 [&_.text-gray-400]:text-gray-500" role="img" aria-label="Aperçu du tableau de bord d’une copropriété fictive">
             {/* Fenêtre navigateur */}
-            <div className="rounded-t-2xl overflow-hidden shadow-2xl shadow-black/40 border border-white/10 relative">
+            <div className="rounded-t-2xl overflow-hidden shadow-xl border border-gray-200 relative">
               {/* Barre navigateur */}
               <div className="bg-gray-800 px-4 py-2.5 flex items-center gap-3">
                 <div className="flex gap-1.5 shrink-0">
@@ -827,7 +476,7 @@ export default function HomePage() {
                       Assemblée Générale dans{' '}
                       <span className="bg-amber-100 text-amber-700 rounded px-1.5 py-0.5 text-[9px] font-bold">J−15</span>
                     </p>
-                    <span className="text-[10px] text-amber-600">AGO 2026 · 30 mars</span>
+                    <span className="text-[10px] text-amber-700">AG · 30 mars</span>
                   </div>
   
                   {/* KPIs — Ligne 1 (3 cols) */}
@@ -849,10 +498,10 @@ export default function HomePage() {
                         <Receipt size={12} className="text-blue-600" />
                       </div>
                       <div className="min-w-0">
-                        <p className="text-[9px] text-gray-400 uppercase tracking-wide">Dépenses 2026</p>
+                        <p className="text-[9px] text-gray-400 uppercase tracking-wide">Dépenses</p>
                         <p className="text-xs font-bold text-gray-900">4 320 €</p>
                         <p className="text-[9px] text-red-500 flex items-center gap-0.5 font-medium">
-                          <ArrowUp size={8} />+8% vs 2025
+                          <ArrowUp size={8} />+8 % sur un an
                         </p>
                       </div>
                     </div>
@@ -899,7 +548,7 @@ export default function HomePage() {
                   <div className="grid grid-cols-5 gap-2">
                     {/* Dernières dépenses avec point couleur catégorie */}
                     <div className="col-span-3 bg-white border border-gray-200 rounded-xl p-2.5">
-                      <p className="text-[10px] font-semibold text-gray-700 mb-1.5">Dernières dépenses 2026</p>
+                      <p className="text-[10px] font-semibold text-gray-700 mb-1.5">Dernières dépenses</p>
                       <div className="space-y-1">
                         {[
                           { nom: 'Entretien ascenseur', cat: 'Entretien', dotCl: 'bg-orange-400', mt: '480 €' },
@@ -947,7 +596,7 @@ export default function HomePage() {
                         <div className="flex items-center gap-1.5 text-[10px] p-1.5 bg-blue-50 rounded-lg">
                           <CalendarDays size={10} className="text-blue-500 shrink-0" />
                           <div>
-                            <p className="font-medium text-gray-800">AGO 2026</p>
+                            <p className="font-medium text-gray-800">Assemblée générale</p>
                             <p className="text-gray-400">30 mars · 10h00</p>
                           </div>
                           <span className="ml-auto text-[9px] bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded-full font-medium">Planifiée</span>
@@ -958,93 +607,293 @@ export default function HomePage() {
                 </div>
               </div>
               {/* Dégradé de fondu bas */}
-              <div className="absolute bottom-0 left-0 right-0 h-24 bg-gradient-to-t from-slate-900/80 to-transparent pointer-events-none rounded-b-2xl" />
+              <div className="absolute bottom-0 left-0 right-0 h-16 bg-gradient-to-t from-gray-50 to-transparent pointer-events-none" />
             </div>
-          </div>
-          <div className="text-center mt-10 sm:mt-14">
-            <CtaLink href="/register" ctaLocation="landing_demo" className="inline-flex items-center gap-2 bg-white text-blue-700 font-bold px-8 py-4 rounded-2xl hover:bg-blue-50 transition-colors text-lg shadow-lg shadow-blue-900/30">
-              Commencer l&apos;essai gratuit <ArrowRight size={18} />
-            </CtaLink>
-            <p className="mt-3 text-blue-300/50 text-sm">14 jours offerts · Annulation sans frais</p>
           </div>
         </div>
       </section>
 
-            {/* ── Tarif ── */}
+      {/* ── Fonctionnalités ── */}
+      <section id="fonctionnalites" aria-labelledby="solution-heading" className="bg-white py-10 sm:py-20 px-4 sm:px-6">
+        <div className="max-w-5xl mx-auto">
+          <div className="text-center mb-14">
+            <h2 id="solution-heading" className="text-3xl md:text-4xl font-bold text-gray-900 mb-4">
+              Les fonctionnalités du logiciel syndic bénévole —{' '}
+              <span className="text-blue-600">à partir de 360&nbsp;€/an</span>
+            </h2>
+            <p className="text-lg text-gray-600 max-w-2xl mx-auto">
+              Mon Syndic Bénévole vous donne les outils pour gérer vous-même, sans le contrat ni les frais d&apos;un cabinet.
+              Aucune connaissance juridique requise.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
+            {[
+              { Icon: Wallet, title: 'Appels de fonds', desc: 'Génération auto, répartition par tantièmes, export PDF & e-mail.' },
+              { Icon: CalendarDays, title: 'Assemblées générales', desc: 'Convocations légales, votes, procès-verbal en un clic.' },
+              { Icon: Receipt, title: 'Dépenses & charges', desc: 'Suivi des factures, répartition copropriétaire, tableau de bord.' },
+              { Icon: FileText, title: 'Gestion documentaire', desc: 'Archivage centralisé, dossiers par catégorie, accès partagé.' },
+            ].map(({ Icon, title, desc }) => (
+              <div key={title} className="bg-white border border-gray-200 rounded-2xl p-5">
+                <div className="w-10 h-10 bg-blue-100 rounded-xl flex items-center justify-center mb-3">
+                  <Icon size={18} className="text-blue-600" />
+                </div>
+                <h3 className="font-bold text-gray-900 text-sm mb-1.5">{title}</h3>
+                <p className="text-xs text-gray-600 leading-relaxed">{desc}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* ── Comment ça marche ── */}
+      <section aria-labelledby="howto-heading" className="bg-gray-50 border-y border-gray-100 py-10 sm:py-20 px-4 sm:px-6">
+        <div className="max-w-5xl mx-auto">
+          <div className="text-center mb-14">
+            <p className="text-sm font-semibold text-blue-600 uppercase tracking-widest mb-3">Comment ça marche</p>
+            <h2 id="howto-heading" className="text-3xl md:text-4xl font-bold text-gray-900 mb-4">
+              Logiciel syndic bénévole&nbsp;: opérationnel en 30 minutes
+            </h2>
+            <p className="text-lg text-gray-600 max-w-2xl mx-auto">
+              Aucune formation, aucune migration. Suivez les 4 étapes et votre copropriété est en ligne.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
+            {[
+              {
+                step: '01',
+                Icon: Building2, time: '5 min',
+                title: 'Créez votre copropriété',
+                desc: "Renseignez l'adresse, ajoutez chaque lot et ses tantièmes généraux et spéciaux. L'interface vous guide pas à pas.",
+                detail: ['Adresse et données de base', 'Lots et tantièmes', 'Documents fondateurs'],
+              },
+              {
+                step: '02',
+                Icon: Users, time: '5 min',
+                title: 'Invitez vos copropriétaires',
+                desc: 'Renseignez les coordonnées de chaque copropriétaire. Chacun reçoit une invitation et accède à son espace personnel sécurisé.',
+                detail: ['Nom, e-mail, numéro de lot', 'Invitation automatique par e-mail', 'Espace personnel dédié'],
+              },
+              {
+                step: '03',
+                Icon: Wallet, time: '10 min',
+                title: 'Configurez appels de fonds et charges',
+                desc: 'Saisissez votre budget prévisionnel. Mon Syndic Bénévole calcule automatiquement la quote-part de chaque copropriétaire et génère les appels de fonds.',
+                detail: ['Budget prévisionnel annuel', 'Appels de fonds trimestriels', 'Fonds de travaux ALUR séparé'],
+              },
+              {
+                step: '04',
+                Icon: LayoutDashboard, time: 'Au quotidien',
+                title: 'Gérez depuis votre tableau de bord',
+                desc: "Trésorerie en temps réel, relances automatiques, AG, dépôt de documents — tout au même endroit, depuis n'importe quel appareil.",
+                detail: ['Suivi des paiements et impayés', 'AG et procès-verbaux', 'Documents et incidents'],
+              },
+            ].map(({ step, Icon, time, title, desc, detail }) => (
+              <div key={step} className="bg-white border border-gray-200 rounded-2xl p-6 sm:p-7 flex gap-5 hover:border-gray-300 hover:shadow-sm transition-all">
+                <div className="shrink-0 flex flex-col items-center gap-2">
+                  <div className="w-12 h-12 bg-blue-600 ring-8 ring-blue-100 rounded-2xl flex items-center justify-center shadow-md">
+                    <Icon size={20} className="text-white" />
+                  </div>
+                  <span className="text-xs font-bold text-blue-600">{step}</span>
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 mb-2">
+                    <h3 className="font-bold text-gray-900 text-base">{title}</h3>
+                    <span className="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full font-medium shrink-0">{time}</span>
+                  </div>
+                  <p className="text-sm text-gray-600 leading-relaxed mb-3">{desc}</p>
+                  <ul className="hidden sm:block space-y-1.5">
+                    {detail.map((d) => (
+                      <li key={d} className="flex items-center gap-2 text-xs text-gray-600">
+                        <CheckCircle size={11} className="text-green-600 shrink-0" /> {d}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* ── Comparaison ── */}
+      <section aria-labelledby="probleme-heading" className="bg-white py-10 sm:py-20 px-4 sm:px-6">
+        <div className="max-w-5xl mx-auto">
+          <div className="text-center mb-12">
+            <h2 id="probleme-heading" className="text-3xl md:text-4xl font-bold text-gray-900 mb-4">
+              Logiciel syndic bénévole vs cabinet professionnel&nbsp;: la comparaison honnête
+            </h2>
+            <p className="text-lg text-gray-600 max-w-2xl mx-auto">
+              Pour une copropriété de <strong className="text-gray-800">10 lots</strong>, le coût annuel
+              d&apos;un cabinet professionnel dépasse souvent les 3&nbsp;000&nbsp;€ — hors honoraires supplémentaires
+              pour travaux et contentieux.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div className="bg-red-50 border border-red-100 rounded-2xl p-6 sm:p-8">
+              <div className="flex items-center gap-2 mb-4">
+                <div className="w-8 h-8 bg-red-100 rounded-xl flex items-center justify-center shrink-0">
+                  <X size={16} className="text-red-500" />
+                </div>
+                <p className="font-bold text-gray-800">Cabinet syndic professionnel</p>
+              </div>
+              <div className="mb-5">
+                <p className="text-4xl sm:text-5xl font-extrabold text-red-600">1 500 – 3 000 €</p>
+                <p className="text-sm text-gray-600 mt-1">par an &middot; pour 10 lots &middot; hors honoraires travaux</p>
+              </div>
+              <ul className="space-y-2">
+                {[
+                  'Contrat de 1 à 3 ans, résiliation compliquée',
+                  'Honoraires supplémentaires sur tous les travaux',
+                  'Convocations et PV souvent facturés en supplément',
+                  'Accès à vos données sur demande uniquement',
+                  'Délai de réponse de plusieurs jours',
+                  'Comptabilité opaque, difficilement vérifiable',
+                ].map((pain) => (
+                  <li key={pain} className="flex items-start gap-2 text-sm text-gray-700">
+                    <X size={14} className="text-red-500 mt-0.5 shrink-0" />
+                    {pain}
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="bg-blue-700 rounded-2xl p-6 sm:p-8 text-white relative overflow-hidden">
+              <div className="absolute -bottom-8 -right-8 w-40 h-40 bg-white/5 rounded-full" />
+              <div className="relative">
+                <div className="flex items-center gap-2 mb-4">
+                  <div className="w-8 h-8 bg-white/20 rounded-xl flex items-center justify-center shrink-0">
+                    <CheckCircle size={16} className="text-white" />
+                  </div>
+                  <p className="font-bold text-white">Mon Syndic Bénévole</p>
+                </div>
+                <div className="mb-5">
+                  <p className="text-4xl sm:text-5xl font-extrabold text-white">360 €</p>
+                  <p className="text-sm text-blue-100 mt-1">par an &middot; plan Essentiel &middot; 10 lots</p>
+                </div>
+                <ul className="space-y-2">
+                  {[
+                    'Résiliable à tout moment, sans frais ni préavis',
+                    "Toutes les fonctionnalités incluses d'office",
+                    'Convocations et procès-verbaux inclus',
+                    'Accès à vos données en temps réel, 24h/24',
+                    'Interface intuitive, opérationnel en 30 minutes',
+                    'Comptabilité transparente, partageable',
+                  ].map((benefit) => (
+                    <li key={benefit} className="flex items-start gap-2 text-sm text-white">
+                      <CheckCircle size={14} className="text-green-300 mt-0.5 shrink-0" />
+                      {benefit}
+                    </li>
+                  ))}
+                </ul>
+                <div className="mt-6 bg-white/10 rounded-xl p-3 flex items-center gap-3">
+                  <Banknote size={18} className="text-yellow-300 shrink-0" />
+                  <div>
+                    <p className="text-xs text-blue-50 font-medium">Économies annuelles</p>
+                    <p className="text-xl font-extrabold text-yellow-300">jusqu&apos;à 2 600 €/an</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="text-center mt-8">
+            <p className="text-gray-600 text-base mb-4">
+              C&apos;est votre copropriété. La loi vous autorise à la gérer vous-même — syndic bénévole, sans agrément requis.
+            </p>
+            <CtaLink href="/register" ctaLocation="landing_comparison" className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-bold px-7 py-3.5 rounded-xl transition-colors text-sm">
+              Commencer l&apos;essai gratuit — 14 jours offerts <ArrowRight size={14} />
+            </CtaLink>
+          </div>
+        </div>
+      </section>
+
+      {/* ── L'histoire derrière le projet ── */}
+      <section aria-labelledby="histoire-heading" className="bg-gray-50 border-y border-gray-100 py-10 sm:py-20 px-4 sm:px-6">
+        <div className="max-w-5xl mx-auto">
+          <div className="text-center mb-10">
+            <p className="text-sm font-semibold text-blue-600 uppercase tracking-widest mb-3">L&apos;histoire derrière le projet</p>
+            <h2 id="histoire-heading" className="text-3xl md:text-4xl font-bold text-gray-900">
+              Le problème que rencontrent tous les syndics bénévoles
+            </h2>
+          </div>
+
+          <div className="bg-white border border-gray-200 rounded-2xl p-6 sm:p-8 max-w-2xl mx-auto">
+            <div className="text-blue-200 text-6xl font-serif leading-none mb-2 select-none" aria-hidden="true">&ldquo;</div>
+            <blockquote className="text-gray-700 text-base sm:text-lg leading-relaxed mb-6">
+              <p className="sm:hidden">
+                Avec un syndic pro, tout coûtait cher et manquait de clarté. Avec Excel, tout était à refaire chaque trimestre. J&apos;ai donc créé l&apos;outil que j&apos;aurais aimé avoir comme syndic bénévole.
+              </p>
+              <div className="hidden sm:block space-y-3">
+                <p>
+                  On avait un syndic professionnel.{' '}
+                  <span className="text-gray-900 font-medium">Factures qu&apos;on ne comprenait pas, impossible de les joindre, un forfait de base et des frais sur tout le reste.</span>{' '}
+                  En AG, on a décidé de s&apos;en passer.
+                </p>
+                <p>
+                  On a essayé avec Excel et Google Drive. <span className="text-gray-900 font-medium">Chaque trimestre, je recommençais de zéro</span> : recalculer les quotes-parts, retrouver qui avait payé, envoyer les convocations à la main&hellip; C&apos;était chronophage et stressant.
+                </p>
+                <p>
+                  Je n&apos;ai pas trouvé d&apos;outil fait pour ça — alors{' '}
+                  <span className="text-gray-900 font-medium">je l&apos;ai construit moi-même.</span>
+                </p>
+              </div>
+            </blockquote>
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 bg-blue-100 rounded-full flex items-center justify-center shrink-0">
+                <UserCircle size={20} className="text-blue-600" />
+              </div>
+              <div>
+                <p className="text-gray-900 font-semibold text-sm">Fabien</p>
+                <p className="text-gray-600 text-xs">Fondateur &amp; syndic bénévole</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ── Tarif ── */}
       <section id="tarif" aria-labelledby="pricing-heading" className="py-10 sm:py-20 px-4 sm:px-6 bg-white">
         <div className="max-w-5xl mx-auto">
           <div className="text-center mb-14">
-            <p className="text-sm font-semibold text-violet-600 uppercase tracking-widest mb-3">Tarifs</p>
+            <p className="text-sm font-semibold text-blue-600 uppercase tracking-widest mb-3">Tarifs</p>
             <h2 id="pricing-heading" className="text-3xl md:text-4xl font-bold text-gray-900 mb-4">Tarif logiciel syndic bénévole — simple &amp; transparent</h2>
             <p className="text-lg text-gray-500">Un abonnement par copropriété. Toutes les fonctionnalités incluses. Résiliable à tout moment, sans engagement.</p>
 
           </div>
 
-          {/* Callout économies vs syndic professionnel */}
-          <div className="flex items-start gap-3 sm:gap-4 bg-amber-50 border border-amber-200 rounded-2xl px-4 sm:px-6 py-4 mb-8 text-left">
-            <div className="text-2xl shrink-0">💡</div>
-            <div>
-              <p className="text-sm font-bold text-amber-900">Un syndic professionnel coûte entre 1 500 € et 3 000 €/an.</p>
-              <p className="text-sm text-amber-700 mt-0.5">Mon Syndic Bénévole : à partir de <span className="font-bold">360 €/an</span>. Soit jusqu&apos;à <span className="font-bold text-amber-900">2 600 € d&apos;économies</span> chaque année — à fonctionnalités équivalentes.</p>
-            </div>
-          </div>
-
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6 items-stretch mb-8 sm:mb-10">
-
-            {/* Plan Essentiel */}
-            <div className="relative bg-gradient-to-br from-blue-600 to-indigo-700 rounded-3xl p-5 sm:p-7 text-white shadow-2xl shadow-blue-900/20 overflow-hidden flex flex-col">
-              <div className="absolute top-4 right-4 bg-yellow-400 text-yellow-900 text-xs font-bold px-2.5 py-1 rounded-full">
-                Le plus populaire
-              </div>
-              <div className="absolute -bottom-8 -right-8 w-40 h-40 bg-white/5 rounded-full" />
-              <div className="relative flex-1 flex flex-col">
-                <p className="text-blue-200 text-sm font-semibold mb-1">Essentiel</p>
-                <p className="text-blue-100/70 text-xs mb-4">10 lots inclus</p>
-                <div className="flex items-end gap-1.5 mb-1">
-                    <span className="text-5xl font-extrabold">360 €</span>
-                    <span className="text-blue-200 pb-1.5">/an</span>
+            {PRICING_PLANS.map((plan) => {
+              const highlight = plan.highlight;
+              return (
+                <div
+                  key={plan.id}
+                  className={`relative flex flex-col overflow-hidden rounded-3xl p-5 sm:p-7 ${highlight ? 'bg-blue-700 text-white shadow-2xl shadow-blue-900/20' : 'bg-white border-2 border-gray-200 shadow-lg'}`}
+                >
+                  <div className={`absolute top-4 right-4 text-xs font-bold px-2.5 py-1 rounded-full ${highlight ? 'bg-yellow-400 text-yellow-900' : 'bg-gray-100 text-gray-700'}`}>
+                    {PLAN_BADGES[plan.id]}
                   </div>
-                  <p className="text-blue-200/80 text-xs mb-6">soit <span className="font-semibold text-white">30 €/mois</span></p>
-                <CtaLink href="/register" ctaLocation="landing_pricing" className="block text-center bg-white text-blue-700 font-bold py-3.5 rounded-2xl hover:bg-blue-50 transition-colors mt-auto">
-                  Commencer l&apos;essai gratuit →
-                </CtaLink>
-              </div>
-            </div>
-
-            {/* Plan Confort */}
-            <div className="flex bg-white border-2 border-emerald-200 rounded-3xl p-5 sm:p-7 shadow-lg flex-col relative overflow-hidden">
-              <div className="absolute top-4 right-4 bg-emerald-100 text-emerald-700 text-xs font-bold px-2.5 py-1 rounded-full">
-                Copros moyennes
-              </div>
-              <p className="text-emerald-700 text-sm font-semibold mb-1">Confort</p>
-              <p className="text-gray-500 text-xs mb-4">20 lots inclus</p>
-              <div className="flex items-end gap-1.5 mb-1">
-                <span className="text-5xl font-extrabold text-gray-900">540 €</span>
-                <span className="text-gray-500 pb-1.5">/an</span>
-              </div>
-              <p className="text-gray-500 text-xs mb-6">soit <span className="font-semibold text-gray-700">45 €/mois</span></p>
-              <CtaLink href="/register" ctaLocation="landing_pricing" className="block text-center bg-emerald-600 text-white font-bold py-3.5 rounded-2xl hover:bg-emerald-700 transition-colors mt-auto">
-                Commencer l&apos;essai gratuit →
-              </CtaLink>
-            </div>
-
-            {/* Plan Illimité */}
-            <div className="flex bg-white border-2 border-violet-200 rounded-3xl p-5 sm:p-7 shadow-lg flex-col relative overflow-hidden">
-              <div className="absolute top-4 right-4 bg-violet-100 text-violet-700 text-xs font-bold px-2.5 py-1 rounded-full">
-                Grandes copros
-              </div>
-              <p className="text-violet-700 text-sm font-semibold mb-1">Illimité</p>
-              <p className="text-gray-500 text-xs mb-4">Lots illimités</p>
-              <div className="flex items-end gap-1.5 mb-1">
-                <span className="text-5xl font-extrabold text-gray-900">960 €</span>
-                <span className="text-gray-500 pb-1.5">/an</span>
-              </div>
-              <p className="text-gray-500 text-xs mb-6">soit <span className="font-semibold text-gray-700">80 €/mois</span></p>
-              <CtaLink href="/register" ctaLocation="landing_pricing" className="block text-center bg-violet-600 text-white font-bold py-3.5 rounded-2xl hover:bg-violet-700 transition-colors mt-auto">
-                Commencer l&apos;essai gratuit →
-              </CtaLink>
-            </div>
-
+                  <p className={`text-sm font-semibold mb-1 ${highlight ? 'text-white' : 'text-gray-900'}`}>{plan.name}</p>
+                  <p className={`text-xs mb-4 ${highlight ? 'text-blue-100' : 'text-gray-600'}`}>{plan.desc}</p>
+                  <div className="flex items-end gap-1.5 mb-1">
+                    <span className={`text-5xl font-extrabold ${highlight ? 'text-white' : 'text-gray-900'}`}>{plan.annual} €</span>
+                    <span className={`pb-1.5 ${highlight ? 'text-blue-100' : 'text-gray-600'}`}>/an</span>
+                  </div>
+                  <p className={`text-xs mb-6 ${highlight ? 'text-blue-100' : 'text-gray-600'}`}>
+                    soit {plan.monthlyLabel}/mois, facturé annuellement
+                  </p>
+                  <CtaLink
+                    href="/register"
+                    ctaLocation="landing_pricing"
+                    className={`block text-center font-bold py-3.5 rounded-2xl transition-colors mt-auto ${highlight ? 'bg-white text-blue-700 hover:bg-blue-50' : 'bg-blue-600 text-white hover:bg-blue-700'}`}
+                  >
+                    Commencer l&apos;essai gratuit →
+                  </CtaLink>
+                </div>
+              );
+            })}
           </div>
 
           <p className="text-center text-gray-500 text-sm mb-6">Les 3 plans offrent exactement les mêmes fonctionnalités — seule différence&nbsp;: le nombre de lots inclus.</p>
@@ -1134,7 +983,7 @@ export default function HomePage() {
               { href: '/blog/comment-devenir-syndic-benevole', label: 'Devenir syndic bénévole', desc: 'Élection, démarches, 30 premiers jours.' },
               { href: '/blog/obligations-syndic-benevole', label: 'Obligations légales', desc: 'Checklist complète, délais et modèles.' },
               { href: '/blog/appel-de-fonds-copropriete-calcul-repartition', label: 'Appels de fonds', desc: 'Calcul, répartition, impayés.' },
-              { href: '/blog/assemblee-generale-copropriete-guide', label: 'Assemblée générale', desc: 'Convocation, votes, PV — guide 2026.' },
+              { href: '/blog/assemblee-generale-copropriete-guide', label: 'Assemblée générale', desc: 'Convocation, votes, PV : le guide.' },
             ].map(({ href, label, desc }) => (
               <Link key={href} href={href} className="group block rounded-2xl border border-gray-200 bg-gray-50 hover:border-blue-300 hover:bg-blue-50 p-5 transition-colors">
                 <p className="font-semibold text-gray-900 group-hover:text-blue-700 transition-colors text-sm mb-1">{label}</p>
@@ -1143,7 +992,7 @@ export default function HomePage() {
             ))}
           </div>
           <div className="text-center mt-6">
-            <Link href="/blog" className="text-sm text-blue-600 hover:text-blue-800 font-medium transition-colors">
+            <Link href="/blog" className="inline-block py-2 text-sm text-blue-600 hover:text-blue-800 font-medium transition-colors">
               Voir tous les guides →
             </Link>
           </div>
@@ -1151,18 +1000,18 @@ export default function HomePage() {
       </section>
 
       {/* ── CTA final ── */}
-      <section data-cta-final className="bg-gradient-to-br from-slate-900 via-blue-950 to-indigo-950 py-12 sm:py-24 px-4 sm:px-6 text-white text-center relative overflow-hidden">
+      <section data-cta-final className="bg-gradient-to-br from-slate-900 via-blue-950 to-slate-900 py-12 sm:py-24 px-4 sm:px-6 text-white text-center relative overflow-hidden">
         <div className="hidden sm:block absolute top-0 left-1/3 w-72 h-72 bg-blue-500/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="hidden sm:block absolute bottom-0 right-1/3 w-72 h-72 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
+        <div className="hidden sm:block absolute bottom-0 right-1/3 w-72 h-72 bg-blue-500/10 rounded-full blur-3xl pointer-events-none" />
         <div className="relative max-w-2xl mx-auto">
           <h2 className="text-3xl sm:text-4xl md:text-5xl font-extrabold mb-5 leading-tight">
             Prêt à économiser jusqu&apos;à <span className="whitespace-nowrap">2 600 €</span><br />
-            <span className="bg-gradient-to-r from-blue-400 to-indigo-400 bg-clip-text text-transparent">
+            <span className="bg-gradient-to-r from-blue-400 to-sky-300 bg-clip-text text-transparent">
               sur votre copropriété ?
             </span>
           </h2>
-          <p className="text-lg text-blue-100/70 mb-10">
-            Reprenez la gestion de votre copropriété — comme un pro, pour 10 fois moins cher. Démarrez aujourd&apos;hui, sans risque.
+          <p className="text-lg text-blue-100 mb-10">
+            Reprenez la gestion de votre copropriété, pour une fraction du coût d&apos;un cabinet. Démarrez aujourd&apos;hui, sans risque.
           </p>
           <CtaLink
             href="/register"
@@ -1171,8 +1020,8 @@ export default function HomePage() {
           >
             Commencer l&apos;essai gratuit <ArrowRight size={20} />
           </CtaLink>
-          <p className="mt-4 text-blue-300/50 text-sm">Facturation annuelle · Sans engagement · Résiliez à tout moment</p>
-          <div className="mt-6 flex flex-wrap justify-center gap-4 text-sm text-blue-300/60">
+          <p className="mt-4 text-blue-200 text-sm">Facturation annuelle · Sans engagement · Résiliez à tout moment</p>
+          <div className="mt-6 flex flex-wrap justify-center gap-4 text-sm text-blue-200">
             <span className="flex items-center gap-1.5"><CheckCircle size={13} className="text-green-400" /> 14 jours offerts</span>
             <span className="flex items-center gap-1.5"><CheckCircle size={13} className="text-green-400" /> Annulation sans frais</span>
             <span className="flex items-center gap-1.5"><CheckCircle size={13} className="text-green-400" /> Données hébergées en Europe</span>

@@ -16,19 +16,19 @@ export default function PublicFooter({ compact = false }: PublicFooterProps) {
             <div className="min-w-0">
               <p className="font-bold text-white text-sm">Mon Syndic Bénévole</p>
               {!compact && (
-                <p className="hidden sm:block text-xs text-gray-500 mt-0.5">
+                <p className="hidden sm:block text-xs text-gray-400 mt-0.5">
                   Gestion de copropriété simple, claire et abordable.
                 </p>
               )}
             </div>
           </div>
-          <p className="shrink-0 text-[11px] sm:text-sm text-gray-500">
+          <p className="shrink-0 text-[11px] sm:text-sm text-gray-400">
             © {new Date().getFullYear()}
           </p>
         </div>
 
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <nav aria-label="Liens utiles" className="flex flex-wrap gap-x-4 gap-y-1.5 text-[11px] sm:text-sm text-gray-400">
+          <nav aria-label="Liens utiles" className="flex flex-wrap gap-x-4 text-[11px] sm:text-sm text-gray-400 [&>a]:py-1.5">
             <Link href="/mentions-legales" className="hover:text-gray-200 transition-colors">Mentions légales</Link>
             <Link href="/politique-confidentialite" className="hover:text-gray-200 transition-colors">Confidentialité</Link>
             <Link href="/cgu" className="hover:text-gray-200 transition-colors">CGU / CGV</Link>
@@ -38,7 +38,7 @@ export default function PublicFooter({ compact = false }: PublicFooterProps) {
               <span className="hidden sm:inline">contact@mon-syndic-benevole.fr</span>
             </a>
           </nav>
-          <CookiePreferencesButton className="text-[11px] sm:text-sm text-gray-400 hover:text-gray-200 text-left" />
+          <CookiePreferencesButton className="py-1.5 text-[11px] sm:text-sm text-gray-400 hover:text-gray-200 text-left" />
         </div>
       </div>
     </footer>

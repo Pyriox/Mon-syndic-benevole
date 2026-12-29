@@ -106,11 +106,11 @@ export default function LandingNav() {
       aria-label="Navigation principale"
       className="fixed top-0 left-0 right-0 z-50 bg-slate-900/95 backdrop-blur-sm border-b border-white/10"
     >
-      <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-2">
         {/* Logo */}
         <Link href="/" className="flex items-center gap-2.5">
           <SiteLogo size={28} />
-          <span className="font-bold text-white text-sm hidden sm:block">Mon Syndic Bénévole</span>
+          <span className="font-bold text-white text-sm whitespace-nowrap hidden min-[360px]:block">Mon Syndic Bénévole</span>
         </Link>
 
         {/* Desktop links */}
