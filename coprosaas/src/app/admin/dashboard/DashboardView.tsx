@@ -201,7 +201,7 @@ function Watch({ watch }: { watch: DashboardData['watch'] }) {
   return (
     <Panel title="À surveiller">
       <ul className="divide-y divide-gray-100">
-        <WatchRow label="Nouveaux abonnements (30 j, essais compris)" value={orDash(newSubscriptions30d, String)} />
+        <WatchRow label="Premiers paiements (30 j)" value={orDash(newSubscriptions30d, String)} />
         <WatchRow label="Résiliations effectives (30 j)" value={orDash(cancelled30d, String)} />
         <WatchRow
           label="Résiliations programmées"
@@ -387,9 +387,9 @@ export default function DashboardView({ data, period, now }: { data: DashboardDa
           className="lg:col-span-2"
         />
         <AdminStatCard
-          label="Taux de résiliation"
-          value={orDash(kpis.churn, (c) => (c.everPaid > 0 ? `${c.rate} %` : NONE))}
-          sub={kpis.churn ? `${kpis.churn.churned} résilié${plural(kpis.churn.churned)} / ${kpis.churn.everPaid} ayant payé` : undefined}
+          label="Résiliation (30 jours)"
+          value={orDash(kpis.churn, (c) => (c.atStart > 0 ? `${c.rate} %` : NONE))}
+          sub={kpis.churn ? `${kpis.churn.churned} résilié${plural(kpis.churn.churned)} / ${kpis.churn.atStart} client${plural(kpis.churn.atStart)} payant${plural(kpis.churn.atStart)} il y a 30 j` : undefined}
           icon={TrendingDown}
           color="bg-gray-100 text-gray-500"
         />

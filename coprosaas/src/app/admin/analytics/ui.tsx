@@ -140,11 +140,11 @@ export function SectionHeader({ icon: Icon, title, subtitle }: { icon: ElementTy
 export function FunnelStep({
   value, label, source, colorClass,
 }: {
-  value: number; label: string; source: string; colorClass: string;
+  value: number | null; label: string; source: string; colorClass: string;
 }) {
   return (
     <div className={`min-w-[88px] flex-1 rounded-xl border px-3 py-3 text-center ${colorClass}`}>
-      <p className="text-xl font-bold">{fmtNumber(value)}</p>
+      <p className="text-xl font-bold">{value === null ? '—' : fmtNumber(value)}</p>
       <p className="text-xs font-medium mt-0.5">{label}</p>
       <p className="text-[10px] opacity-60 mt-0.5">{source}</p>
     </div>

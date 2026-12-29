@@ -32,7 +32,7 @@ export default async function AdminAnalyticsPage({
   const nowMs = new Date().getTime();
   const shared = loadSharedSets(admin);
 
-  const [{ analytics, metrics: m, hasError }, period, platformTotals] = await Promise.all([
+  const [{ analytics, metrics: m, billingAvailable, hasError }, period, platformTotals] = await Promise.all([
     loadAnalyticsMetrics(admin, nowMs, shared),
     loadPeriodReport(admin, days, nowMs, shared),
     loadPlatformTotals(admin, shared),
@@ -45,8 +45,14 @@ export default async function AdminAnalyticsPage({
     <div className="space-y-6 pb-16">
       <HeaderSection m={m} analytics={analytics} />
 
-      {(!analytics.configured || hasQueryError) && (
+      {(!analytics.configured || !billingAvailable || hasQueryError) && (
         <div className="space-y-2">
+          {!billingAvailable && (
+            <section role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-4 shadow-sm">
+              <h2 className="text-sm font-semibold text-red-900">Données Stripe indisponibles</h2>
+              <p className="mt-1 text-xs text-red-800">Les indicateurs de facturation affichent « — ».</p>
+            </section>
+          )}
           {!analytics.configured && (
             <section className="rounded-2xl border border-amber-200 bg-amber-50 p-4 shadow-sm">
               <h2 className="text-sm font-semibold text-amber-900">Configuration GA4 requise</h2>

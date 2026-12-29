@@ -6,7 +6,6 @@ import {
   buildAdminAnalyticsMetrics,
   type AdminRow,
   type CoproActivityRow,
-  type PlanDistributionRow,
   type ProfileActivityRow,
   type RecentFeedEvent,
   type SessionRow,
@@ -62,11 +61,11 @@ describe('buildAdminAnalyticsMetrics', () => {
       recentProfiles,
       adminRows,
       activeUsersCount: 1,
-      activePlanRows: [] as PlanDistributionRow[],
+      activePlanRows: [],
       activeTrialRows: [],
       sessionRows: [] as SessionRow[],
       recentFeedEvents: [] as RecentFeedEvent[],
-      paidUserEmails: new Set<string>(),
+      billing: null,
       nowMs,
     });
 
@@ -74,12 +73,12 @@ describe('buildAdminAnalyticsMetrics', () => {
     expect(volume30d('Inscriptions')).toBe(0);
     expect(volume30d('Copros creees')).toBe(1);
     expect(metrics.internalActiveTotalCount).toBe(1);
-    expect(metrics.churnRate30d).toBeNull(); // no active subscriptions
+    expect(metrics.churn).toBeNull();
     expect(metrics.sessionsCompletedPct).toBeNull(); // no sessions
   });
 });
 
-describe('buildAdminAnalyticsMetrics — churn, conversion et MRR', () => {
+describe('buildAdminAnalyticsMetrics — facturation et exclusions', () => {
   const nowMs = Date.parse('2026-04-23T12:00:00.000Z');
   const day = (n: number) => new Date(nowMs - n * 86_400_000).toISOString();
   const ev = (event_type: string, daysAgo: number, user: string): UserEventRow => ({
@@ -99,7 +98,7 @@ describe('buildAdminAnalyticsMetrics — churn, conversion et MRR', () => {
       activeTrialRows: [],
       sessionRows: [],
       recentFeedEvents: [],
-      paidUserEmails: new Set<string>(),
+      billing: null,
       nowMs,
       ...overrides,
     });
@@ -116,52 +115,31 @@ describe('buildAdminAnalyticsMetrics — churn, conversion et MRR', () => {
     expect(metrics.activeTrials).toBe(1);
   });
 
-  it('calcule le MRR/ARR avec les tarifs du dashboard et isole les plans sans tarif', () => {
-    const metrics = build({
-      activePlanRows: [
-        { plan_id: 'essentiel', syndic_id: null },
-        { plan_id: 'illimite', syndic_id: null },
-        { plan_id: 'legacy_x', syndic_id: null },
-        { plan_id: 'confort', syndic_id: 'admin-1' },
-      ],
-      adminRows: [{ user_id: 'admin-1' }],
-    });
+  it('n’invente aucun chiffre de facturation quand Stripe est indisponible', () => {
+    const metrics = build({ activePlanRows: [{ syndic_id: 'a' }, { syndic_id: 'admin-1' }], adminRows: [{ user_id: 'admin-1' }] });
 
-    expect(metrics.mrrEstimate).toBe(30 + 80);
-    expect(metrics.arrEstimate).toBe(360 + 960);
-    expect(metrics.activeSubscriptions).toBe(3);
-    expect(metrics.unpricedSubscriptions).toBe(1);
+    expect(metrics).toMatchObject({
+      mrr: null, arr: null, churn: null, trialConversion: null,
+      subscriptionCancelled30d: null, trialCancelled30d: null, activeSubscriptions: 1,
+    });
+    expect(metrics.stripeMetrics.every((item) => item.value30d === null)).toBe(true);
   });
 
-  it('mesure le churn sur le stock de début de période, hors abonnements créés puis résiliés dans la fenêtre', () => {
-    // Début de période : 10 actifs maintenant − 2 créés + 3 résiliés = 11. Un des résiliés vient des nouveaux.
+  it('reprend le MRR et la conversion calculés depuis Stripe', () => {
+    const seconds = (daysAgo: number) => nowMs / 1000 - daysAgo * 86_400;
     const metrics = build({
-      activePlanRows: Array.from({ length: 10 }, () => ({ plan_id: 'essentiel', syndic_id: null })),
-      recentUserEvents: [ev('subscription_created', 5, 'new-1'), ev('subscription_created', 4, 'new-2')],
-      billingAlertEvents: [
-        ev('subscription_cancelled', 3, 'old-1'),
-        ev('subscription_cancelled', 2, 'old-2'),
-        ev('subscription_cancelled', 1, 'new-1'),
-      ],
-      paidUserEmails: new Set(['old-1@example.com', 'old-2@example.com', 'new-1@example.com']),
+      billing: {
+        excludedCustomerIds: new Set(),
+        excludedUserIds: new Set(),
+        subscriptions: [{
+          id: 'sub-1', status: 'active', customerId: 'cus-1', userId: 'a', created: seconds(20),
+          trialEnd: seconds(6), endedAt: null, monthlyAmount: 45,
+        }],
+        invoices: [{ id: 'in-1', subscriptionId: 'sub-1', customerId: 'cus-1', amount_paid: 540, created: seconds(6), billingReason: null }],
+      },
     });
 
-    expect(metrics.subscriptionCancelled30d).toBe(3);
-    expect(metrics.churnRate30d).toBe(Math.round((2 / 11) * 100));
-  });
-
-  it('borne la conversion essai → payant à 100 % même si des abonnements viennent d’essais antérieurs', () => {
-    const metrics = build({
-      recentUserEvents: [
-        ev('trial_started', 10, 'a'),
-        ev('subscription_created', 8, 'a'),
-        ev('subscription_created', 7, 'old-trial-1'),
-        ev('subscription_created', 6, 'old-trial-2'),
-        ev('trial_started', 5, 'b'),
-      ],
-    });
-
-    // 3 abonnements pour 2 essais en volume brut (150 %) ; en cohorte : seul « a » a converti sur 2 essais
-    expect(metrics.trialToPaidRate30d).toBe(50);
+    expect(metrics).toMatchObject({ mrr: 45, arr: 540, subscriptionCancelled30d: 0 });
+    expect(metrics.trialConversion).toMatchObject({ converted: 1, finished: 1, rate: 100 });
   });
 });

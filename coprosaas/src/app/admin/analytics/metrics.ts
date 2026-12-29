@@ -1,6 +1,6 @@
-﻿import { ADMIN_MRR_PRICES, buildEstimatedRevenueMetrics } from '@/lib/admin-dashboard';
+﻿import { computeBillingMovements, computeSubscriptionStats, computeTrialConversion, TRIAL_CONVERSION_DAYS, type StripeBilling } from '@/lib/admin-dashboard';
 import type { Ga4AdminAnalytics } from '@/lib/ga4-admin';
-import { cohortConversionRate, excludeAdminEvents, excludeInvitedSignups, identityKeys } from './cohort';
+import { excludeAdminEvents, excludeInvitedSignups } from './cohort';
 
 // ── Types d'entrée ──────────────────────────────────────────────
 
@@ -25,11 +25,6 @@ export type ProfileActivityRow = {
 
 export type AdminRow = {
   user_id: string;
-};
-
-export type PlanDistributionRow = {
-  plan_id: string | null;
-  syndic_id: string | null;
 };
 
 export type SessionRow = {
@@ -65,20 +60,19 @@ export type TrendValue = {
 };
 
 export type AdminAnalyticsMetrics = {
-  // ── Revenue & Billing
-  arrEstimate: number;
-  mrrEstimate: number;
+  // ── Revenue & Billing (Stripe ; `null` quand Stripe est indisponible)
+  arr: number | null;
+  mrr: number | null;
   activeSubscriptions: number;
-  /** Abonnements actifs dont le plan_id n'a pas de tarif connu : exclus du MRR/ARR plutôt que facturés au tarif Essentiel. */
-  unpricedSubscriptions: number;
   activeTrials: number;
-  trialToPaidRate30d: number | null;
+  trialConversion: ReturnType<typeof computeTrialConversion> | null;
+  churn: { rate: number; churned: number; atStart: number } | null;
   paymentFailed7d: number;
   paymentFailed30d: number;
-  subscriptionCancelled7d: number;
-  subscriptionCancelled30d: number;
-  trialCancelled7d: number;
-  trialCancelled30d: number;
+  subscriptionCancelled7d: number | null;
+  subscriptionCancelled30d: number | null;
+  trialCancelled7d: number | null;
+  trialCancelled30d: number | null;
 
   // ── Engagement
   internalActive24h: number;
@@ -100,7 +94,6 @@ export type AdminAnalyticsMetrics = {
   trendActive: TrendValue;
 
   // ── Retention
-  churnRate30d: number | null;
   sessionsCompletedPct: number | null;
 
   // ── Feed activite
@@ -150,7 +143,7 @@ export function buildAdminAnalyticsMetrics({
   activeTrialRows,
   sessionRows,
   recentFeedEvents,
-  paidUserEmails,
+  billing,
   nowMs,
 }: {
   analytics: Ga4AdminAnalytics;
@@ -160,12 +153,11 @@ export function buildAdminAnalyticsMetrics({
   recentProfiles: ProfileActivityRow[];
   adminRows: AdminRow[];
   activeUsersCount: number;
-  activePlanRows: PlanDistributionRow[];
+  activePlanRows: Array<{ syndic_id: string | null }>;
   activeTrialRows: Array<{ syndic_id: string | null }>;
   sessionRows: SessionRow[];
   recentFeedEvents: RecentFeedEvent[];
-  /** Ensemble de tous les emails ayant eu subscription_created (all-time) — pour reclassifier les anciens subscription_cancelled */
-  paidUserEmails: Set<string>;
+  billing: StripeBilling | null;
   nowMs: number;
 }): AdminAnalyticsMetrics {
   const last24hMs = nowMs - 24 * 60 * 60 * 1000;
@@ -175,65 +167,34 @@ export function buildAdminAnalyticsMetrics({
   const adminUserIds = new Set(adminRows.map((row) => row.user_id));
 
   const filteredUserEvents = excludeInvitedSignups(excludeAdminEvents(recentUserEvents, adminUserIds));
-  const filteredBillingAlerts = excludeAdminEvents(billingAlertEvents, adminUserIds);
+  const paymentFailedEvents = excludeAdminEvents(billingAlertEvents, adminUserIds)
+    .filter((e) => e.event_type === 'payment_failed');
   const filteredFeedEvents = excludeAdminEvents(recentFeedEvents, adminUserIds);
   const filteredCopros = recentCopros.filter((copro) => !copro.syndic_id || !adminUserIds.has(copro.syndic_id));
   const activeProfiles = recentProfiles.filter((profile) => !adminUserIds.has(profile.id) && !!profile.last_active_at);
 
-  // Revenue (hors comptes admin) — mêmes tarifs que le dashboard et /admin/abonnements.
-  // Un plan_id inconnu n'est plus compté au tarif Essentiel : il est isolé dans unpricedSubscriptions.
-  const filteredPlanRows = activePlanRows.filter((row) => {
-    if (!row.syndic_id) return true;
-    return !adminUserIds.has(row.syndic_id);
-  });
-  const planBreakdown: Record<string, number> = {};
-  for (const row of filteredPlanRows) {
-    const planId = row.plan_id ?? '';
-    planBreakdown[planId] = (planBreakdown[planId] ?? 0) + 1;
-  }
-  const revenue = buildEstimatedRevenueMetrics(planBreakdown, []);
-  const mrrEstimate = revenue.baseMrr;
-  const arrEstimate = revenue.baseArr;
-  const unpricedSubscriptions = Object.entries(planBreakdown)
-    .filter(([planId]) => ADMIN_MRR_PRICES[planId] === undefined)
-    .reduce((sum, [, count]) => sum + count, 0);
-  const activeSubscriptions = filteredPlanRows.length;
-  const activeTrials = activeTrialRows.filter((row) => !row.syndic_id || !adminUserIds.has(row.syndic_id)).length;
+  const isClient = (row: { syndic_id: string | null }) => !row.syndic_id || !adminUserIds.has(row.syndic_id);
+  const activeSubscriptions = activePlanRows.filter(isClient).length;
+  const activeTrials = activeTrialRows.filter(isClient).length;
 
-  // Alertes billing
-  const paymentFailedEvents = filteredBillingAlerts.filter((e) => e.event_type === 'payment_failed');
-  // Un event est un churn payant si :
-  // - event_type = 'subscription_cancelled' ET l'email est dans paidUserEmails (a déjà payé)
-  // - OU event_type = 'trial_cancelled' ET l'email est dans paidUserEmails (rare, mais possible)
-  // Sinon c'est un essai abandonné (ancien log mal typé ou nouveau trial_cancelled)
-  const cancelledEvents = filteredBillingAlerts.filter((e) => {
-    const isPaidEvent = e.event_type === 'subscription_cancelled' || e.event_type === 'trial_cancelled';
-    if (!isPaidEvent) return false;
-    return paidUserEmails.has((e.user_email ?? '').toLowerCase());
-  });
-  const trialCancelledEvents = filteredBillingAlerts.filter((e) => {
-    const isCancelEvent = e.event_type === 'subscription_cancelled' || e.event_type === 'trial_cancelled';
-    if (!isCancelEvent) return false;
-    return !paidUserEmails.has((e.user_email ?? '').toLowerCase());
-  });
+  // Facturation : mêmes calculs Stripe que le tableau de bord.
+  const now = new Date(nowMs);
+  const stats = billing ? computeSubscriptionStats(billing.subscriptions, billing.invoices, { ...billing, now }) : null;
+  const trialConversion = billing
+    ? computeTrialConversion(billing.subscriptions, billing.invoices, { ...billing, now, windowDays: TRIAL_CONVERSION_DAYS })
+    : null;
+  const movementsSince = (sinceMs: number) => (billing
+    ? computeBillingMovements(billing.subscriptions, billing.invoices, { ...billing, from: sinceMs / 1000, to: nowMs / 1000 + 1 })
+    : null);
+  const movements7d = movementsSince(last7dMs);
+  const movements30d = movementsSince(last30dMs);
+
   const paymentFailed7d = countSinceDateValues(paymentFailedEvents.map((e) => e.created_at), last7dMs);
   const paymentFailed30d = paymentFailedEvents.length;
-  const subscriptionCancelled7d = countSinceDateValues(cancelledEvents.map((e) => e.created_at), last7dMs);
-  const subscriptionCancelled30d = cancelledEvents.length;
-  const trialCancelled7d = countSinceDateValues(trialCancelledEvents.map((e) => e.created_at), last7dMs);
-  const trialCancelled30d = trialCancelledEvents.length;
 
   // Acquisition
   const registrationEvents = filteredUserEvents.filter((e) => e.event_type === 'user_registered');
   const checkoutEvents = filteredUserEvents.filter((e) => e.event_type === 'begin_checkout');
-  const trialEvents = filteredUserEvents.filter((e) => e.event_type === 'trial_started');
-  const subscriptionEvents = filteredUserEvents.filter((e) => e.event_type === 'subscription_created');
-
-  // Stripe (essais et abonnements) : volumes pour les diagnostics et le churn
-  const stripeTrials30d = trialEvents.length;
-  const stripeTrials7d = countSinceDateValues(trialEvents.map((e) => e.created_at), last7dMs);
-  const stripeSubscriptions30d = subscriptionEvents.length;
-  const stripeSubscriptions7d = countSinceDateValues(subscriptionEvents.map((e) => e.created_at), last7dMs);
 
   // Engagement
   const internalActive30d = activeUsersCount; // use the server-side COUNT query (full 30d window)
@@ -269,18 +230,7 @@ export function buildAdminAnalyticsMetrics({
   const gaOnboarding7d = analytics.businessEvents7d.onboarding_complete ?? 0;
   const gaOnboarding30d = analytics.businessEvents30d.onboarding_complete ?? 0;
 
-  // Funnel : taux par cohorte (un utilisateur n'est compté qu'une fois, résultat borné à 100 %)
-  const trialToPaidRate30d = cohortConversionRate(trialEvents, subscriptionEvents, last30dMs);
-
   // Retention & friction
-  // Stock d'abonnements au début de la fenêtre = actifs maintenant − créés sur 30j + résiliés sur 30j.
-  // Le numérateur exclut les abonnements créés ET résiliés dans la fenêtre (absents du stock de départ).
-  const createdKeys = new Set(subscriptionEvents.flatMap(identityKeys));
-  const cancelledFromNewCount = cancelledEvents.filter((e) => identityKeys(e).some((key) => createdKeys.has(key))).length;
-  const churnStartStock30d = Math.max(0, activeSubscriptions - stripeSubscriptions30d + subscriptionCancelled30d);
-  const churnRate30d = churnStartStock30d > 0
-    ? Math.min(100, Math.round(((subscriptionCancelled30d - cancelledFromNewCount) / churnStartStock30d) * 100))
-    : null;
   const sessionsCompletedPct = sessionsTotal7d > 0
     ? Math.round((completedSessions.length / sessionsTotal7d) * 100)
     : null;
@@ -308,28 +258,31 @@ export function buildAdminAnalyticsMetrics({
     { label: 'Checkouts', ...volume(checkoutEvents), source: 'user_events.begin_checkout' },
     { label: 'Copros creees', value7d: countSinceDateValues(filteredCopros.map((row) => row.created_at), last7dMs), value30d: filteredCopros.length, source: 'coproprietes.created_at hors admins' },
     { label: 'Paiements echoues', value7d: paymentFailed7d, value30d: paymentFailed30d, source: 'user_events.payment_failed' },
-    { label: 'Résiliations payants', value7d: subscriptionCancelled7d, value30d: subscriptionCancelled30d, source: 'user_events.subscription_cancelled' },
-    { label: 'Essais abandonnés', value7d: trialCancelled7d, value30d: trialCancelled30d, source: 'user_events.trial_cancelled' },
   ];
 
+  const stripeMetric = (label: string, key: keyof NonNullable<typeof movements30d>, source: string): SourceMetric => ({
+    label, value7d: movements7d?.[key] ?? null, value30d: movements30d?.[key] ?? null, source,
+  });
   const stripeMetrics: SourceMetric[] = [
-    { label: 'Essais demarres', value7d: stripeTrials7d, value30d: stripeTrials30d, source: 'Webhook Stripe trial_started' },
-    { label: 'Abonnements actives', value7d: stripeSubscriptions7d, value30d: stripeSubscriptions30d, source: 'Webhook Stripe subscription_created' },
+    stripeMetric('Essais demarres', 'trials', 'Abonnements Stripe avec essai'),
+    stripeMetric('Premiers paiements', 'subscriptions', 'Première facture payée'),
+    stripeMetric('Résiliations payants', 'cancellations', 'Abonnements payés puis terminés'),
+    stripeMetric('Essais abandonnés', 'trialCancellations', 'Essais terminés sans paiement'),
   ];
 
   return {
-    arrEstimate,
-    mrrEstimate,
+    arr: stats ? stats.mrr * 12 : null,
+    mrr: stats?.mrr ?? null,
     activeSubscriptions,
-    unpricedSubscriptions,
     activeTrials,
-    trialToPaidRate30d,
+    trialConversion,
+    churn: stats ? { rate: stats.churnRate, churned: stats.churned, atStart: stats.atStart } : null,
     paymentFailed7d,
     paymentFailed30d,
-    subscriptionCancelled7d,
-    subscriptionCancelled30d,
-    trialCancelled7d,
-    trialCancelled30d,
+    subscriptionCancelled7d: movements7d?.cancellations ?? null,
+    subscriptionCancelled30d: movements30d?.cancellations ?? null,
+    trialCancelled7d: movements7d?.trialCancellations ?? null,
+    trialCancelled30d: movements30d?.trialCancellations ?? null,
     internalActive24h,
     internalActive7d,
     internalActive30d,
@@ -343,7 +296,6 @@ export function buildAdminAnalyticsMetrics({
     dashboardPageViews7d,
     dashboardPageViews30d,
     trendActive,
-    churnRate30d,
     sessionsCompletedPct,
     recentFeedEvents: filteredFeedEvents,
     gaMetrics,

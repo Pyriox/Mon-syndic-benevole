@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  buildEstimatedRevenueMetrics, classifyDeadlines, computeFunnel, computeMonthlyAmount, computeMonthlyCash,
+  classifyDeadlines, computeBillingMovements, computeFunnel, computeMonthlyAmount, computeMonthlyCash,
   computeSubscriptionStats, computeTrialConversion, countActiveAddonCopros, summarizeStripeBilling,
   type AdminDashboardCopro, type AdminSubscriptionLike,
 } from '../admin-dashboard';
@@ -82,25 +82,50 @@ describe('computeMonthlyAmount', () => {
   });
 });
 
-describe('computeSubscriptionStats', () => {
+describe('computeSubscriptionStats et computeBillingMovements', () => {
   const sub = (id: string, status: string, extra: Partial<AdminSubscriptionLike> = {}): AdminSubscriptionLike => ({
     id, status, customerId: `cus-${id}`, userId: null, created: seconds('2026-01-01T00:00:00Z'),
     trialEnd: null, endedAt: null, monthlyAmount: 30, ...extra,
   });
+  const invoice = (subscriptionId: string, iso: string, amount = 300) => ({
+    id: `in-${subscriptionId}-${iso}`, subscriptionId, customerId: null, amount_paid: amount, created: seconds(iso), billingReason: null,
+  });
+  const exclusions = { excludedCustomerIds: new Set<string>(), excludedUserIds: new Set(['admin-1']) };
+  // NOW = 28/12 : la fenêtre de 30 jours commence le 28/11.
+  const trial = { created: seconds('2026-12-01T00:00:00Z'), trialEnd: seconds('2026-12-15T00:00:00Z') };
+  const subscriptions = [
+    sub('fidele', 'active'),
+    sub('parti', 'canceled', { endedAt: seconds('2026-12-15T00:00:00Z') }),
+    sub('reabonne', 'canceled', { endedAt: seconds('2026-12-15T00:00:00Z') }),
+    sub('reabonne-2', 'active', { customerId: 'cus-reabonne', created: seconds('2026-12-16T00:00:00Z') }),
+    sub('converti', 'active', trial),
+    sub('abandon', 'canceled', { ...trial, endedAt: trial.trialEnd }),
+    sub('jamais-paye', 'canceled', { ...trial, endedAt: seconds('2026-12-24T00:00:00Z') }),
+    sub('admin', 'active', { userId: 'admin-1' }),
+    sub('inacheve', 'incomplete_expired'),
+  ];
+  const invoices = [
+    invoice('fidele', '2026-01-02T00:00:00Z'),
+    invoice('parti', '2026-01-02T00:00:00Z'),
+    invoice('reabonne', '2026-01-02T00:00:00Z'),
+    invoice('reabonne-2', '2026-12-16T00:00:00Z'),
+    invoice('converti', '2026-12-15T01:00:00Z'),
+    invoice('abandon', '2026-12-01T00:00:00Z', 0),
+    invoice('admin', '2026-01-02T00:00:00Z'),
+  ];
 
-  it('ne compte ni les essais abandonnés, ni les réabonnés, ni les comptes admin dans la résiliation', () => {
-    const trialEnd = seconds('2026-12-10T00:00:00Z');
-    const stats = computeSubscriptionStats([
-      sub('actif', 'active'),
-      sub('essai', 'trialing', { created: seconds('2026-12-20T00:00:00Z') }),
-      sub('abandon', 'canceled', { trialEnd, endedAt: trialEnd }),
-      sub('parti', 'canceled', { endedAt: seconds('2026-12-15T00:00:00Z') }),
-      sub('ancien', 'canceled', { customerId: 'cus-actif', endedAt: seconds('2026-03-01T00:00:00Z') }),
-      sub('admin', 'active', { userId: 'admin-1' }),
-      sub('inacheve', 'incomplete_expired'),
-    ], { excludedCustomerIds: new Set(), excludedUserIds: new Set(['admin-1']), now: NOW });
+  it('mesure le churn 30 jours sur les clients payants au début de la fenêtre', () => {
+    const stats = computeSubscriptionStats(subscriptions, invoices, { ...exclusions, now: NOW });
 
-    expect(stats).toEqual({ mrr: 30, churned: 1, everPaid: 2, churnRate: 50, new30d: 1, cancelled30d: 1 });
+    expect(stats).toEqual({ mrr: 90, churned: 1, atStart: 3, churnRate: 33, new30d: 2, cancelled30d: 2 });
+  });
+
+  it('classe les mouvements selon l’encaissement réel', () => {
+    const movements = computeBillingMovements(subscriptions, invoices, {
+      ...exclusions, from: seconds('2026-11-28T00:00:00Z'), to: NOW.getTime() / 1000,
+    });
+
+    expect(movements).toEqual({ trials: 3, subscriptions: 2, cancellations: 2, trialCancellations: 2 });
   });
 });
 
@@ -198,24 +223,5 @@ describe('countActiveAddonCopros', () => {
     ], '2026-04-11T00:00:00.000Z');
 
     expect(count).toBe(4);
-  });
-});
-
-describe('buildEstimatedRevenueMetrics', () => {
-  it('inclut les add-ons actifs dans le MRR et l’ARR estimés', () => {
-    const metrics = buildEstimatedRevenueMetrics({ essentiel: 1, confort: 1, illimite: 0 }, [
-      { copropriete_id: 'copro-1', addon_key: 'charges_speciales', status: 'active' },
-      { copropriete_id: 'copro-2', addon_key: 'charges_speciales', status: 'trialing' },
-      { copropriete_id: 'copro-2', addon_key: 'charges_speciales', status: 'trialing' },
-      { copropriete_id: 'copro-3', addon_key: 'charges_speciales', status: 'canceled', cancel_at_period_end: true, current_period_end: '2026-01-01T00:00:00.000Z' },
-    ], '2026-04-11T00:00:00.000Z');
-
-    expect(metrics.baseMrr).toBe(75);
-    expect(metrics.baseArr).toBe(900);
-    expect(metrics.addonCounts.charges_speciales).toBe(2);
-    expect(metrics.addonMrr).toBe(16.5);
-    expect(metrics.addonArr).toBe(198);
-    expect(metrics.totalMrr).toBe(91.5);
-    expect(metrics.totalArr).toBe(1098);
   });
 });

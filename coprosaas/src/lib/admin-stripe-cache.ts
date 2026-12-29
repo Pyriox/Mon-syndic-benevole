@@ -1,7 +1,7 @@
 import 'server-only';
 
 import { revalidateTag, unstable_cache } from 'next/cache';
-import { computeMonthlyAmount, type AdminPriceItem } from '@/lib/admin-dashboard';
+import { computeMonthlyAmount, stripeWindowStart, type AdminPriceItem } from '@/lib/admin-dashboard';
 import { filterVisibleStripeCharges } from '@/lib/admin-date';
 import { fetchSubscriptionLabelsByPaymentIntent } from '@/lib/admin-stripe-charges';
 import { stripe } from '@/lib/stripe';
@@ -80,6 +80,16 @@ export const getCachedDashboardStripe = unstable_cache(
   ['admin-stripe-dashboard-v4'],
   CACHE_OPTIONS,
 );
+
+/** `null` si Stripe est indisponible. */
+export async function loadDashboardStripe(now = new Date()) {
+  try {
+    return await getCachedDashboardStripe(stripeWindowStart(now));
+  } catch (error) {
+    console.error('[admin] Stripe indisponible :', error);
+    return null;
+  }
+}
 
 export const getCachedRecentStripeCharges = unstable_cache(
   async () => {

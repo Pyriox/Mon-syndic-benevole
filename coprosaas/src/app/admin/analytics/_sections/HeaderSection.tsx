@@ -20,40 +20,35 @@ export default function HeaderSection({ m, analytics }: { m: AdminAnalyticsMetri
           <h1 className="mt-1 text-2xl font-bold">Pilotage SaaS</h1>
           <div className="mt-3 flex flex-wrap gap-4 text-sm">
             <div>
-              <p className="text-slate-400 text-[10px] uppercase tracking-wide">ARR estimé</p>
-              <p className="font-bold text-emerald-300">{fmtEur(m.arrEstimate)}/an</p>
+              <p className="text-slate-400 text-[10px] uppercase tracking-wide">ARR</p>
+              <p className="font-bold text-emerald-300">{m.arr !== null ? `${fmtEur(m.arr)}/an` : '—'}</p>
             </div>
             <div>
-              <p className="text-slate-400 text-[10px] uppercase tracking-wide">MRR estimé</p>
-              <p className="font-bold text-emerald-200">{fmtEur(m.mrrEstimate)}/mois</p>
+              <p className="text-slate-400 text-[10px] uppercase tracking-wide">MRR</p>
+              <p className="font-bold text-emerald-200">{m.mrr !== null ? `${fmtEur(m.mrr)}/mois` : '—'}</p>
             </div>
             <div>
               <p className="text-slate-400 text-[10px] uppercase tracking-wide">Abonnements actifs</p>
               <p className="font-bold text-white">{fmtNumber(m.activeSubscriptions)}</p>
-              {m.unpricedSubscriptions > 0 && (
-                <p className="text-[10px] text-amber-300" title="Plan sans tarif connu : exclu du MRR/ARR">
-                  dont {fmtNumber(m.unpricedSubscriptions)} sans tarif
-                </p>
-              )}
             </div>
             <div>
               <p className="text-slate-400 text-[10px] uppercase tracking-wide">Essais en cours</p>
               <p className="font-bold text-amber-300">{fmtNumber(m.activeTrials)}</p>
             </div>
             <div>
-              <p className="text-slate-400 text-[10px] uppercase tracking-wide">Conv. essai→payant (30j)</p>
-              <p className="font-bold text-indigo-300">{m.trialToPaidRate30d !== null ? `${m.trialToPaidRate30d}%` : '—'}</p>
+              <p className="text-slate-400 text-[10px] uppercase tracking-wide">Conv. essai→payant (90j)</p>
+              <p className="font-bold text-indigo-300">{m.trialConversion && m.trialConversion.finished > 0 ? `${m.trialConversion.rate}%` : '—'}</p>
             </div>
             <div>
               <p className="text-slate-400 text-[10px] uppercase tracking-wide">Churn payants (30j)</p>
-              <p className={`font-bold ${m.churnRate30d !== null && m.churnRate30d > 5 ? 'text-red-300' : 'text-slate-200'}`}>
-                {m.churnRate30d !== null ? `${m.churnRate30d}%` : '—'}
+              <p className={`font-bold ${m.churn && m.churn.rate > 5 ? 'text-red-300' : 'text-slate-200'}`}>
+                {m.churn && m.churn.atStart > 0 ? `${m.churn.rate}%` : '—'}
               </p>
             </div>
             <div>
               <p className="text-slate-400 text-[10px] uppercase tracking-wide">Essais abandonnés (30j)</p>
-              <p className={`font-bold ${m.trialCancelled30d > 0 ? 'text-orange-300' : 'text-slate-200'}`}>
-                {fmtNumber(m.trialCancelled30d)}
+              <p className={`font-bold ${m.trialCancelled30d ? 'text-orange-300' : 'text-slate-200'}`}>
+                {m.trialCancelled30d !== null ? fmtNumber(m.trialCancelled30d) : '—'}
               </p>
             </div>
           </div>

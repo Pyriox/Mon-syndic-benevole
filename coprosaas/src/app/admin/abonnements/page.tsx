@@ -1,9 +1,9 @@
 import Link from 'next/link';
 import { CreditCard, TrendingUp, Banknote, BarChart3, Clock, CheckCircle2, XCircle, ExternalLink } from 'lucide-react';
 import { requireAdminPage } from '@/lib/admin-page';
-import { ADMIN_MRR_PRICES, ADMIN_ARR_PRICES, buildEstimatedRevenueMetrics } from '@/lib/admin-dashboard';
+import { adminExclusions, ADMIN_MRR_PRICES, computeSubscriptionStats } from '@/lib/admin-dashboard';
 import { formatAdminCurrency, formatAdminDate } from '@/lib/admin-format';
-import { formatStripeFetchedAt, getCachedRecentStripeCharges } from '@/lib/admin-stripe-cache';
+import { formatStripeFetchedAt, getCachedRecentStripeCharges, loadDashboardStripe } from '@/lib/admin-stripe-cache';
 import { selectAll } from '@/lib/admin-query';
 import { PlanBadge } from '../AdminBadges';
 
@@ -26,7 +26,7 @@ const PLAN_CARDS = [
 export default async function AdminAbonnementsPage() {
   const { admin } = await requireAdminPage();
 
-  const [{ data: allCopros }, { data: adminUsersRows }, { data: coproAddons }] = await Promise.all([
+  const [{ data: allCopros, error: coprosError }, { data: adminUsersRows, error: adminsError }, stripeBilling] = await Promise.all([
     selectAll<CoproRow>((from, to) =>
       admin
         .from('coproprietes')
@@ -35,21 +35,12 @@ export default async function AdminAbonnementsPage() {
         .range(from, to),
     ),
     admin.from('admin_users').select('user_id'),
-    selectAll<{ copropriete_id: string; addon_key: string; status: string; current_period_end: string | null; cancel_at_period_end: boolean | null }>(
-      (from, to) =>
-        admin
-          .from('copro_addons')
-          .select('copropriete_id, addon_key, status, current_period_end, cancel_at_period_end')
-          .eq('addon_key', 'charges_speciales')
-          .order('copropriete_id')
-          .range(from, to),
-    ),
+    loadDashboardStripe(),
   ]);
 
   const adminUserIds = new Set((adminUsersRows ?? []).map((r: { user_id: string }) => r.user_id));
   // Les copropriétés des comptes admin ne comptent pas dans les métriques (même règle que le dashboard).
   const copros = allCopros.filter((c) => !c.syndic_id || !adminUserIds.has(c.syndic_id));
-  const realCoproIds = new Set(copros.map((c) => c.id));
 
   const nbActifs = copros.filter((c) => c.plan === 'actif').length;
   const nbEssai = copros.filter((c) => !c.plan || c.plan === 'essai').length;
@@ -60,14 +51,13 @@ export default async function AdminAbonnementsPage() {
   for (const c of copros) {
     if (c.plan === 'actif' && c.plan_id) planBreakdown[c.plan_id] = (planBreakdown[c.plan_id] ?? 0) + 1;
   }
-  // Même calcul que le dashboard : abonnements + options.
-  const revenue = buildEstimatedRevenueMetrics(
-    planBreakdown,
-    coproAddons.filter((addon) => realCoproIds.has(addon.copropriete_id)),
-  );
   const conversionPct = copros.length > 0 ? Math.round((nbActifs / copros.length) * 100) : 0;
 
   const now = new Date();
+  // Même MRR que le dashboard et Analytics.
+  const mrr = stripeBilling && !adminsError && !coprosError
+    ? computeSubscriptionStats(stripeBilling.subscriptions, stripeBilling.invoices, { ...adminExclusions(adminUserIds, allCopros), now }).mrr
+    : null;
   const nowIso = now.toISOString();
   const in30d = new Date(now.getTime() + 30 * 86400000).toISOString();
   const upcomingRenewals = copros.filter(
@@ -88,26 +78,25 @@ export default async function AdminAbonnementsPage() {
     stripeStatusMessage = `Données Stripe de ${formatStripeFetchedAt(recent.fetchedAt)} (lecture seule, actualisées au plus toutes les 5 min).`;
     if (stripeCharges.length === 0) {
       stripeStatus = 'warning';
-      stripeStatusMessage =
-        'Aucun paiement Stripe récent trouvé. Les chiffres affichés viennent surtout des plans internes.';
+      stripeStatusMessage = 'Aucun paiement Stripe récent trouvé.';
     }
   } catch (error) {
     stripeStatus = 'warning';
-    stripeStatusMessage = `Stripe indisponible : ${error instanceof Error ? error.message : 'erreur inconnue'}. Les KPI financiers restent visibles via les plans internes.`;
+    stripeStatusMessage = `Stripe indisponible : ${error instanceof Error ? error.message : 'erreur inconnue'}. Les plans restent visibles d’après la base.`;
   }
 
   const kpis: { label: string; value: string | number; sub: string; icon: React.ElementType; color: string }[] = [
     {
       label: 'ARR',
-      value: formatAdminCurrency(revenue.totalArr),
-      sub: `MRR : ${formatAdminCurrency(revenue.totalMrr)} · abonnements + options`,
+      value: mrr === null ? '—' : formatAdminCurrency(mrr * 12),
+      sub: mrr === null ? 'Stripe indisponible' : `MRR : ${formatAdminCurrency(mrr)} · remises déduites`,
       icon: Banknote,
       color: 'bg-emerald-100 text-emerald-600',
     },
     {
       label: 'Abonnés actifs',
       value: nbActifs,
-      sub: `taux conv. ${conversionPct} %`,
+      sub: `${conversionPct} % des copropriétés`,
       icon: CreditCard,
       color: 'bg-blue-100 text-blue-600',
     },
@@ -179,10 +168,7 @@ export default async function AdminAbonnementsPage() {
                       <span className={`font-semibold ${textColor}`}>{label}</span>
                       <span className="text-gray-400 text-xs">· {formatAdminCurrency(ADMIN_MRR_PRICES[id] ?? 0)}/mois</span>
                     </div>
-                    <div className="flex items-center gap-3">
-                      <span className="text-xs text-gray-400">{formatAdminCurrency(nb * (ADMIN_ARR_PRICES[id] ?? 0))}/an</span>
-                      <span className="font-bold text-gray-800">{nb}</span>
-                    </div>
+                    <span className="font-bold text-gray-800">{nb}</span>
                   </div>
                   <div className="h-1.5 bg-gray-100 rounded-full overflow-hidden">
                     <div className={`h-full rounded-full ${color}`} style={{ width: `${Math.min(pct, 100)}%` }} />

@@ -1,14 +1,15 @@
 import 'server-only';
 
+import { adminExclusions, type StripeBilling } from '@/lib/admin-dashboard';
 import { getGa4AdminAnalytics } from '@/lib/ga4-admin';
 import { fetchAdminUsersKpis } from '@/lib/admin-overview';
 import { selectAll } from '@/lib/admin-query';
+import { loadDashboardStripe } from '@/lib/admin-stripe-cache';
 import type { createAdminClient } from '@/lib/supabase/admin';
 import {
   buildAdminAnalyticsMetrics,
   type AdminRow,
   type CoproActivityRow,
-  type PlanDistributionRow,
   type ProfileActivityRow,
   type RecentFeedEvent,
   type SessionRow,
@@ -23,26 +24,27 @@ const DAY_MS = 86_400_000;
 
 /** Ensembles utilisés à la fois par les métriques et le rapport par période. */
 export async function loadSharedSets(admin: AdminClient) {
-  const [admins, paid, copros] = await Promise.all([
+  const [admins, copros, stripe] = await Promise.all([
     admin.from('admin_users').select('user_id'),
-    // All-time : emails ayant eu subscription_created (pour reclassifier les anciens subscription_cancelled)
-    selectAll<{ user_email: string | null }>((from, to) => admin.from('user_events')
-      .select('user_email')
-      .eq('event_type', 'subscription_created')
-      .order('id').range(from, to)),
     // All-time : syndic_id de toutes les copropriétés (pour bloqués à l'onboarding exact)
-    selectAll<{ syndic_id: string | null }>((from, to) => admin.from('coproprietes')
-      .select('syndic_id')
+    selectAll<{ syndic_id: string | null; stripe_customer_id: string | null }>((from, to) => admin.from('coproprietes')
+      .select('syndic_id, stripe_customer_id')
       .not('syndic_id', 'is', null)
       .order('id').range(from, to)),
+    loadDashboardStripe(),
   ]);
   const adminRows = (admins.data ?? []) as AdminRow[];
+  const adminUserIds = new Set(adminRows.map((row) => row.user_id));
+  // Sans la liste des admins ou des copropriétés, leurs données de test ne peuvent pas être écartées.
+  const billing: StripeBilling | null = stripe && !admins.error && !copros.error
+    ? { subscriptions: stripe.subscriptions, invoices: stripe.invoices, ...adminExclusions(adminUserIds, copros.data) }
+    : null;
   return {
     adminRows,
-    adminUserIds: new Set(adminRows.map((row) => row.user_id)),
-    paidUserEmails: new Set((paid.data ?? []).map((r) => (r.user_email ?? '').toLowerCase()).filter(Boolean)),
+    adminUserIds,
     syndicIdsWithCopro: new Set((copros.data ?? []).map((r) => r.syndic_id).filter(Boolean) as string[]),
-    hasError: Boolean(admins.error || paid.error || copros.error),
+    billing,
+    hasError: Boolean(admins.error || copros.error),
   };
 }
 
@@ -103,7 +105,7 @@ export async function loadPeriodReport(admin: AdminClient, days: PeriodDays, now
       events: events.data ?? [],
       copros: copros.data ?? [],
       adminUserIds: shared.adminUserIds,
-      paidUserEmails: shared.paidUserEmails,
+      billing: shared.billing,
       syndicIdsWithCopro: shared.syndicIdsWithCopro,
       nowMs,
       days,
@@ -136,13 +138,13 @@ export async function loadAnalyticsMetrics(admin: AdminClient, nowMs: number, sh
     // Acquisition events 30j
     selectAll<UserEventRow>((from, to) => admin.from('user_events')
       .select(`event_type, created_at, user_email, user_id, ${EVENT_SOURCE_COLUMN}`)
-      .in('event_type', ['user_registered', 'begin_checkout', 'trial_started', 'subscription_created'])
+      .in('event_type', ['user_registered', 'begin_checkout'])
       .gte('created_at', last30dIso)
       .order('created_at', { ascending: false }).order('id').range(from, to)),
-    // Billing alerts 30j (payants + essais abandonnés)
+    // Paiements échoués 30j
     selectAll<UserEventRow>((from, to) => admin.from('user_events')
       .select('event_type, created_at, user_email, user_id')
-      .in('event_type', ['payment_failed', 'subscription_cancelled', 'trial_cancelled'])
+      .eq('event_type', 'payment_failed')
       .gte('created_at', last30dIso)
       .order('created_at', { ascending: false }).order('id').range(from, to)),
     // Copros créées 30j
@@ -165,8 +167,8 @@ export async function loadAnalyticsMetrics(admin: AdminClient, nowMs: number, sh
         .gte('last_active_at', last30dIso);
       return adminUserIds.size > 0 ? query.not('id', 'in', `(${[...adminUserIds].join(',')})`) : query;
     }),
-    // Plan actif pour MRR
-    selectAll<PlanDistributionRow>((from, to) => admin.from('coproprietes').select('plan_id, syndic_id').eq('plan', 'actif').order('id').range(from, to)),
+    // Abonnements actifs
+    selectAll<{ syndic_id: string | null }>((from, to) => admin.from('coproprietes').select('syndic_id').eq('plan', 'actif').order('id').range(from, to)),
     // Essais actifs
     selectAll<{ syndic_id: string | null }>((from, to) => admin.from('coproprietes').select('syndic_id').eq('plan', 'essai').order('id').range(from, to)),
     // Sessions 7j
@@ -201,10 +203,10 @@ export async function loadAnalyticsMetrics(admin: AdminClient, nowMs: number, sh
     recentCopros:       (recentCopros       ?? []) as CoproActivityRow[],
     recentProfiles:     (recentProfiles     ?? []) as ProfileActivityRow[],
     adminRows:          shared.adminRows,
-    activePlanRows:     (activePlanRows     ?? []) as PlanDistributionRow[],
+    activePlanRows:     (activePlanRows     ?? []) as Array<{ syndic_id: string | null }>,
     sessionRows:        (sessionRows        ?? []) as SessionRow[],
     recentFeedEvents:   combinedFeedRows,
-    paidUserEmails:     shared.paidUserEmails,
+    billing:            shared.billing,
     activeUsersCount:   activeUsersCountResult.count ?? recentProfiles?.length ?? 0,
     activeTrialRows:    (activeTrialRows    ?? []) as Array<{ syndic_id: string | null }>,
     nowMs,
@@ -213,6 +215,7 @@ export async function loadAnalyticsMetrics(admin: AdminClient, nowMs: number, sh
   return {
     analytics,
     metrics,
+    billingAvailable: shared.billing !== null,
     hasError: Boolean(shared.hasError || errUserEvents || errBillingAlerts || errCopros || errProfiles || errPlans
       || errTrials || activeUsersCountResult.error),
   };

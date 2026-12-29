@@ -3,13 +3,13 @@ import 'server-only';
 import { countEmailIncidents } from '@/lib/admin-alerts';
 import { listAllAdminAuthUsers, type AdminAuthUser } from '@/lib/admin-auth-users';
 import {
-  classifyDeadlines, computeFunnel, computeMonthlyCash, computeSignupTrend, computeSubscriptionStats, computeTrialConversion,
-  countActiveAddonCopros, parisMonthKey, stripeWindowStart, summarizeStripeBilling,
+  adminExclusions, classifyDeadlines, computeFunnel, computeMonthlyCash, computeSignupTrend, computeSubscriptionStats,
+  computeTrialConversion, countActiveAddonCopros, parisMonthKey, summarizeStripeBilling, TRIAL_CONVERSION_DAYS,
   type AdminDashboardCopro, type CoproDeadline,
 } from '@/lib/admin-dashboard';
 import { fetchAdminUsersKpis } from '@/lib/admin-overview';
 import { selectAll } from '@/lib/admin-query';
-import { getCachedDashboardStripe } from '@/lib/admin-stripe-cache';
+import { loadDashboardStripe } from '@/lib/admin-stripe-cache';
 import { getSupportAttentionSummary } from '@/lib/admin-support';
 import { orphanDeletionDate } from '@/lib/orphan-retention';
 import { getPendingDeletion } from '@/lib/pending-deletion';
@@ -42,7 +42,7 @@ export type DashboardData = {
     cash: { total12: number; previous12: number } | null;
     signups: { last30: number; previous30: number } | null;
     subscriptionRate: { rate: number; subscribed: number; copros: number } | null;
-    churn: { rate: number; churned: number; everPaid: number } | null;
+    churn: { rate: number; churned: number; atStart: number } | null;
     trialConversion: { rate: number; converted: number; finished: number; pending: number; ongoing: number; windowDays: number } | null;
   };
   todo: {
@@ -86,7 +86,6 @@ type AddonRow = {
 };
 
 const DAY_MS = 86_400_000;
-const TRIAL_CONVERSION_DAYS = 90;
 // Au-delà, le plan protège la copropriété de la suppression automatique.
 const PROTECTED_PLANS = ['actif', 'passe_du'];
 
@@ -114,15 +113,6 @@ async function loadAuthUsers(admin: AdminClient): Promise<AdminAuthUser[] | null
   }
 }
 
-async function loadStripe(now: Date) {
-  try {
-    return await getCachedDashboardStripe(stripeWindowStart(now));
-  } catch (error) {
-    console.error('[admin-dashboard] Stripe indisponible :', error);
-    return null;
-  }
-}
-
 export async function loadAdminDashboard(
   admin: AdminClient,
   { now, period }: { now: Date; period: FunnelPeriod },
@@ -142,7 +132,7 @@ export async function loadAdminDashboard(
       .order('copropriete_id').range(from, to)),
     getSupportAttentionSummary(admin),
     countEmailIncidents(admin, now),
-    loadStripe(now),
+    loadDashboardStripe(now),
   ]);
 
   // Sans la liste des admins, impossible d'exclure leurs données de test : rien n'est calculé dessus.
@@ -165,13 +155,10 @@ export async function loadAdminDashboard(
   }
   const coproIds = new Set(copros?.map((copro) => copro.id));
 
-  const stripeExclusions = stripe && adminIds && !coprosResult.error
-    ? {
-      excludedCustomerIds: new Set(coprosResult.data.filter(isAdminCopro).flatMap((copro) => (copro.stripe_customer_id ? [copro.stripe_customer_id] : []))),
-      excludedUserIds: adminIds,
-    }
+  const stripeExclusions = stripe && adminIds && !coprosResult.error ? adminExclusions(adminIds, coprosResult.data) : null;
+  const stripeStats = stripe && stripeExclusions
+    ? computeSubscriptionStats(stripe.subscriptions, stripe.invoices, { ...stripeExclusions, now })
     : null;
-  const stripeStats = stripe && stripeExclusions ? computeSubscriptionStats(stripe.subscriptions, { ...stripeExclusions, now }) : null;
   const trialConversion = stripe && stripeExclusions
     ? computeTrialConversion(stripe.subscriptions, stripe.invoices, { ...stripeExclusions, now, windowDays: TRIAL_CONVERSION_DAYS })
     : null;
@@ -213,7 +200,7 @@ export async function loadAdminDashboard(
         subscribed: subscribedWithSyndic,
         copros: withSyndic.length,
       } : null,
-      churn: stripeStats ? { rate: stripeStats.churnRate, churned: stripeStats.churned, everPaid: stripeStats.everPaid } : null,
+      churn: stripeStats ? { rate: stripeStats.churnRate, churned: stripeStats.churned, atStart: stripeStats.atStart } : null,
       trialConversion: trialConversion ? { ...trialConversion, windowDays: TRIAL_CONVERSION_DAYS } : null,
     },
     todo: {

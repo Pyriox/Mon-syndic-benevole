@@ -45,7 +45,7 @@ export default function AcquisitionSection({ report, webVisitors }: { report: Pe
         <SectionHeader
           icon={TrendingUp}
           title={`Funnel d'acquisition — ${days} jours`}
-          subtitle="Visiteurs web GA4 · Inscriptions · Copros créées · Essais Stripe · Abonnements"
+          subtitle="Visiteurs web GA4 · Inscriptions · Copros créées · Essais et paiements Stripe"
         />
         {/* Scroll horizontal sur mobile, row sur sm+ */}
         <div className="-mx-1 overflow-x-auto px-1">
@@ -62,7 +62,7 @@ export default function AcquisitionSection({ report, webVisitors }: { report: Pe
             <FunnelArrow rate={conversion.onboardingToTrial} />
             <FunnelStep value={current.trials} label="Essais" source="Stripe" colorClass="border-amber-200 bg-amber-50 text-amber-700" />
             <FunnelArrow rate={conversion.trialToPaid} />
-            <FunnelStep value={current.subscriptions} label="Abonnements" source="Stripe" colorClass="border-emerald-200 bg-emerald-50 text-emerald-700" />
+            <FunnelStep value={current.subscriptions} label="1ers paiements" source="Stripe" colorClass="border-emerald-200 bg-emerald-50 text-emerald-700" />
           </div>
         </div>
         {blockedAtOnboarding > 0 && (
@@ -74,24 +74,26 @@ export default function AcquisitionSection({ report, webVisitors }: { report: Pe
           </div>
         )}
         <p className="mt-2 text-[10px] text-gray-400">
-          % = part des utilisateurs entrés à l’étape précédente pendant la période qui ont atteint la suivante. Un essai en cours n’a pas encore pu convertir. GA4 = audience web publique.
+          % = part des utilisateurs entrés à l’étape précédente pendant la période qui ont atteint la suivante. Entre essais et paiements : part des essais terminés pendant la période qui ont été payés. GA4 = audience web publique.
         </p>
       </section>
 
       <section className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
-        <SectionHeader icon={UserPlus} title={`Acquisition et rétention — ${days} jours`} subtitle={`Comparé aux ${days} jours précédents · logs internes et webhooks Stripe`} />
+        <SectionHeader icon={UserPlus} title={`Acquisition et rétention — ${days} jours`} subtitle={`Comparé aux ${days} jours précédents · logs internes et Stripe`} />
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           {PERIOD_METRICS.map(({ key, label }) => {
             const card = CARDS[key];
+            const value = current[key];
+            const prev = previous[key];
             return (
               <StatCard
                 key={key}
                 label={label}
-                value={fmtNumber(current[key])}
-                hint={`${fmtNumber(last24h[key])} sur 24h`}
+                value={value === null ? '—' : fmtNumber(value)}
+                hint={last24h[key] === null ? 'Stripe indisponible' : `${fmtNumber(last24h[key])} sur 24h`}
                 icon={card.icon}
                 tone={card.tone}
-                trend={{ current: current[key], prev: previous[key], pct: periodVariation(current[key], previous[key]) }}
+                trend={value === null || prev === null ? undefined : { current: value, prev, pct: periodVariation(value, prev) }}
                 previousLabel="période préc."
                 inverseTrend={card.inverse}
               />

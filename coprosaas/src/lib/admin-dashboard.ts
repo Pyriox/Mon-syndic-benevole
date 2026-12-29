@@ -1,9 +1,7 @@
-import { hasAddonAccess, type CoproAddon } from '@/lib/subscription';
+import type { CoproAddon } from '@/lib/subscription';
 
+/** Tarifs catalogue, pour l'affichage : le MRR réel vient de Stripe. */
 export const ADMIN_MRR_PRICES: Record<string, number> = { essentiel: 30, confort: 45, illimite: 80 };
-export const ADMIN_ARR_PRICES: Record<string, number> = { essentiel: 360, confort: 540, illimite: 960 };
-export const ADMIN_ADDON_MRR_PRICES: Record<string, number> = { charges_speciales: 8.25 };
-export const ADMIN_ADDON_ARR_PRICES: Record<string, number> = { charges_speciales: 99 };
 
 export type AdminStripeInvoiceLike = {
   id: string;
@@ -104,7 +102,27 @@ export type AdminSubscriptionLike = {
 
 const SUBSCRIBED_STATUSES = ['active', 'past_due', 'unpaid'];
 
-type SubscriptionExclusions = { excludedCustomerIds: Set<string>; excludedUserIds: Set<string> };
+export const TRIAL_CONVERSION_DAYS = 90;
+
+export type SubscriptionExclusions = { excludedCustomerIds: Set<string>; excludedUserIds: Set<string> };
+
+export type StripeBilling = SubscriptionExclusions & {
+  subscriptions: AdminSubscriptionLike[];
+  invoices: AdminStripeInvoiceLike[];
+};
+
+/** Écarte de Stripe les données de test des comptes admin. */
+export function adminExclusions(
+  adminUserIds: Set<string>,
+  copros: Array<{ syndic_id: string | null; stripe_customer_id: string | null }>,
+): SubscriptionExclusions {
+  return {
+    excludedCustomerIds: new Set(copros.flatMap((copro) => (
+      copro.syndic_id && adminUserIds.has(copro.syndic_id) && copro.stripe_customer_id ? [copro.stripe_customer_id] : []
+    ))),
+    excludedUserIds: adminUserIds,
+  };
+}
 
 function keepSubscriptions(subscriptions: AdminSubscriptionLike[], { excludedCustomerIds, excludedUserIds }: SubscriptionExclusions) {
   return subscriptions.filter((sub) => !['incomplete', 'incomplete_expired'].includes(sub.status)
@@ -112,11 +130,36 @@ function keepSubscriptions(subscriptions: AdminSubscriptionLike[], { excludedCus
     && !(sub.userId && excludedUserIds.has(sub.userId)));
 }
 
-// Un abandon pendant l'essai n'est pas une résiliation : rien n'a été souscrit.
-const endedAfterPayingTrial = (sub: AdminSubscriptionLike) => sub.status === 'canceled'
-  && (sub.trialEnd == null || (sub.endedAt ?? 0) > sub.trialEnd + DAY_S);
+/** « Payant » = au moins une facture réellement encaissée ; `firstPaidAt` date la première. */
+function withFirstPayment(subscriptions: AdminSubscriptionLike[], invoices: AdminStripeInvoiceLike[], exclusions: SubscriptionExclusions) {
+  const firstPaid = new Map<string, number>();
+  for (const invoice of invoices) {
+    if (invoice.amount_paid <= 0 || !invoice.subscriptionId) continue;
+    const paidAt = invoice.paidAt ?? invoice.created;
+    if (paidAt < (firstPaid.get(invoice.subscriptionId) ?? Infinity)) firstPaid.set(invoice.subscriptionId, paidAt);
+  }
+  return keepSubscriptions(subscriptions, exclusions).map((sub) => ({ ...sub, firstPaidAt: firstPaid.get(sub.id) ?? null }));
+}
 
 const subscriptionKey = (sub: AdminSubscriptionLike) => sub.customerId ?? sub.id;
+
+/** Mouvements d'abonnement sur l'intervalle [from, to), en secondes Unix. */
+export function computeBillingMovements(
+  subscriptions: AdminSubscriptionLike[],
+  invoices: AdminStripeInvoiceLike[],
+  { from, to, ...exclusions }: SubscriptionExclusions & { from: number; to: number },
+) {
+  const history = withFirstPayment(subscriptions, invoices, exclusions);
+  const inRange = (time: number | null) => time != null && time >= from && time < to;
+  const ended = history.filter((sub) => sub.status === 'canceled' && inRange(sub.endedAt));
+
+  return {
+    trials: history.filter((sub) => sub.trialEnd != null && inRange(sub.created)).length,
+    subscriptions: history.filter((sub) => inRange(sub.firstPaidAt)).length,
+    cancellations: ended.filter((sub) => sub.firstPaidAt != null).length,
+    trialCancellations: ended.filter((sub) => sub.firstPaidAt == null && sub.trialEnd != null).length,
+  };
+}
 
 /**
  * Essais Stripe terminés sur la fenêtre. Seule une facture réellement payée vaut conversion :
@@ -129,15 +172,14 @@ export function computeTrialConversion(
 ) {
   const nowSeconds = now.getTime() / 1000;
   const since = nowSeconds - windowDays * DAY_S;
-  const trials = keepSubscriptions(subscriptions, exclusions).filter((sub) => sub.trialEnd != null);
-  const paid = new Set(invoices.filter((invoice) => invoice.amount_paid > 0).map((invoice) => invoice.subscriptionId));
+  const trials = withFirstPayment(subscriptions, invoices, exclusions).filter((sub) => sub.trialEnd != null);
 
   const converted = new Set<string>();
   const pending = new Set<string>();
   const lost = new Set<string>();
   for (const sub of trials) {
     const isOver = sub.trialEnd! <= nowSeconds;
-    const outcome = isOver && paid.has(sub.id) ? converted
+    const outcome = isOver && sub.firstPaidAt != null ? converted
       : sub.status === 'canceled' ? lost
       : isOver ? pending
       : null;
@@ -162,25 +204,30 @@ export function computeTrialConversion(
 /** Indicateurs calculés depuis Stripe : ils survivent à la suppression d'une copropriété. */
 export function computeSubscriptionStats(
   subscriptions: AdminSubscriptionLike[],
+  invoices: AdminStripeInvoiceLike[],
   { now, ...exclusions }: SubscriptionExclusions & { now: Date },
 ) {
-  const since30 = now.getTime() / 1000 - 30 * DAY_S;
-  const kept = keepSubscriptions(subscriptions, exclusions);
-  const endedAfterPaying = kept.filter(endedAfterPayingTrial);
+  const nowSeconds = now.getTime() / 1000;
+  const start = nowSeconds - 30 * DAY_S;
+  const history = withFirstPayment(subscriptions, invoices, exclusions);
 
-  const key = subscriptionKey;
-  const subscribed = new Set(kept.filter((sub) => SUBSCRIBED_STATUSES.includes(sub.status)).map(key));
-  const ended = new Set(endedAfterPaying.map(key));
-  const churned = [...ended].filter((customer) => !subscribed.has(customer)).length;
-  const everPaid = subscribed.size + churned;
+  // Churn 30 jours : clients payants au début de la fenêtre qui n'ont plus d'abonnement aujourd'hui.
+  const subscribed = new Set(history.filter((sub) => SUBSCRIBED_STATUSES.includes(sub.status)).map(subscriptionKey));
+  const payingAtStart = history.filter((sub) => sub.firstPaidAt != null && sub.firstPaidAt <= start
+    && (sub.endedAt == null || sub.endedAt > start));
+  const atStart = new Set(payingAtStart.map(subscriptionKey)).size;
+  const churned = new Set(payingAtStart
+    .filter((sub) => sub.status === 'canceled' && !subscribed.has(subscriptionKey(sub)))
+    .map(subscriptionKey)).size;
+  const last30d = computeBillingMovements(subscriptions, invoices, { ...exclusions, from: start, to: nowSeconds + 1 });
 
   return {
-    mrr: kept.filter((sub) => sub.status === 'active' || sub.status === 'past_due').reduce((sum, sub) => sum + sub.monthlyAmount, 0),
+    mrr: history.filter((sub) => sub.status === 'active' || sub.status === 'past_due').reduce((sum, sub) => sum + sub.monthlyAmount, 0),
     churned,
-    everPaid,
-    churnRate: everPaid > 0 ? Math.round((churned / everPaid) * 100) : 0,
-    new30d: kept.filter((sub) => sub.created >= since30).length,
-    cancelled30d: endedAfterPaying.filter((sub) => (sub.endedAt ?? 0) >= since30).length,
+    atStart,
+    churnRate: atStart > 0 ? Math.round((churned / atStart) * 100) : 0,
+    new30d: last30d.subscriptions,
+    cancelled30d: last30d.cancellations,
   };
 }
 
@@ -297,7 +344,7 @@ export function summarizeStripeBilling(invoices: AdminStripeInvoiceLike[], isInP
   };
 }
 
-// Un add-on compte dans l'ARR / le compteur "actif" s'il est actif ou en essai
+// Un add-on compte dans le compteur "actif" s'il est actif ou en essai
 // (active, past_due, trialing) ou résilié avec une période encore en cours.
 function isAddonPaying(addon: Partial<CoproAddon>, nowIso: string): boolean {
   const status = addon.status ?? null;
@@ -321,40 +368,4 @@ export function countActiveAddonCopros(
   }
 
   return coproIds.size;
-}
-
-export function buildEstimatedRevenueMetrics(
-  planBreakdown: Record<string, number>,
-  addons: Array<Partial<CoproAddon> | null | undefined>,
-  nowIso: string = new Date().toISOString(),
-) {
-  const baseMrr = Object.entries(planBreakdown).reduce((sum, [planId, count]) => sum + (ADMIN_MRR_PRICES[planId] ?? 0) * count, 0);
-  const baseArr = Object.entries(planBreakdown).reduce((sum, [planId, count]) => sum + (ADMIN_ARR_PRICES[planId] ?? 0) * count, 0);
-
-  const addonCounts: Record<string, number> = {};
-  const seenAddonKeys = new Set<string>();
-
-  for (const addon of addons) {
-    if (!addon?.addon_key || !addon.copropriete_id) continue;
-    if (!isAddonPaying(addon, nowIso)) continue;
-
-    const dedupeKey = `${addon.copropriete_id}:${addon.addon_key}`;
-    if (seenAddonKeys.has(dedupeKey)) continue;
-    seenAddonKeys.add(dedupeKey);
-
-    addonCounts[addon.addon_key] = (addonCounts[addon.addon_key] ?? 0) + 1;
-  }
-
-  const addonMrr = Object.entries(addonCounts).reduce((sum, [addonKey, count]) => sum + (ADMIN_ADDON_MRR_PRICES[addonKey] ?? 0) * count, 0);
-  const addonArr = Object.entries(addonCounts).reduce((sum, [addonKey, count]) => sum + (ADMIN_ADDON_ARR_PRICES[addonKey] ?? 0) * count, 0);
-
-  return {
-    baseMrr,
-    baseArr,
-    addonMrr,
-    addonArr,
-    totalMrr: baseMrr + addonMrr,
-    totalArr: baseArr + addonArr,
-    addonCounts,
-  };
 }
