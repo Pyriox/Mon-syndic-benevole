@@ -5,7 +5,9 @@ import { USER_STATUS_FILTERS } from '@/lib/admin-users';
 type Get = (key: string) => string | null | undefined;
 
 const COPRO_PLANS = ['essai', 'actif', 'inactif', 'resilie', 'passe_du'];
-const COPRO_SORTS = ['name', 'health', 'incidents', 'depenses', 'lots', 'members', 'renewal', 'created'];
+const COPRO_SORTS = ['name', 'incidents', 'depenses', 'lots', 'members', 'renewal', 'created'];
+/** Valeurs omises de l'URL : elles doivent être celles qu'applique `parseAdminCoprosFilters`. */
+export const COPRO_LIST_DEFAULTS = { sort: 'status', order: 'desc', page: '1', orphaned: '0', no_lots: '0', no_members: '0' } as const;
 
 export function parseAdminUsersFilters(get: Get) {
   const role = get('role');
@@ -31,8 +33,7 @@ export function parseAdminCoprosFilters(get: Get) {
     orphaned: get('orphaned') === '1',
     noLots: get('no_lots') === '1',
     noMembers: get('no_members') === '1',
-    risk: get('risk') === 'high',
-    sort: sort && COPRO_SORTS.includes(sort) ? sort : 'status',
+    sort: sort && COPRO_SORTS.includes(sort) ? sort : COPRO_LIST_DEFAULTS.sort,
     order: get('order') === 'asc' ? ('asc' as const) : ('desc' as const),
   };
 }

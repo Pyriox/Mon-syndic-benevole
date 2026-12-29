@@ -60,13 +60,12 @@ export type AdminCoproRow = {
   ag_count: number;
   depenses_total: number;
   open_incidents: number;
-  health: number;
 };
 
 export type AdminCoprosOverview = {
   total: number;
   rows: AdminCoproRow[];
-  summary: { orphaned: number; no_lots: number; no_members: number; critical: number };
+  summary: { orphaned: number; no_lots: number; no_members: number };
   stats: { total: number; actif: number; essai: number; inactif: number; resilie: number; passe_du: number; lots: number; members: number };
 };
 
@@ -114,7 +113,6 @@ export function fetchAdminCoprosOverview(
     orphaned?: boolean;
     noLots?: boolean;
     noMembers?: boolean;
-    risk?: boolean;
     sort?: string;
     order?: 'asc' | 'desc';
     limit?: number;
@@ -127,7 +125,6 @@ export function fetchAdminCoprosOverview(
     p_orphaned: params.orphaned ?? false,
     p_no_lots: params.noLots ?? false,
     p_no_members: params.noMembers ?? false,
-    p_risk: params.risk ?? false,
     p_sort: params.sort ?? 'created',
     p_order: params.order ?? 'desc',
     p_limit: params.limit ?? 20,

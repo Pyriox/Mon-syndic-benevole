@@ -20,6 +20,26 @@ import { formatAdminDate, formatAdminDateTime } from '@/lib/admin-format';
 import { buildAdminCoproFinancialView, getAdminBalanceSourceLabel } from '@/lib/admin-copro-finance';
 import { orphanDeletionDate } from '@/lib/orphan-retention';
 import { PlanBadge } from '../../AdminBadges';
+import { LABELS_STATUT_AG } from '@/lib/utils';
+import { emailStatusLabel, emailTemplateLabel } from '@/lib/admin-email-labels';
+import type { EmailDeliveryStatus } from '@/lib/email-delivery';
+
+const BALANCE_EVENTS_LIMIT = 150;
+const AG_LIMIT = 30;
+const EVENTS_LIMIT = 200;
+const EMAILS_LIMIT = 50;
+
+const APPEL_STATUS_LABELS: Record<string, string> = {
+  brouillon: 'Brouillon',
+  publie: 'Publié',
+  confirme: 'Confirmé',
+  annulee: 'Annulé',
+};
+
+/** Annonce la coupure quand la liste chargée ne contient pas tout. */
+function countLabel(shown: number, total: number | null) {
+  return total !== null && total > shown ? `${shown} plus récents sur ${total}` : String(shown);
+}
 
 export default async function AdminCoproDetail({
   params,
@@ -39,13 +59,13 @@ export default async function AdminCoproDetail({
   const [
     { data: copro, error: coproError },
     { data: coproprietaires, error: coproprietairesError },
-    { data: balanceEventsRows, error: balanceEventsError },
+    { data: balanceEventsRows, error: balanceEventsError, count: balanceEventsCount },
     { data: appelsEchus, error: appelsEchusError },
     { data: allAppels, error: allAppelsError },
-    { data: ags, error: agsError },
+    { data: ags, error: agsError, count: agsCount },
     { data: coproAddons, error: coproAddonsError },
-    { data: coproEventsRaw, error: coproEventsError },
-    { data: coproEmailDeliveries, error: coproEmailDeliveriesError },
+    { data: coproEventsRaw, error: coproEventsError, count: coproEventsCount },
+    { data: coproEmailDeliveries, error: coproEmailDeliveriesError, count: emailsCount },
   ] = await Promise.all([
     admin
       .from('coproprietes')
@@ -59,11 +79,11 @@ export default async function AdminCoproDetail({
       .order('nom', { ascending: true }),
     admin
       .from('coproprietaire_balance_events')
-      .select('id, coproprietaire_id, event_date, source_type, account_type, label, reason, amount, balance_after, created_at')
+      .select('id, coproprietaire_id, event_date, source_type, account_type, label, reason, amount, balance_after, created_at', { count: 'exact' })
       .eq('copropriete_id', id)
       .order('created_at', { ascending: false })
       .order('event_date', { ascending: false })
-      .limit(150),
+      .limit(BALANCE_EVENTS_LIMIT),
     admin
       .from('appels_de_fonds')
       .select('id, statut, date_echeance, lignes_appels_de_fonds(id, coproprietaire_id, montant_du, paye)')
@@ -77,10 +97,10 @@ export default async function AdminCoproDetail({
       .order('date_echeance', { ascending: false }),
     admin
       .from('assemblees_generales')
-      .select('id, statut, titre, date_ag, created_at')
+      .select('id, statut, titre, date_ag, created_at', { count: 'exact' })
       .eq('copropriete_id', id)
       .order('date_ag', { ascending: false })
-      .limit(30),
+      .limit(AG_LIMIT),
 
     admin
       .from('copro_addons')
@@ -89,10 +109,10 @@ export default async function AdminCoproDetail({
     (() => {
       let eventsQuery = admin
         .from('user_events')
-        .select('id, event_type, label, created_at, severity, metadata')
+        .select('id, event_type, label, created_at, severity, metadata', { count: 'exact' })
         .eq('copropriete_id', id)
         .order('created_at', { ascending: false })
-        .limit(200);
+        .limit(EVENTS_LIMIT);
       if (logLevel && logLevel !== 'all') {
         eventsQuery = eventsQuery.eq('severity', logLevel);
       }
@@ -100,10 +120,10 @@ export default async function AdminCoproDetail({
     })(),
     admin
       .from('email_deliveries')
-      .select('id, template_key, subject, status, recipient_email, legal_event_type, sent_at, created_at')
+      .select('id, template_key, subject, status, recipient_email, legal_event_type, sent_at, created_at', { count: 'exact' })
       .eq('copropriete_id', id)
       .order('created_at', { ascending: false })
-      .limit(50),
+      .limit(EMAILS_LIMIT),
   ]);
 
   if (!copro) {
@@ -198,8 +218,10 @@ export default async function AdminCoproDetail({
       balance_after: number;
       created_at: string;
     }>,
-    maxEvents: 120,
+    maxEvents: BALANCE_EVENTS_LIMIT,
   });
+  const eventsTotal = balanceEventsCount ?? financeView.totalEvents;
+  const eventsTruncated = eventsTotal > financeView.totalEvents;
 
   return (
     <div className="space-y-6 pb-16">
@@ -273,7 +295,7 @@ export default async function AdminCoproDetail({
         let echColor = 'text-gray-600';
         if (isTrial) {
           echLabel = expired ? 'Essai expiré' : `Fin essai${!endDate ? ' ~' : ''}`;
-          echColor = expired ? 'text-red-500' : urgent ? 'text-orange-500' : 'text-amber-600';
+          echColor = expired ? 'text-red-500' : urgent || cancelling ? 'text-orange-500' : 'text-amber-600';
         } else if (isActive && cancelling) {
           echLabel = 'Résiliation prévue';
           echColor = 'text-orange-500';
@@ -284,7 +306,7 @@ export default async function AdminCoproDetail({
           echLabel = 'Résilié le';
           echColor = 'text-red-400';
         } else if (c.plan === 'passe_du') {
-          echLabel = 'Impayé depuis';
+          echLabel = 'Fin de période (impayée)';
           echColor = 'text-red-500';
         }
 
@@ -318,10 +340,10 @@ export default async function AdminCoproDetail({
                 </div>
               )}
 
-              {cancelling && isActive && (
+              {cancelling && (isActive || isTrial) && (
                 <div className="flex items-center">
                   <span className="rounded-full border border-orange-200 bg-orange-50 px-2.5 py-1 text-xs font-semibold text-orange-700">
-                    Non-renouvellement activé
+                    {isTrial ? 'Annulation prévue à la fin de l’essai' : 'Non-renouvellement activé'}
                   </span>
                 </div>
               )}
@@ -366,7 +388,9 @@ export default async function AdminCoproDetail({
                 return (
                   <div>
                     <p className="text-[10px] font-semibold uppercase tracking-wide text-gray-400 mb-1">Option charges spéciales</p>
-                    {!chargesAddon || !active ? (
+                    {chargesAddon?.status === 'past_due' ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-semibold text-red-700">Paiement en échec</span>
+                    ) : !chargesAddon || !active ? (
                       <span className="text-xs text-gray-400">Non souscrite</span>
                     ) : stopping ? (
                       <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-700">Résiliation programmée</span>
@@ -393,7 +417,7 @@ export default async function AdminCoproDetail({
           <p className="text-[11px] mt-1">{fmtEur(financeView.totalDebiteur)} à régulariser</p>
         </div>
         <div className="rounded-xl border border-violet-200 bg-violet-50 px-4 py-3 text-violet-800">
-          <p className="text-lg font-bold">{financeView.totalEvents}</p>
+          <p className="text-lg font-bold">{eventsTotal}</p>
           <p className="text-xs font-semibold mt-0.5">Mouvements financiers</p>
           <p className="text-[11px] mt-1">{financeView.creditorCount} avance{financeView.creditorCount > 1 ? 's' : ''} · {fmtEur(financeView.totalCrediteur)}</p>
         </div>
@@ -405,7 +429,7 @@ export default async function AdminCoproDetail({
             <History size={16} className="text-violet-500" />
             <p className="text-sm font-semibold text-gray-900">Historique financier de la copropriété</p>
             <span className="rounded-full bg-violet-50 px-2 py-0.5 text-[11px] font-medium text-violet-700">
-              {financeView.totalEvents} mouvement{financeView.totalEvents > 1 ? 's' : ''}
+              {countLabel(financeView.totalEvents, eventsTotal)} mouvement{eventsTotal > 1 ? 's' : ''}
             </span>
           </div>
           <a href="#coproprietaires" className="text-xs font-medium text-indigo-600 hover:text-indigo-800">
@@ -431,7 +455,9 @@ export default async function AdminCoproDetail({
             <p className="text-xs text-emerald-700 mt-1">{financeView.creditorCount} copropriétaire{financeView.creditorCount > 1 ? 's' : ''} créditeur{financeView.creditorCount > 1 ? 's' : ''}</p>
           </div>
           <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-slate-700">
-            <p className="text-xs font-semibold uppercase tracking-wide">Répartition des écritures</p>
+            <p className="text-xs font-semibold uppercase tracking-wide">
+              Répartition des écritures{eventsTruncated ? ` (${financeView.totalEvents} plus récentes)` : ''}
+            </p>
             <div className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
               {(Object.entries(financeView.typeCounts) as Array<[string, number]>).length > 0 ? (
                 (Object.entries(financeView.typeCounts) as Array<[string, number]>).map(([type, count]) => (
@@ -458,8 +484,8 @@ export default async function AdminCoproDetail({
                   <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Date</th>
                   <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Copropriétaire</th>
                   <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Écriture</th>
-                  <th className="text-right px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Variation</th>
-                  <th className="text-right px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide hidden md:table-cell">Solde après</th>
+                  <th title="Montant positif : à régler" className="text-right px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Variation</th>
+                  <th title="Montant positif : à régler" className="text-right px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide hidden md:table-cell">Solde après (+ = à régler)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
@@ -554,7 +580,7 @@ export default async function AdminCoproDetail({
                       </td>
                       <td className="px-4 py-3 text-right">
                         <span className={`text-sm font-medium ${(cp.solde ?? 0) > 0 ? 'text-red-600' : (cp.solde ?? 0) < 0 ? 'text-emerald-700' : 'text-gray-700'}`}>
-                          {fmtEur(cp.solde)}
+                          {!cp.solde ? 'À jour' : cp.solde > 0 ? `À régler ${fmtEur(cp.solde)}` : `Avance ${fmtEur(-cp.solde)}`}
                         </span>
                       </td>
                       <td className="px-4 py-3 text-right">
@@ -596,7 +622,7 @@ export default async function AdminCoproDetail({
           <CalendarDays size={16} className="text-indigo-500" />
           <p className="text-sm font-semibold text-gray-900">Assemblées générales</p>
           <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
-            {(ags ?? []).length}
+            {countLabel((ags ?? []).length, agsCount)}
           </span>
         </div>
         {(ags ?? []).length === 0 ? (
@@ -611,7 +637,6 @@ export default async function AdminCoproDetail({
                   <th className="text-left px-4 py-2.5 text-xs font-semibold text-gray-500 uppercase tracking-wide">Titre</th>
                   <th className="text-left px-4 py-2.5 text-xs font-semibold text-gray-500 uppercase tracking-wide">Date AG</th>
                   <th className="text-left px-4 py-2.5 text-xs font-semibold text-gray-500 uppercase tracking-wide">Statut</th>
-                  <th className="text-left px-4 py-2.5 text-xs font-semibold text-gray-500 uppercase tracking-wide">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
@@ -624,13 +649,13 @@ export default async function AdminCoproDetail({
                       </td>
                       <td className="px-4 py-3 text-xs text-gray-600">{a.date_ag ? formatAdminDateTime(a.date_ag) : '—'}</td>
                       <td className="px-4 py-3">
-                        <span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold capitalize ${
+                        <span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                           a.statut === 'terminee' ? 'bg-emerald-50 text-emerald-700' :
                           a.statut === 'en_cours' ? 'bg-blue-50 text-blue-700' :
                           a.statut === 'planifiee' ? 'bg-amber-50 text-amber-700' :
                           a.statut === 'annulee' ? 'bg-red-50 text-red-700' :
                           'bg-gray-100 text-gray-600'
-                        }`}>{a.statut}</span>
+                        }`}>{LABELS_STATUT_AG[a.statut] ?? a.statut}</span>
                       </td>
                     </tr>
                   );
@@ -662,6 +687,7 @@ export default async function AdminCoproDetail({
                   <th className="text-left px-4 py-2.5 text-xs font-semibold text-gray-500 uppercase tracking-wide">Titre</th>
                   <th className="text-left px-4 py-2.5 text-xs font-semibold text-gray-500 uppercase tracking-wide">Échéance</th>
                   <th className="text-left px-4 py-2.5 text-xs font-semibold text-gray-500 uppercase tracking-wide">Statut</th>
+                  <th className="text-left px-4 py-2.5 text-xs font-semibold text-gray-500 uppercase tracking-wide">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
@@ -672,13 +698,13 @@ export default async function AdminCoproDetail({
                       <td className="px-4 py-3 font-medium text-gray-800">{a.titre ?? '—'}</td>
                       <td className="px-4 py-3 text-xs text-gray-600">{a.date_echeance ? formatAdminDateTime(a.date_echeance) : '—'}</td>
                       <td className="px-4 py-3">
-                        <span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold capitalize ${
+                        <span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                           a.statut === 'confirme' ? 'bg-emerald-50 text-emerald-700' :
                           a.statut === 'publie' ? 'bg-blue-50 text-blue-700' :
                           a.statut === 'brouillon' ? 'bg-gray-100 text-gray-600' :
                           a.statut === 'annulee' ? 'bg-red-50 text-red-700' :
                           'bg-gray-100 text-gray-600'
-                        }`}>{a.statut}</span>
+                        }`}>{APPEL_STATUS_LABELS[a.statut] ?? a.statut}</span>
                       </td>
                       <td className="px-4 py-3"><AdminAppelActions appel={a} /></td>
                     </tr>
@@ -703,7 +729,7 @@ export default async function AdminCoproDetail({
         <section id="emails" className="space-y-3">
           <div className="flex items-center gap-2">
             <Send size={16} className="text-gray-400" />
-            <p className="text-sm font-semibold text-gray-900">Emails envoyés ({(coproEmailDeliveries ?? []).length})</p>
+            <p className="text-sm font-semibold text-gray-900">Emails envoyés ({countLabel((coproEmailDeliveries ?? []).length, emailsCount)})</p>
           </div>
           <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
             <div className="divide-y divide-gray-100">
@@ -713,10 +739,10 @@ export default async function AdminCoproDetail({
                 return (
                   <div key={delivery.id} className="px-4 py-2.5 flex items-center justify-between gap-3">
                     <div className="min-w-0 flex-1">
-                      <p className="text-xs font-medium text-gray-800 truncate">{delivery.subject ?? delivery.template_key}</p>
+                      <p className="text-xs font-medium text-gray-800 truncate">{delivery.subject ?? emailTemplateLabel(delivery.template_key)}</p>
                       <p className="text-xs text-gray-400">{delivery.recipient_email} · {formatAdminDateTime(delivery.sent_at ?? delivery.created_at)}</p>
                     </div>
-                    <span className={`text-xs font-medium px-2 py-0.5 rounded-full border shrink-0 ${statusColor}`}>{delivery.status}</span>
+                    <span className={`text-xs font-medium px-2 py-0.5 rounded-full border shrink-0 ${statusColor}`}>{emailStatusLabel(delivery.status as EmailDeliveryStatus)}</span>
                   </div>
                 );
               })}
@@ -733,7 +759,7 @@ export default async function AdminCoproDetail({
               <Clock size={14} className="text-gray-500" />
               <p className="text-sm font-semibold text-gray-800">
                 Journal d&apos;activité
-                <span className="ml-2 text-xs font-normal text-gray-500">({coproEvents.length} événement{coproEvents.length !== 1 ? 's' : ''})</span>
+                <span className="ml-2 text-xs font-normal text-gray-500">({countLabel(coproEvents.length, coproEventsCount)} événement{coproEvents.length !== 1 ? 's' : ''})</span>
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -747,7 +773,7 @@ export default async function AdminCoproDetail({
                       : 'border-gray-200 bg-white text-gray-600 hover:border-gray-400'
                   }`}
                 >
-                  {level === 'all' ? 'Tous niveaux' : level === 'info' ? 'Info' : level === 'warning' ? 'Warnings' : 'Erreurs'}
+                  {level === 'all' ? 'Tous niveaux' : level === 'info' ? 'Info' : level === 'warning' ? 'Avertissements' : 'Erreurs'}
                 </Link>
               ))}
             </div>

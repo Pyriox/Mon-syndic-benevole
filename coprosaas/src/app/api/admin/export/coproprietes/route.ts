@@ -33,7 +33,6 @@ export async function GET(request: NextRequest) {
     copro.ag_count,
     copro.depenses_total,
     copro.open_incidents,
-    copro.health,
     csvDate(copro.created_at),
   ]);
   if (truncated) lines.push([`Export tronqué aux ${EXPORT_MAX_ROWS} premières lignes`]);
@@ -46,7 +45,7 @@ export async function GET(request: NextRequest) {
   });
 
   return csvResponse('coproprietes', toCsv(
-    ['Nom', 'Code postal', 'Ville', 'Syndic', 'E-mail syndic', 'Plan', 'Formule', 'Échéance', 'Lots', 'Copropriétaires', 'AG', 'Dépenses (€)', 'Incidents ouverts', 'Santé', 'Créée le'],
+    ['Nom', 'Code postal', 'Ville', 'Syndic', 'E-mail syndic', 'Plan', 'Formule', 'Échéance', 'Lots', 'Copropriétaires', 'AG', 'Dépenses (€)', 'Incidents ouverts', 'Créée le'],
     lines,
   ));
 }
