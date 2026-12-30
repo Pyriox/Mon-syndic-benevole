@@ -14,11 +14,22 @@ vi.mock('@/lib/supabase/client', () => ({
   createClient: () => ({}),
 }));
 
+vi.mock('@/lib/supabase/lazy-client', () => ({
+  createClient: () => ({
+    from: () => ({
+      select: () => ({
+        eq: () => ({
+          order: async () => ({ data: [{ id: 'm-1', author: 'admin', content: 'Voici la réponse du support.', created_at: '2026-12-02T10:00:00Z' }] }),
+        }),
+      }),
+    }),
+  }),
+}));
+
 function buildInitial(overrides: Partial<AideInitialData> = {}): AideInitialData {
   return {
     name: 'Jean-Pierre Vernaet',
     email: 'jean@example.com',
-    userId: 'user-1',
     userRole: 'syndic',
     selectedCoproId: 'copro-1',
     selectedCoproName: 'Résidence des Lilas',
@@ -67,6 +78,23 @@ describe('AideClient', () => {
     expect(screen.getByRole('link', { name: /^Lots$/i })).not.toBeNull();
     expect(screen.getByText(/Où régler les tantièmes et les clés de répartition spéciales/i)).not.toBeNull();
     expect(screen.queryByText(/l&apos;application/i)).toBeNull();
+  });
+
+  it('ouvre la conversation visée par le lien, et propose de rouvrir un ticket résolu en répondant', async () => {
+    const { default: AideClient } = await import('./AideClient');
+
+    render(
+      <AideClient
+        requestedTicketId="ticket-1"
+        initial={buildInitial({
+          tickets: [{ id: 'ticket-1', subject: 'Facture introuvable', status: 'resolu', created_at: '2026-12-01T10:00:00Z', updated_at: '2026-12-02T10:00:00Z' }],
+        })}
+      />
+    );
+
+    expect(await screen.findByText('Voici la réponse du support.')).not.toBeNull();
+    expect(screen.getByText(/il sera rouvert/i)).not.toBeNull();
+    expect(screen.getByPlaceholderText('Ajouter un message…')).not.toBeNull();
   });
 
   it('affiche immédiatement les tickets fournis par le serveur', async () => {

@@ -8,6 +8,7 @@ import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
 import { redirectToDashboard } from '@/lib/auth-redirect';
+import { isUuid } from '@/lib/api-body';
 import Button from '@/components/ui/Button';
 import Input from '@/components/ui/Input';
 import SiteLogo from '@/components/ui/SiteLogo';
@@ -159,7 +160,10 @@ function LoginForm() {
       label: 'Connexion réussie',
     }).catch(() => undefined);
     setRedirecting(true);
-    redirectToDashboard();
+    // Lien d'un e-mail de support ouvert sans session : le proxy conserve `?ticket=` jusqu'ici.
+    const ticketId = searchParams.get('ticket');
+    if (isUuid(ticketId)) redirectToDashboard(`/aide?ticket=${ticketId}`);
+    else redirectToDashboard();
   };
 
   const handleResendConfirmation = async () => {

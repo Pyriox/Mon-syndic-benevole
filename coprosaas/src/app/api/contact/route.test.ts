@@ -43,100 +43,93 @@ describe('POST /api/contact', () => {
     });
   });
 
-  it('cree quand meme un ticket support meme si l’email Resend echoue', async () => {
-    const insertTicketSingle = vi.fn().mockResolvedValue({ data: { id: 'ticket_1' } });
-    const insertTicketSelect = vi.fn().mockReturnValue({ single: insertTicketSingle });
-    const insertTicket = vi.fn().mockReturnValue({ select: insertTicketSelect });
+  const COPRO_ID = '123e4567-e89b-12d3-a456-426614174000';
+  const OTHER_COPRO_ID = '223e4567-e89b-12d3-a456-426614174000';
+
+  function signIn(id = 'user-1') {
+    createClientMock.mockResolvedValue({
+      auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id, email: 'Alice@Example.com' } } }) },
+    });
+  }
+
+  function mockDatabase({ syndicOf = [] as string[], memberOf = [] as string[] } = {}) {
+    const insertTicket = vi.fn().mockReturnValue({
+      select: vi.fn().mockReturnValue({ single: vi.fn().mockResolvedValue({ data: { id: 'ticket_1' } }) }),
+    });
     const insertMessage = vi.fn().mockResolvedValue({ error: null });
-    const insertEvent = vi.fn().mockResolvedValue({ error: null });
+    const rows = (data: unknown[]) => ({ select: () => ({ eq: vi.fn().mockResolvedValue({ data }) }) });
 
     createAdminClientMock.mockReturnValue({
       from: vi.fn().mockImplementation((table: string) => {
-        if (table === 'support_tickets') {
-          return { insert: insertTicket };
-        }
-        if (table === 'support_messages') {
-          return { insert: insertMessage };
-        }
-        if (table === 'user_events') {
-          return { insert: insertEvent };
-        }
-        return {};
+        if (table === 'coproprietes') return rows(syndicOf.map((id) => ({ id })));
+        if (table === 'coproprietaires') return rows(memberOf.map((copropriete_id) => ({ copropriete_id })));
+        if (table === 'support_tickets') return { insert: insertTicket };
+        if (table === 'support_messages') return { insert: insertMessage };
+        return { insert: vi.fn().mockResolvedValue({ error: null }) };
       }),
     });
+    return { insertTicket, insertMessage };
+  }
 
+  async function send(body: Record<string, unknown>) {
     const { POST } = await import('./route');
-    const res = await POST(
+    return POST(
       new Request('http://localhost/api/contact', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: 'Alice Martin',
-          email: 'alice@example.com',
-          subject: 'Besoin d’aide',
-          message: 'Je ne retrouve pas mes documents.',
-          userId: 'user_1',
-        }),
+        body: JSON.stringify({ name: 'Alice Martin', subject: 'Besoin d’aide', message: 'Je ne retrouve pas mes documents.', ...body }),
       }) as unknown as NextRequest,
     );
+  }
 
+  it('refuse un visiteur non connecté sans rien envoyer', async () => {
+    const res = await send({ email: 'tiers@example.com' });
+
+    expect(res.status).toBe(401);
+    expect(resendSendMock).not.toHaveBeenCalled();
+    expect(createAdminClientMock).not.toHaveBeenCalled();
+  });
+
+  it('cree le ticket avec l’adresse du compte et son contexte, meme si l’email Resend echoue', async () => {
+    signIn();
+    const { insertTicket, insertMessage } = mockDatabase({ syndicOf: [COPRO_ID] });
+
+    const res = await send({ email: 'tiers@example.com', coproprieteId: COPRO_ID, supportTopic: 'Question technique' });
     const json = await res.json();
 
     expect(res.status).toBe(200);
     expect(json.ticketId).toBe('ticket_1');
-    expect(insertTicket).toHaveBeenCalled();
+    expect(insertTicket).toHaveBeenCalledWith(expect.objectContaining({
+      user_id: 'user-1',
+      user_email: 'alice@example.com',
+      requester_role: 'syndic',
+      topic: 'Question technique',
+      copropriete_id: COPRO_ID,
+    }));
     expect(insertMessage).toHaveBeenCalled();
   });
 
+  it('ne traite pas comme copropriétaire un syndic de plusieurs copropriétés', async () => {
+    signIn();
+    const { insertTicket } = mockDatabase({ syndicOf: [COPRO_ID, OTHER_COPRO_ID], memberOf: [COPRO_ID] });
+
+    const res = await send({ supportRole: 'syndic', supportTopic: 'Question juridique' });
+
+    expect(res.status).toBe(200);
+    expect(insertTicket).toHaveBeenCalledWith(expect.objectContaining({ requester_role: 'syndic', copropriete_id: null }));
+  });
+
   it('refuse un ticket coproprietaire hors support technique', async () => {
-    createClientMock.mockResolvedValue({
-      auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: 'user-copro' } } }) },
+    signIn('user-copro');
+    const { insertTicket } = mockDatabase({ memberOf: [COPRO_ID] });
+
+    const res = await send({
+      subject: 'Question sur mon solde',
+      message: 'Pourquoi mon appel de fonds est-il aussi élevé ?',
+      coproprieteId: COPRO_ID,
+      supportRole: 'copropriétaire',
+      supportTopic: 'Question sur mon solde',
     });
-
-    const insertTicket = vi.fn();
-    const adminFrom = vi.fn().mockImplementation((table: string) => {
-      if (table === 'coproprietes') {
-        return {
-          select: vi.fn().mockReturnValue({
-            eq: vi.fn().mockReturnValue({
-              maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
-            }),
-          }),
-        };
-      }
-      if (table === 'coproprietaires') {
-        return {
-          select: vi.fn().mockReturnValue({
-            eq: vi.fn().mockReturnValue({
-              maybeSingle: vi.fn().mockResolvedValue({ data: { id: 'cp-1' }, error: null }),
-            }),
-          }),
-        };
-      }
-      if (table === 'support_tickets') {
-        return { insert: insertTicket };
-      }
-      return { insert: vi.fn() };
-    });
-
-    createAdminClientMock.mockReturnValue({ from: adminFrom });
-
-    const { POST } = await import('./route');
-    const res = await POST(
-      new Request('http://localhost/api/contact', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: 'Alice Martin',
-          email: 'alice@example.com',
-          subject: 'Question sur mon solde',
-          message: 'Pourquoi mon appel de fonds est-il aussi élevé ?',
-          supportRole: 'copropriétaire',
-          supportTopic: 'Question sur mon solde',
-        }),
-      }) as unknown as NextRequest,
-    );
-
     const json = await res.json();
 
     expect(res.status).toBe(422);

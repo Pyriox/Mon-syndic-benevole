@@ -4,9 +4,11 @@
 // ============================================================
 import { createClient } from '@/lib/supabase/server';
 import { requireCoproAccess } from '@/lib/supabase/require-copro-access';
+import { isUuid } from '@/lib/api-body';
 import AideClient, { type AideInitialData } from './AideClient';
 
-export default async function AidePage() {
+export default async function AidePage({ searchParams }: { searchParams: Promise<{ ticket?: string }> }) {
+  const { ticket } = await searchParams;
   const supabase = await createClient();
   const { user, role, selectedCoproId, copro } = await requireCoproAccess();
 
@@ -26,7 +28,6 @@ export default async function AidePage() {
   const initial: AideInitialData = {
     name: profile?.full_name ?? '',
     email: user.email ?? '',
-    userId: user.id,
     userRole: role,
     selectedCoproId,
     selectedCoproName: copro?.nom ?? '',
@@ -34,5 +35,5 @@ export default async function AidePage() {
     unreadTicketIds: (unreadMessages ?? []).map((m) => m.ticket_id as string),
   };
 
-  return <AideClient initial={initial} />;
+  return <AideClient initial={initial} requestedTicketId={isUuid(ticket) ? ticket : null} />;
 }

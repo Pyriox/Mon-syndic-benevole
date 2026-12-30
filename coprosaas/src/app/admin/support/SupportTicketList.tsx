@@ -10,7 +10,7 @@ import {
 } from '@/lib/admin-support-types';
 import { formatDateFR, ReadStateBadge, StatusBadge } from './support-ui';
 
-const STATUS_FILTERS = [['all', 'Tous'], ['ouvert', 'Ouverts'], ['en_cours', 'En cours'], ['resolu', 'Résolus']] as const;
+const STATUS_FILTERS = [['all', 'Tous'], ['pending', 'En attente'], ['ouvert', 'Ouverts'], ['en_cours', 'En cours'], ['resolu', 'Résolus']] as const;
 const ASSIGNEE_FILTERS: ReadonlyArray<readonly [SupportAssigneeFilter, string]> = [['all', 'Tout le monde'], ['me', 'Les miens'], ['none', 'Non assignés']];
 
 export default function SupportTicketList({
@@ -99,7 +99,7 @@ export default function SupportTicketList({
             >
               <div className="flex items-start justify-between gap-1 mb-1">
                 <span className="text-xs font-semibold text-gray-900 truncate flex-1">{ticket.user_name}</span>
-                <span className="shrink-0 text-[10px] text-gray-500">{formatDateFR(ticket.updated_at)}</span>
+                <span className="shrink-0 text-[10px] text-gray-500" title="Dernier message">{formatDateFR(ticket.last_message_at ?? ticket.created_at)}</span>
               </div>
               <p className="text-[11px] text-gray-500 truncate mb-1">{ticket.user_email}</p>
               <p className="text-xs text-gray-600 truncate mb-1.5">{ticket.subject}</p>

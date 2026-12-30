@@ -10,6 +10,7 @@ const ticket = {
   created_at: '2026-12-01T10:00:00Z', updated_at: '2026-12-01T10:00:00Z',
   last_message_author: 'client' as const, last_message_at: '2026-12-01T10:00:00Z',
   read_state: 'waiting_support' as const, has_unread_admin_messages: false, assigned_admin_id: null,
+  user_id: null, requester_role: null, topic: null, copropriete_id: null, copropriete_nom: null,
 };
 
 const posts = () => vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'POST');

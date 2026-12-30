@@ -3,6 +3,7 @@
 // Envoyé automatiquement lorsqu'un admin répond à un ticket
 // ============================================================
 
+import { SUPPORT_AUTOCLOSE_DAYS } from '@/lib/admin-support-types';
 import { wrapEmail, ctaButton, h, COLOR } from './base';
 
 export interface SupportReplyEmailParams {
@@ -41,6 +42,9 @@ ${ctaButton('Consulter ma demande →', ticketUrl, COLOR.blue)}
     <td style="padding-top:16px">
       <p style="margin:0;font-size:13px;color:${COLOR.muted};line-height:1.6">
         Vous pouvez répondre directement depuis votre espace d'aide en cliquant sur le bouton ci-dessus.
+      </p>
+      <p style="margin:8px 0 0;font-size:13px;color:${COLOR.muted};line-height:1.6">
+        Sans réponse de votre part sous ${SUPPORT_AUTOCLOSE_DAYS}&nbsp;jours, la demande sera close automatiquement. Vous pourrez la rouvrir en y répondant.
       </p>
       <p style="margin:8px 0 0;font-size:12px;color:${COLOR.muted}">
         Si le bouton ne fonctionne pas, copiez ce lien dans votre navigateur&nbsp;:<br/>

@@ -172,7 +172,7 @@ export default async function DashboardLayout({ children }: DashboardLayoutProps
         type: 'support',
         label: subject,
         sublabel: `${count} nouveau${count > 1 ? 'x' : ''} message${count > 1 ? 's' : ''} du support`,
-        href: '/aide',
+        href: `/aide?ticket=${ticketId}`,
         severity: 'info' as const,
         isRead: false,
         source: 'support' as const,

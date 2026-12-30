@@ -5,6 +5,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import { trackResendSendResult } from '@/lib/email-delivery';
 import { wrapEmail, infoTable, infoRow, COLOR } from '@/lib/emails/base';
+import { asTrimmedString, isUuid, readJsonObject } from '@/lib/api-body';
 
 const resend = new Resend(process.env.RESEND_API_KEY);
 const FROM = `Mon Syndic Bénévole <${process.env.EMAIL_FROM ?? 'contact@mon-syndic-benevole.fr'}>`;
@@ -30,32 +31,27 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ message: 'Trop de tentatives. Réessayez dans une minute.' }, { status: 429 });
   }
 
-  let body: {
-    name?: string;
-    email?: string;
-    subject?: string;
-    message?: string;
-    userId?: string;
-    supportRole?: string;
-    supportTopic?: string;
-  };
-  try {
-    body = await req.json();
-  } catch {
+  // Réservé aux comptes connectés : la réponse part à l'adresse du compte, jamais à une adresse saisie.
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user?.email) {
+    return NextResponse.json({ message: 'Votre session a expiré. Reconnectez-vous pour contacter le support.' }, { status: 401 });
+  }
+  const email = user.email.trim().toLowerCase();
+
+  const body = await readJsonObject(req);
+  if (!body) {
     return NextResponse.json({ message: 'Invalid JSON' }, { status: 400 });
   }
 
-  const { name, email, subject, message, userId, supportRole, supportTopic } = body;
+  const name = asTrimmedString(body.name);
+  const subject = asTrimmedString(body.subject);
+  const message = asTrimmedString(body.message);
+  const supportTopic = asTrimmedString(body.supportTopic);
 
   // Validation des champs obligatoires
-  if (!name?.trim() || !email?.trim() || !subject?.trim() || !message?.trim()) {
+  if (!name || !subject || !message) {
     return NextResponse.json({ message: 'Champs manquants' }, { status: 422 });
-  }
-
-  // Validation basique de l'email (évite l'injection d'en-têtes)
-  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  if (!emailRegex.test(email)) {
-    return NextResponse.json({ message: 'Email invalide' }, { status: 422 });
   }
 
   // Limitation de longueur pour éviter les abus
@@ -63,45 +59,33 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ message: 'Contenu trop long' }, { status: 422 });
   }
 
-  const normalizedSupportRole = normalizeSupportRole(supportRole);
+  const normalizedSupportRole = normalizeSupportRole(asTrimmedString(body.supportRole));
   const normalizedSupportTopic = normalizeSupportTopic(supportTopic);
-
-  let authenticatedUserId: string | null = null;
-  try {
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
-    authenticatedUserId = user?.id ?? null;
-  } catch {
-    authenticatedUserId = null;
-  }
+  const requestedCoproId = isUuid(body.coproprieteId) ? body.coproprieteId : null;
 
   let effectiveSupportRole = normalizedSupportRole;
-  if (authenticatedUserId) {
-    try {
-      const admin = createAdminClient();
-      const [{ data: syndicAccess }, { data: coproAccess }] = await Promise.all([
-        admin.from('coproprietes').select('id').eq('syndic_id', authenticatedUserId).maybeSingle(),
-        admin.from('coproprietaires').select('id').eq('user_id', authenticatedUserId).maybeSingle(),
-      ]);
+  let coproprieteId: string | null = null;
+  try {
+    const admin = createAdminClient();
+    const [{ data: syndicRows }, { data: memberRows }] = await Promise.all([
+      admin.from('coproprietes').select('id').eq('syndic_id', user.id),
+      admin.from('coproprietaires').select('copropriete_id').eq('user_id', user.id),
+    ]);
+    const syndicOf = new Set((syndicRows ?? []).map((row) => row.id as string));
+    const memberOf = new Set((memberRows ?? []).map((row) => row.copropriete_id as string));
 
-      const hasSyndicAccess = Boolean(syndicAccess);
-      const hasCoproAccess = Boolean(coproAccess);
-
-      if (normalizedSupportRole === 'coproprietaire' && hasCoproAccess) {
-        effectiveSupportRole = 'coproprietaire';
-      } else if (normalizedSupportRole === 'syndic' && hasSyndicAccess) {
-        effectiveSupportRole = 'syndic';
-      } else if (!hasSyndicAccess && hasCoproAccess) {
-        effectiveSupportRole = 'coproprietaire';
-      } else if (hasSyndicAccess) {
-        effectiveSupportRole = 'syndic';
-      }
-    } catch (roleErr) {
-      console.warn('[contact] role detection error:', roleErr);
+    if (requestedCoproId && (syndicOf.has(requestedCoproId) || memberOf.has(requestedCoproId))) {
+      // Le rôle est celui tenu dans la copropriété affichée au moment de la demande.
+      coproprieteId = requestedCoproId;
+      effectiveSupportRole = syndicOf.has(requestedCoproId) ? 'syndic' : 'coproprietaire';
+    } else if (syndicOf.size > 0) {
+      effectiveSupportRole = normalizedSupportRole === 'coproprietaire' && memberOf.size > 0 ? 'coproprietaire' : 'syndic';
+    } else if (memberOf.size > 0) {
+      effectiveSupportRole = 'coproprietaire';
     }
+  } catch (roleErr) {
+    console.warn('[contact] role detection error:', roleErr);
   }
-
-  const resolvedUserId = authenticatedUserId;
 
   if (effectiveSupportRole === 'coproprietaire' && !COPRO_TECHNICAL_TOPICS.has(normalizedSupportTopic)) {
     return NextResponse.json({
@@ -148,11 +132,11 @@ ${infoTable(
       recipientEmail: SUPPORT_EMAIL,
       subject: subjectLine,
       legalEventType: 'contact_notification',
-      legalReference: email.trim().toLowerCase(),
+      legalReference: email,
       payload: {
-        fromEmail: email.trim().toLowerCase(),
-        fromName: name.trim(),
-        userId: resolvedUserId,
+        fromEmail: email,
+        fromName: name,
+        userId: user.id,
       },
     });
 
@@ -173,28 +157,32 @@ ${infoTable(
     const { data: ticket } = await admin
       .from('support_tickets')
       .insert({
-        user_id:    resolvedUserId,
-        user_email: email.trim().toLowerCase(),
-        user_name:  name.trim(),
-        subject:    subject.trim(),
+        user_id:    user.id,
+        user_email: email,
+        user_name:  name,
+        subject,
         status:     'ouvert',
+        requester_role: effectiveSupportRole,
+        topic:      supportTopic.slice(0, 120) || null,
+        copropriete_id: coproprieteId,
       })
       .select('id')
       .single();
 
     if (ticket?.id) {
       ticketId = ticket.id;
-      await admin.from('support_messages').insert({
+      const { error: messageError } = await admin.from('support_messages').insert({
         ticket_id:   ticket.id,
         author:      'client',
-        content:     message.trim(),
+        content:     message,
         client_read: true,
       });
+      if (messageError) console.error('[contact] message insert error:', messageError);
       await Promise.resolve(
         admin.from('user_events').insert({
-          user_email: email.trim().toLowerCase(),
+          user_email: email,
           event_type: 'ticket_created',
-          label:      `Ticket ouvert — ${subject.trim()}`,
+          label:      `Ticket ouvert — ${subject}`,
         }),
       ).catch((e: Error) => console.warn('[contact] logUserEvent error:', e?.message));
     }

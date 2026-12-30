@@ -67,6 +67,14 @@ export default function AdminSupportShell({ initialView, initialParams, admins }
     }, SEARCH_DEBOUNCE_MS);
   };
 
+  const selectTicket = (id: string) => {
+    setSelectedId(id);
+    // L'adresse suit le ticket affiché : elle peut être copiée ou rechargée.
+    const url = new URL(window.location.href);
+    url.searchParams.set('ticket', id);
+    window.history.replaceState(null, '', url);
+  };
+
   const selectedTicket = view.tickets.find((ticket) => ticket.id === selectedId)
     ?? (view.selected?.id === selectedId ? view.selected : null);
 
@@ -100,16 +108,16 @@ export default function AdminSupportShell({ initialView, initialParams, admins }
 
       {listError && (
         <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-          Impossible de charger les tickets. Vérifiez que la migration 20261228_admin_support est appliquée, puis actualisez.
+          Impossible de charger les tickets. Vérifiez que les migrations du support sont appliquées, puis actualisez.
         </div>
       )}
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         {[
+          { label: 'En attente de réponse', value: view.counts.pending, tone: view.counts.pending > 0 ? 'bg-red-50 text-red-700 border-red-200' : 'bg-slate-50 text-slate-700 border-slate-200' },
           { label: 'Tickets ouverts', value: view.counts.ouvert, tone: 'bg-blue-50 text-blue-700 border-blue-200' },
           { label: 'En cours', value: view.counts.en_cours, tone: 'bg-amber-50 text-amber-700 border-amber-200' },
           { label: 'Résolus', value: view.counts.resolu, tone: 'bg-green-50 text-green-700 border-green-200' },
-          { label: 'Résultats filtrés', value: view.total, tone: 'bg-slate-50 text-slate-700 border-slate-200' },
         ].map((item) => (
           <div key={item.label} className={`rounded-xl border px-4 py-3 ${item.tone}`}>
             <p className="text-lg font-bold">{item.value}</p>
@@ -127,7 +135,7 @@ export default function AdminSupportShell({ initialView, initialParams, admins }
           admins={admins}
           onSearch={handleSearch}
           onFilter={(next) => setFilters((current) => ({ ...current, ...next }))}
-          onSelect={setSelectedId}
+          onSelect={selectTicket}
         />
 
         <div className="flex-1 min-w-0 flex flex-col bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden" style={{ minHeight: '70vh' }}>

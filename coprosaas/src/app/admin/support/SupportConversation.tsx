@@ -127,6 +127,10 @@ export default function SupportConversation({
   };
 
   const resolved = ticket.status === 'resolu';
+  const roleLabel = ticket.requester_role === 'syndic' ? 'Syndic' : ticket.requester_role === 'coproprietaire' ? 'Copropriétaire' : null;
+  const userHref = ticket.user_id
+    ? `/admin/utilisateurs/${ticket.user_id}?from=${encodeURIComponent(`/admin/support?ticket=${ticket.id}`)}`
+    : `/admin/utilisateurs?q=${encodeURIComponent(ticket.user_email)}`;
   const activeMode: ComposerMode = resolved ? 'note' : mode;
   const draft = activeMode === 'note' ? noteDraft : replyDraft;
   const setDraft = activeMode === 'note' ? setNoteDraft : setReplyDraft;
@@ -175,9 +179,22 @@ export default function SupportConversation({
             {' · '}{ticket.user_email}
             {' · '}créé le {formatDateFull(ticket.created_at)}
           </p>
+          {(roleLabel || ticket.topic || ticket.copropriete_id) && (
+            <p className="text-xs text-gray-500 mt-0.5">
+              {[roleLabel, ticket.topic].filter(Boolean).join(' · ')}
+              {ticket.copropriete_id && (
+                <>
+                  {roleLabel || ticket.topic ? ' · ' : ''}
+                  <Link href={`/admin/coproprietes/${ticket.copropriete_id}`} className="text-blue-700 hover:underline">
+                    {ticket.copropriete_nom ?? 'Copropriété'}
+                  </Link>
+                </>
+              )}
+            </p>
+          )}
           <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
             <ReadStateBadge readState={ticket.read_state} />
-            <Link href={`/admin/utilisateurs?q=${encodeURIComponent(ticket.user_email)}`} className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2 py-1 font-medium text-indigo-700 hover:border-indigo-300">
+            <Link href={userHref} className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2 py-1 font-medium text-indigo-700 hover:border-indigo-300">
               <User size={11} /> Voir l’utilisateur
             </Link>
             <Link href={`/admin/emails?q=${encodeURIComponent(ticket.user_email)}`} className="inline-flex items-center gap-1 rounded-full border border-gray-200 bg-white px-2 py-1 font-medium text-gray-700 hover:border-gray-300">

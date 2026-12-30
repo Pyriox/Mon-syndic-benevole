@@ -3,6 +3,8 @@
 export const SUPPORT_PAGE_SIZE = 12;
 export const SUPPORT_MESSAGES_PAGE_SIZE = 50;
 export const SUPPORT_NOTE_MAX_LENGTH = 5000;
+/** Délai sans réponse du client après lequel le cron clôt un ticket ; annoncé au client. */
+export const SUPPORT_AUTOCLOSE_DAYS = 7;
 
 export type SupportTicketStatus = 'ouvert' | 'en_cours' | 'resolu';
 export type SupportTicketReadState = 'waiting_support' | 'client_unread' | 'client_read' | 'no_messages';
@@ -21,6 +23,11 @@ export type AdminSupportTicket = {
   read_state: SupportTicketReadState;
   has_unread_admin_messages: boolean;
   assigned_admin_id: string | null;
+  user_id: string | null;
+  requester_role: 'syndic' | 'coproprietaire' | null;
+  topic: string | null;
+  copropriete_id: string | null;
+  copropriete_nom: string | null;
 };
 
 export type SupportMessage = {
@@ -42,10 +49,11 @@ export type SupportNote = {
 
 export type SupportAdmin = { id: string; email: string };
 
-export type SupportCounts = { total: number; ouvert: number; en_cours: number; resolu: number };
+/** `pending` : tickets non résolus qui attendent une réponse de l'admin (même règle que la pastille du menu). */
+export type SupportCounts = { total: number; pending: number; ouvert: number; en_cours: number; resolu: number };
 
 export type SupportListParams = {
-  status: 'all' | SupportTicketStatus;
+  status: 'all' | 'pending' | SupportTicketStatus;
   q: string;
   assignee: SupportAssigneeFilter;
   page: number;

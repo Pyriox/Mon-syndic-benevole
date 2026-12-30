@@ -3,6 +3,7 @@
 import { useState, useEffect, useMemo, useRef, useCallback, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/lazy-client';
+import { SUPPORT_AUTOCLOSE_DAYS } from '@/lib/admin-support-types';
 import Card from '@/components/ui/Card';
 import Button from '@/components/ui/Button';
 import Input from '@/components/ui/Input';
@@ -250,7 +251,6 @@ function FaqItem({ question, answer, category, links, slug, defaultOpen = false 
 export interface AideInitialData {
   name: string;
   email: string;
-  userId: string;
   userRole: 'syndic' | 'copropriétaire' | null;
   selectedCoproId: string | null;
   selectedCoproName: string;
@@ -258,17 +258,17 @@ export interface AideInitialData {
   unreadTicketIds: string[];
 }
 
-export default function AideClient({ initial }: { initial: AideInitialData }) {
+export default function AideClient({ initial, requestedTicketId = null }: { initial: AideInitialData; requestedTicketId?: string | null }) {
   const router = useRouter();
   const [name, setName]       = useState(initial.name);
-  const [email, setEmail]     = useState(initial.email);
+  // Les réponses partent à l'adresse du compte : le serveur ignore toute autre valeur.
+  const email = initial.email;
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
   const [supportTopic, setSupportTopic] = useState('');
   const [loading, setLoading] = useState(false);
   const [sent, setSent]       = useState(false);
   const [error, setError]     = useState('');
-  const userId = initial.userId;
   const userRole = initial.userRole;
   const selectedCoproName = initial.selectedCoproName;
   const selectedCoproId = initial.selectedCoproId;
@@ -347,8 +347,7 @@ export default function AideClient({ initial }: { initial: AideInitialData }) {
     };
   }, []);
 
-  const handleOpenTicket = async (id: string) => {
-    if (openTicketId === id) { setOpenTicketId(null); return; }
+  const openTicket = async (id: string) => {
     setOpenTicketId(id);
     setTicketMessages([]);
     setReplyText('');
@@ -365,6 +364,20 @@ export default function AideClient({ initial }: { initial: AideInitialData }) {
     await loadMessages(id);
   };
 
+  const handleOpenTicket = async (id: string) => {
+    if (openTicketId === id) { setOpenTicketId(null); return; }
+    await openTicket(id);
+  };
+
+  // Lien « Consulter ma demande » (e-mail, notification) : ouvre directement la conversation.
+  useEffect(() => {
+    if (!requestedTicketId || !initial.tickets.some((ticket) => ticket.id === requestedTicketId)) return;
+    queueMicrotask(() => {
+      void openTicket(requestedTicketId);
+      document.getElementById(`ticket-${requestedTicketId}`)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    });
+  }, [requestedTicketId]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const handleClientReply = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!openTicketId || !replyText.trim() || replySending) return;
@@ -379,6 +392,10 @@ export default function AideClient({ initial }: { initial: AideInitialData }) {
       if (!res.ok) {
         const d = await res.json();
         throw new Error(d.message ?? 'Erreur');
+      }
+      const result = await res.json().catch(() => ({})) as { reopened?: boolean };
+      if (result.reopened) {
+        setTickets((prev) => prev.map((ticket) => (ticket.id === openTicketId ? { ...ticket, status: 'ouvert' } : ticket)));
       }
       setReplyText('');
       setTicketMessages((prev) => [...prev, {
@@ -408,10 +425,9 @@ export default function AideClient({ initial }: { initial: AideInitialData }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name,
-          email,
           subject,
           message,
-          userId,
+          coproprieteId: selectedCoproId,
           supportRole: userRole,
           supportTopic,
         }),
@@ -681,7 +697,7 @@ export default function AideClient({ initial }: { initial: AideInitialData }) {
             <p className="text-sm font-semibold text-gray-700 mb-3">{isCoproView ? 'Mes tickets techniques' : 'Mes tickets'}</p>
             <div className="flex flex-col gap-2">
                 {tickets.map((ticket) => (
-                  <div key={ticket.id} className="bg-white border border-gray-200 rounded-xl overflow-hidden shadow-sm">
+                  <div key={ticket.id} id={`ticket-${ticket.id}`} className="bg-white border border-gray-200 rounded-xl overflow-hidden shadow-sm" style={{ scrollMarginTop: '5rem' }}>
                     {/* Header ticket */}
                     <button
                       type="button"
@@ -754,33 +770,37 @@ export default function AideClient({ initial }: { initial: AideInitialData }) {
                           </div>
                         )}
 
-                        {/* Répondre (sauf si résolu) */}
-                        {ticket.status !== 'resolu' && (
-                          <form onSubmit={handleClientReply} className="border-t border-gray-100 px-4 py-3 flex gap-2 items-end bg-white">
-                            <textarea
-                              value={replyText}
-                              onChange={(e) => setReplyText(e.target.value)}
-                              placeholder="Ajouter un message…"
-                              rows={2}
-                              className="flex-1 resize-none text-sm border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                            />
-                            <button
-                              type="submit"
-                              disabled={!replyText.trim() || replySending}
-                              className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-semibold rounded-lg transition-colors"
-                            >
-                              {replySending ? <RefreshCw size={12} className="animate-spin" /> : <Send size={12} />}
-                              {replySending ? 'Envoi…' : 'Envoyer'}
-                            </button>
-                          </form>
-                        )}
-                        {replyError && <p className="text-xs text-red-600 px-4 pb-2">{replyError}</p>}
                         {ticket.status === 'resolu' && (
                           <div className="border-t border-gray-100 px-4 py-2.5 bg-green-50 flex items-center gap-2">
-                            <CheckCircle size={12} className="text-green-600" />
-                            <p className="text-xs text-green-700">Ce ticket est marqué comme résolu.</p>
+                            <CheckCircle size={12} className="text-green-600 shrink-0" />
+                            <p className="text-xs text-green-700">Ce ticket est résolu. Si le problème persiste, répondez ci-dessous : il sera rouvert.</p>
                           </div>
                         )}
+                        {ticket.status !== 'resolu' && ticketMessages.at(-1)?.author === 'admin' && (
+                          <p className="border-t border-gray-100 px-4 py-2 text-xs text-gray-500">
+                            Sans réponse de votre part sous {SUPPORT_AUTOCLOSE_DAYS} jours, cette demande sera close automatiquement.
+                          </p>
+                        )}
+
+                        {/* Répondre */}
+                        <form onSubmit={handleClientReply} className="border-t border-gray-100 px-4 py-3 flex gap-2 items-end bg-white">
+                          <textarea
+                            value={replyText}
+                            onChange={(e) => setReplyText(e.target.value)}
+                            placeholder="Ajouter un message…"
+                            rows={2}
+                            className="flex-1 resize-none text-sm border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                          />
+                          <button
+                            type="submit"
+                            disabled={!replyText.trim() || replySending}
+                            className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-semibold rounded-lg transition-colors"
+                          >
+                            {replySending ? <RefreshCw size={12} className="animate-spin" /> : <Send size={12} />}
+                            {replySending ? 'Envoi…' : 'Envoyer'}
+                          </button>
+                        </form>
+                        {replyError && <p className="text-xs text-red-600 px-4 pb-2">{replyError}</p>}
                       </div>
                     )}
                   </div>
@@ -840,9 +860,8 @@ export default function AideClient({ initial }: { initial: AideInitialData }) {
                       label="Adresse email"
                       type="email"
                       value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="jean@copropriete.fr"
-                      required
+                      readOnly
+                      hint="La réponse sera envoyée à l’adresse de votre compte."
                     />
                   </div>
 

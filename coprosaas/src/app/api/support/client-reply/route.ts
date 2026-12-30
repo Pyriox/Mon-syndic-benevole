@@ -59,10 +59,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ message: 'Ticket introuvable' }, { status: 404 });
   }
 
-  if (ticket.status === 'resolu') {
-    return NextResponse.json({ message: 'Ce ticket est résolu, vous ne pouvez plus y répondre.' }, { status: 409 });
-  }
-
   const { error: msgErr } = await admin.from('support_messages').insert({
     ticket_id:   ticket.id,
     author:      'client',
@@ -72,6 +68,13 @@ export async function POST(req: NextRequest) {
 
   if (msgErr) {
     return NextResponse.json({ message: 'Erreur base de données' }, { status: 500 });
+  }
+
+  // Répondre à un ticket résolu le rouvre.
+  const reopened = ticket.status === 'resolu';
+  if (reopened) {
+    const { error: reopenErr } = await admin.from('support_tickets').update({ status: 'ouvert' }).eq('id', ticket.id);
+    if (reopenErr) console.error('[client-reply] reopen error:', reopenErr);
   }
 
   // Notifier l'admin par email (best-effort)
@@ -94,19 +97,25 @@ ${ctaButton('Ouvrir la conversation →', ticketUrl, COLOR.blue)}`,
 );
 
   const subject = `Support — nouvelle réponse client — ${ticket.subject} — Mon Syndic Bénévole`;
-  resend.emails.send({
-    from:    FROM,
-    to:      [SUPPORT_EMAIL],
-    subject,
-    html:    adminHtml,
-  }).then((result) => trackResendSendResult(result, {
-    templateKey: 'support_client_reply_notification',
-    recipientEmail: SUPPORT_EMAIL,
-    subject,
-    legalEventType: 'support_client_reply_notification',
-    legalReference: ticket.id,
-    payload: { ticketId: ticket.id, userId: user.id, fromEmail: ticket.user_email },
-  })).catch((err) => console.error('[client-reply] admin notification error:', err));
+  // Attendu : une fonction serverless peut être gelée dès la réponse envoyée.
+  try {
+    const result = await resend.emails.send({
+      from:    FROM,
+      to:      [SUPPORT_EMAIL],
+      subject,
+      html:    adminHtml,
+    });
+    await trackResendSendResult(result, {
+      templateKey: 'support_client_reply_notification',
+      recipientEmail: SUPPORT_EMAIL,
+      subject,
+      legalEventType: 'support_client_reply_notification',
+      legalReference: ticket.id,
+      payload: { ticketId: ticket.id, userId: user.id, fromEmail: ticket.user_email },
+    });
+  } catch (err) {
+    console.error('[client-reply] admin notification error:', err);
+  }
 
-  return NextResponse.json({ message: 'Message envoyé' });
+  return NextResponse.json({ message: 'Message envoyé', reopened });
 }

@@ -5,6 +5,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
+import { getSupportSession } from '@/lib/support-session';
 
 export async function POST(req: NextRequest) {
   const supabase = await createClient();
@@ -30,6 +31,11 @@ export async function POST(req: NextRequest) {
   const ticketIds = Array.from(new Set(candidateIds));
   if (ticketIds.length === 0) {
     return NextResponse.json({ message: 'ticketId requis' }, { status: 422 });
+  }
+
+  // En session de support, c'est l'admin qui lit : le client n'a toujours rien lu.
+  if (await getSupportSession()) {
+    return NextResponse.json({ message: 'OK' });
   }
 
   const admin = createAdminClient();

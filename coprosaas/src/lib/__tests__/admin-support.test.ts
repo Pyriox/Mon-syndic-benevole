@@ -4,7 +4,7 @@ import { loadAdminSupportView, parseSupportListParams } from '../admin-support';
 
 const ME = '123e4567-e89b-12d3-a456-426614174000';
 const OTHER = '223e4567-e89b-12d3-a456-426614174000';
-const counts = { total: 13, ouvert: 1, en_cours: 2, resolu: 10 };
+const counts = { total: 13, pending: 1, ouvert: 1, en_cours: 2, resolu: 10 };
 
 function params(values: Record<string, string> = {}) {
   return parseSupportListParams((key) => values[key]);
@@ -19,6 +19,7 @@ describe('parseSupportListParams', () => {
   it('conserve les filtres valides', () => {
     expect(params({ status: 'en_cours', assignee: 'me', page: '2', ticket: ME }))
       .toMatchObject({ status: 'en_cours', assignee: 'me', page: 2, ticket: ME });
+    expect(params({ status: 'pending' }).status).toBe('pending');
   });
 });
 

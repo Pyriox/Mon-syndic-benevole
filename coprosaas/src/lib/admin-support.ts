@@ -1,6 +1,7 @@
 import type { createAdminClient } from '@/lib/supabase/admin';
 import { isUuid } from '@/lib/api-body';
 import {
+  SUPPORT_AUTOCLOSE_DAYS,
   SUPPORT_PAGE_SIZE,
   type AdminSupportTicket,
   type SupportAdmin,
@@ -20,14 +21,14 @@ export type SupportAttentionSummary = {
   error: string | null;
 };
 
-const EMPTY_COUNTS: SupportCounts = { total: 0, ouvert: 0, en_cours: 0, resolu: 0 };
+const EMPTY_COUNTS: SupportCounts = { total: 0, pending: 0, ouvert: 0, en_cours: 0, resolu: 0 };
 
 export function parseSupportListParams(get: (key: string) => string | null | undefined): SupportListParams {
   const status = get('status');
   const assignee = get('assignee');
   const ticket = get('ticket');
   return {
-    status: status === 'ouvert' || status === 'en_cours' || status === 'resolu' ? status : 'all',
+    status: status === 'pending' || status === 'ouvert' || status === 'en_cours' || status === 'resolu' ? status : 'all',
     q: (get('q') ?? '').trim().slice(0, 200),
     assignee: assignee === 'me' || assignee === 'none' ? assignee : 'all',
     page: Math.max(1, Math.trunc(Number(get('page'))) || 1),
@@ -111,7 +112,7 @@ export async function fetchSupportAdmins(admin: AdminClient): Promise<SupportAdm
 
 /** Clôture les tickets dont la réponse admin est restée sans suite. Appelé par le cron quotidien. */
 export async function autoCloseStaleSupportTickets(admin: AdminClient): Promise<{ closed: number; error: string | null }> {
-  const { data, error } = await admin.rpc('admin_support_autoclose');
+  const { data, error } = await admin.rpc('admin_support_autoclose', { p_days: SUPPORT_AUTOCLOSE_DAYS });
   if (error) return { closed: 0, error: error.message };
   return { closed: (data as number) ?? 0, error: null };
 }
