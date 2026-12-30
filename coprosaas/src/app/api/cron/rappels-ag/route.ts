@@ -8,6 +8,7 @@ import {
 } from '@/lib/emails/syndic-notifications';
 import { pushNotification, pushAdminAlert } from '@/lib/notification-center';
 import { trackEmailDelivery } from '@/lib/email-delivery';
+import { getSuppressedEmails } from '@/lib/email-suppression';
 import { getCronAuthState } from '@/lib/cron-auth';
 
 const resend = new Resend(process.env.RESEND_API_KEY);
@@ -228,7 +229,7 @@ export async function GET(req: NextRequest) {
   const { data: retryRows } = await admin
     .from('email_deliveries')
     .select('id, recipient_email, recipient_user_id, copropriete_id, ag_id, template_key, retry_count, next_retry_at')
-    .in('status', ['failed', 'bounced'])
+    .eq('status', 'failed')
     .not('next_retry_at', 'is', null)
     .lte('next_retry_at', new Date().toISOString())
     .lt('retry_count', 3)
@@ -240,7 +241,9 @@ export async function GET(req: NextRequest) {
   }
 
   // Batch-load AGs et coproprietaires pour les retries (évite N+1)
-  const validRetryRows = (retryRows ?? []).filter((r) => r.ag_id && r.copropriete_id);
+  const retrySuppressed = await getSuppressedEmails((retryRows ?? []).map((r) => r.recipient_email as string));
+  const validRetryRows = (retryRows ?? []).filter((r) => r.ag_id && r.copropriete_id
+    && !retrySuppressed.has(String(r.recipient_email).trim().toLowerCase()));
   const uniqueRetryAgIds = [...new Set(validRetryRows.map((r) => r.ag_id as string))];
   const { data: batchRetryAGs } = uniqueRetryAgIds.length > 0
     ? await admin

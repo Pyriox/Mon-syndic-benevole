@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { Resend } from 'resend';
 import { applyProviderEvent } from '@/lib/email-delivery';
+import { suppressEmail } from '@/lib/email-suppression';
 import { pushAdminAlert } from '@/lib/notification-center';
-import { createAdminClient } from '@/lib/supabase/admin';
 
 const resend = new Resend(process.env.RESEND_API_KEY);
 
@@ -18,7 +18,7 @@ type ResendEmailWebhook = {
     to?: string[];
     to_email?: string;
     subject?: string;
-    bounce?: { message?: string };
+    bounce?: { message?: string; type?: string };
     failed?: { reason?: string };
   } & Record<string, unknown>;
 };
@@ -52,6 +52,12 @@ function extractRecipientEmail(event: ResendEmailWebhook): string | null {
 
 function isAlertStatus(status: string | null): status is 'failed' | 'bounced' | 'complained' {
   return status === 'failed' || status === 'bounced' || status === 'complained';
+}
+
+function isHardBounce(event: ResendEmailWebhook): boolean {
+  if (event.type.toLowerCase().includes('suppress')) return true;
+  const type = event.data?.bounce?.type;
+  return typeof type === 'string' && type.toLowerCase() === 'permanent';
 }
 
 function buildAlertBody(event: ResendEmailWebhook): string {
@@ -100,20 +106,25 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, ignored: true, reason: 'missing_email_id' });
   }
 
-  const { delivery, newStatus } = await applyProviderEvent({
+  const { delivery, newStatus, applied } = await applyProviderEvent({
     providerMessageId,
     providerEvent: event.type,
+    eventId: svixId,
     payload: (event.data ?? {}) as Record<string, unknown>,
     recipientEmail: extractRecipientEmail(event),
     subject: typeof event.data?.subject === 'string' ? event.data.subject : null,
     createdAt: event.created_at,
   });
 
-  if (delivery && isAlertStatus(newStatus)) {
+  if (!delivery) {
+    console.warn('[resend/webhook] événement sans envoi correspondant :', event.type, providerMessageId);
+  }
+
+  if (delivery && applied && isAlertStatus(newStatus)) {
     await pushAdminAlert({
       title: `Email ${newStatus}`,
       body: buildAlertBody(event),
-      href: '/admin/emails',
+      href: `/admin/emails/${delivery.id}`,
       severity: newStatus === 'complained' ? 'warning' : 'danger',
       metadata: {
         deliveryId: delivery.id,
@@ -127,16 +138,14 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  // Hard bounce → blacklist the email address to suppress future sends
-  if (newStatus === 'bounced') {
+  // Rebond définitif → l'adresse est bloquée pour les envois automatiques. Un rebond temporaire
+  // (boîte pleine…) reste visible dans le suivi sans bloquer l'adresse.
+  if (applied && newStatus === 'bounced' && isHardBounce(event)) {
     const bouncedEmail = extractRecipientEmail(event);
     if (bouncedEmail) {
-      const admin = createAdminClient();
-      await admin
-        .from('profiles')
-        .update({ email_bounced_hard: true })
-        .eq('email', bouncedEmail)
-        .eq('email_bounced_hard', false);
+      await suppressEmail({ email: bouncedEmail, source: 'webhook', reason: buildAlertBody(event) }).catch((error) => {
+        console.error('[resend/webhook] suppression error:', error);
+      });
     }
   }
 

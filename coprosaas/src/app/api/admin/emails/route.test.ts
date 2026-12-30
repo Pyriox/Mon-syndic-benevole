@@ -12,6 +12,12 @@ vi.mock('@/lib/admin-config', () => ({ isAdminUser }));
 vi.mock('@/lib/user-event-log', () => ({ logAdminAction: vi.fn() }));
 const { syncRecentEmailDeliveries } = vi.hoisted(() => ({ syncRecentEmailDeliveries: vi.fn() }));
 vi.mock('@/lib/email-sync', () => ({ syncRecentEmailDeliveries }));
+const { suppressEmail, releaseEmail } = vi.hoisted(() => ({ suppressEmail: vi.fn(), releaseEmail: vi.fn() }));
+vi.mock('@/lib/email-suppression', () => ({
+  suppressEmail,
+  releaseEmail,
+  normalizeSuppressionEmail: (value: string | null | undefined) => (value ?? '').trim().toLowerCase(),
+}));
 
 import { POST } from './route';
 
@@ -94,6 +100,33 @@ describe('POST /api/admin/emails (retry)', () => {
 
     expect(await response.json()).toMatchObject({ retried: 1, skipped: 2 });
     expect(inIds).toHaveBeenCalledWith('id', [ids[0]]);
+  });
+
+  it('marque des incidents comme traités sans relance, en ignorant les autres statuts', async () => {
+    const ids = [DELIVERY_ID, '223e4567-e89b-12d3-a456-426614174000'];
+    const select = vi.fn().mockResolvedValue({ data: [{ id: ids[0] }], error: null });
+    const isNull = vi.fn().mockReturnValue({ select });
+    const inStatuses = vi.fn().mockReturnValue({ is: isNull });
+    const inIds = vi.fn().mockReturnValue({ in: inStatuses });
+    const updateAck = vi.fn().mockReturnValue({ in: inIds });
+    createAdminClient.mockReturnValue({ from: () => ({ update: updateAck }) });
+
+    const response = await POST(request({ action: 'acknowledge_many', deliveryIds: ids }));
+
+    expect(await response.json()).toMatchObject({ acknowledged: 1, skipped: 1 });
+    expect(updateAck).toHaveBeenCalledWith({ acknowledged_at: expect.any(String), next_retry_at: null });
+    expect(inStatuses).toHaveBeenCalledWith('status', ['failed', 'bounced', 'complained']);
+    expect(isNull).toHaveBeenCalledWith('acknowledged_at', null);
+  });
+
+  it('bloque et débloque une adresse en la normalisant, et refuse une adresse invalide', async () => {
+    expect((await POST(request({ action: 'suppress', email: '  Copro@Example.FR ' }))).status).toBe(200);
+    expect(suppressEmail).toHaveBeenCalledWith(expect.objectContaining({ email: 'copro@example.fr', source: 'admin' }));
+
+    expect((await POST(request({ action: 'release', email: 'copro@example.fr' }))).status).toBe(200);
+    expect(releaseEmail).toHaveBeenCalledWith('copro@example.fr');
+
+    expect((await POST(request({ action: 'suppress', email: 'pas-une-adresse' }))).status).toBe(400);
   });
 
   it('refuse un corps invalide ou un deliveryId mal formé', async () => {

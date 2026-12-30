@@ -9,6 +9,7 @@ import { AdminConfirmDialog } from './AdminActionDialog';
 type BulkResponse = {
   error?: string;
   retried?: number;
+  acknowledged?: number;
   sent?: number;
   skipped?: number;
   failures?: Array<{ email: string; error: string }>;
@@ -21,6 +22,13 @@ const BULK_ACTIONS = {
     button: 'Relancer la sélection',
     confirm: (count: number) => `Replanifier ${count} e-mail(s) en échec au prochain passage des crons ?`,
     summary: (data: BulkResponse) => `${data.retried ?? 0} replanifié(s)${data.skipped ? ` · ${data.skipped} ignoré(s)` : ''}`,
+  },
+  'ack-emails': {
+    endpoint: '/api/admin/emails',
+    body: (ids: string[]) => ({ action: 'acknowledge_many', deliveryIds: ids }),
+    button: 'Marquer comme traités',
+    confirm: (count: number) => `Marquer ${count} incident(s) comme traités ? Ils quitteront le compteur « À traiter » et ne seront plus relancés.`,
+    summary: (data: BulkResponse) => `${data.acknowledged ?? 0} traité(s)${data.skipped ? ` · ${data.skipped} ignoré(s)` : ''}`,
   },
   'resend-confirmation': {
     endpoint: '/api/admin/users',

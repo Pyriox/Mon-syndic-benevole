@@ -2,8 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const getEmailMock = vi.fn();
 const listEmailsMock = vi.fn();
+const updateIsMock = vi.fn();
 const updateEqMock = vi.fn();
-const updateMock = vi.fn(() => ({ eq: updateEqMock }));
+const updateMock = vi.fn((values: Record<string, unknown>) => { void values; return { eq: updateEqMock }; });
 const inMock = vi.fn();
 const selectMock = vi.fn(() => ({ in: inMock }));
 const upsertMock = vi.fn();
@@ -39,7 +40,9 @@ describe('syncEmailDeliveriesWithResend', () => {
     vi.resetModules();
     vi.clearAllMocks();
     process.env.RESEND_API_KEY = 're_test';
-    updateEqMock.mockResolvedValue({ error: null });
+    // `update().eq()` peut être attendu directement ou enchaîné avec `.is()`.
+    updateIsMock.mockResolvedValue({ error: null });
+    updateEqMock.mockImplementation(() => Object.assign(Promise.resolve({ error: null }), { is: updateIsMock }));
     inMock.mockResolvedValue({ data: [] });
     upsertMock.mockResolvedValue({ error: null });
     listEmailsMock.mockResolvedValue({ data: { data: [], has_more: false }, error: null });
@@ -66,6 +69,36 @@ describe('syncEmailDeliveriesWithResend', () => {
       status: 'delivered',
     }));
     expect(updateEqMock).toHaveBeenCalledWith('id', 'delivery_1');
+  });
+
+  it('ne conserve ni le contenu du message ni un sujet vide, et renseigne les étapes déduites', async () => {
+    getEmailMock.mockResolvedValue({
+      data: { id: 'provider_2', last_event: 'email.opened', html: '<p>Montant dû : 120 €</p>', text: 'Montant dû', subject: null },
+      error: null,
+    });
+
+    const { syncEmailDeliveriesWithResend } = await import('@/lib/email-delivery');
+    await syncEmailDeliveriesWithResend([{ id: 'delivery_2', providerMessageId: 'provider_2', status: 'delivered' }]);
+
+    const statusUpdate = updateMock.mock.calls.find(([values]) => (values as Record<string, unknown>).status === 'opened')?.[0] as Record<string, unknown>;
+    expect(statusUpdate).toBeDefined();
+    expect(statusUpdate).not.toHaveProperty('subject');
+    expect(statusUpdate.payload).toEqual({ id: 'provider_2', last_event: 'email.opened', subject: null });
+    // « Ouvert » prouve l'envoi et la livraison : leurs dates manquantes sont complétées.
+    expect(updateMock).toHaveBeenCalledWith({ sent_at: expect.any(String) });
+    expect(updateMock).toHaveBeenCalledWith({ delivered_at: expect.any(String) });
+    expect(updateIsMock).toHaveBeenCalledWith('delivered_at', null);
+  });
+
+  it('marque un envoi vérifié sans changement pour que la file de rattrapage tourne', async () => {
+    getEmailMock.mockResolvedValue({ data: { id: 'provider_3', last_event: 'email.sent' }, error: null });
+
+    const { syncEmailDeliveriesWithResend } = await import('@/lib/email-delivery');
+    const summary = await syncEmailDeliveriesWithResend([{ id: 'delivery_3', providerMessageId: 'provider_3', status: 'sent' }]);
+
+    expect(summary.updated).toBe(0);
+    expect(updateMock).toHaveBeenCalledWith({ updated_at: expect.any(String) });
+    expect(updateMock).not.toHaveBeenCalledWith(expect.objectContaining({ status: 'sent' }));
   });
 
   it('importe les emails Resend manquants dans email_deliveries', async () => {

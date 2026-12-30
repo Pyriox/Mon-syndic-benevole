@@ -1,6 +1,7 @@
 import 'server-only';
 
 import { Resend } from 'resend';
+import { getSuppressedEmails } from '@/lib/email-suppression';
 import { createAdminClient } from '@/lib/supabase/admin';
 
 export type EmailDeliveryStatus =
@@ -132,15 +133,28 @@ function buildImportedProviderDelivery(email: ResendListEmailLike): Record<strin
     status,
     recipient_email: recipientEmail,
     subject: email.subject ?? null,
-    payload: email,
+    payload: compactProviderPayload(email),
     ...buildStatusUpdate(status),
     ...buildImportedStatusTimestamps(status, occurredAt),
+    next_retry_at: null,
     created_at: occurredAt,
   };
 }
 
-function buildStatusUpdate(status: EmailDeliveryStatus, lastError?: string | null): Record<string, string | null> {
-  const now = new Date().toISOString();
+// Le suivi ne garde que les métadonnées d'un envoi : jamais le contenu du message (HTML, texte, pièces jointes).
+const PROVIDER_PAYLOAD_KEYS = ['id', 'email_id', 'from', 'to', 'cc', 'bcc', 'reply_to', 'subject', 'created_at', 'scheduled_at', 'last_event', 'bounce', 'failed'] as const;
+
+export function compactProviderPayload(payload: Record<string, unknown> | null | undefined): Record<string, unknown> {
+  const compact: Record<string, unknown> = {};
+  if (!payload) return compact;
+  for (const key of PROVIDER_PAYLOAD_KEYS) {
+    if (payload[key] !== undefined) compact[key] = payload[key];
+  }
+  return compact;
+}
+
+function buildStatusUpdate(status: EmailDeliveryStatus, lastError?: string | null, at?: string | null): Record<string, string | null> {
+  const now = at && Number.isFinite(Date.parse(at)) ? new Date(at).toISOString() : new Date().toISOString();
 
   switch (status) {
     case 'sent':
@@ -163,10 +177,11 @@ function buildStatusUpdate(status: EmailDeliveryStatus, lastError?: string | nul
     case 'clicked':
       return { status, clicked_at: now, next_retry_at: null, last_error: null };
     case 'bounced':
+      // Un rebond n'est jamais relancé : renvoyer vers une adresse en rebond abîme la réputation d'expéditeur.
       return {
         status,
         bounced_at: now,
-        next_retry_at: new Date(Date.now() + RETRY_DELAY_MS).toISOString(),
+        next_retry_at: null,
         last_error: lastError ?? null,
       };
     case 'complained':
@@ -286,6 +301,32 @@ export type EmailDeliverySyncCandidate = {
   status: EmailDeliveryStatus;
 };
 
+// Un « ouvert » ou « livré » prouve les étapes précédentes : on renseigne leurs dates si elles manquent.
+const IMPLIED_TIMESTAMP_COLUMNS: Partial<Record<EmailDeliveryStatus, string[]>> = {
+  delivered: ['sent_at'],
+  opened: ['sent_at', 'delivered_at'],
+  clicked: ['sent_at', 'delivered_at'],
+};
+
+const EVENT_TIMESTAMP_COLUMN: Partial<Record<EmailDeliveryStatus, string>> = {
+  sent: 'sent_at',
+  delivered: 'delivered_at',
+  opened: 'opened_at',
+  clicked: 'clicked_at',
+};
+
+async function fillImpliedTimestamps(
+  admin: ReturnType<typeof createAdminClient>,
+  deliveryId: string,
+  status: EmailDeliveryStatus,
+  at?: string | null,
+): Promise<void> {
+  const when = at && Number.isFinite(Date.parse(at)) ? new Date(at).toISOString() : new Date().toISOString();
+  for (const column of IMPLIED_TIMESTAMP_COLUMNS[status] ?? []) {
+    await admin.from('email_deliveries').update({ [column]: when }).eq('id', deliveryId).is(column, null);
+  }
+}
+
 // Resend limite le débit de l'API : on interroge les envois par petits lots espacés.
 const SYNC_BATCH_SIZE = 2;
 const SYNC_BATCH_PAUSE_MS = 1_000;
@@ -313,22 +354,35 @@ export async function syncEmailDeliveriesWithResend(
     const providerMessageId = normalizeProviderMessageId(row.providerMessageId);
     if (!providerMessageId) return;
 
+    // Mise à jour de `updated_at` même sans changement : la file de rattrapage tourne ainsi sur tous les envois.
+    const markChecked = async () => {
+      await admin.from('email_deliveries').update({ updated_at: new Date().toISOString() }).eq('id', row.id);
+    };
+
     const result = await resend.emails.get(providerMessageId);
     if (result.error) {
       summary.failed += 1;
+      await markChecked();
       return;
     }
 
     const nextStatus = mapProviderEventToStatus(result.data?.last_event ?? '');
-    if (!nextStatus || !shouldApplyProviderStatus(row.status, nextStatus)) return;
+    if (!nextStatus || !shouldApplyProviderStatus(row.status, nextStatus)) {
+      await markChecked();
+      return;
+    }
 
     const { error } = await admin.from('email_deliveries').update({
       ...buildStatusUpdate(nextStatus),
-      subject: result.data?.subject ?? null,
-      payload: (result.data ?? {}) as unknown as Record<string, unknown>,
+      ...(result.data?.subject ? { subject: result.data.subject } : {}),
+      payload: compactProviderPayload(result.data as unknown as Record<string, unknown> | null),
     }).eq('id', row.id);
-    if (error) summary.failed += 1;
-    else summary.updated += 1;
+    if (error) {
+      summary.failed += 1;
+      return;
+    }
+    await fillImpliedTimestamps(admin, row.id, nextStatus);
+    summary.updated += 1;
   };
 
   for (let index = 0; index < candidates.length; index += SYNC_BATCH_SIZE) {
@@ -400,6 +454,8 @@ export async function backfillEmailDeliveriesFromResend(options: {
 export async function applyProviderEvent(params: {
   providerMessageId: string;
   providerEvent: string;
+  /** Identifiant unique de l'événement (en-tête `svix-id`), pour ignorer un rejeu. */
+  eventId?: string | null;
   payload: Record<string, unknown>;
   recipientEmail?: string | null;
   subject?: string | null;
@@ -414,15 +470,17 @@ export async function applyProviderEvent(params: {
     status: string;
   } | null;
   newStatus: EmailDeliveryStatus | null;
+  /** Faux pour un rejeu, un événement tardif ou sans effet sur le statut. */
+  applied: boolean;
 }> {
   const newStatus = mapProviderEventToStatus(params.providerEvent);
   if (!newStatus) {
-    return { delivery: null, newStatus: null };
+    return { delivery: null, newStatus: null, applied: false };
   }
 
   const normalizedProviderMessageId = normalizeProviderMessageId(params.providerMessageId);
   if (!normalizedProviderMessageId) {
-    return { delivery: null, newStatus };
+    return { delivery: null, newStatus, applied: false };
   }
 
   const admin = createAdminClient();
@@ -489,41 +547,66 @@ export async function applyProviderEvent(params: {
   }
 
   if (!delivery) {
-    return { delivery: null, newStatus };
+    return { delivery: null, newStatus, applied: false };
   }
 
-  await admin.from('email_delivery_events').insert({
-    delivery_id: delivery.id,
-    provider_event: params.providerEvent,
-    payload: params.payload,
-  });
+  if (params.eventId) {
+    const { data: inserted, error } = await admin
+      .from('email_delivery_events')
+      .upsert(
+        { delivery_id: delivery.id, provider_event: params.providerEvent, provider_event_id: params.eventId, payload: params.payload },
+        { onConflict: 'provider_event_id', ignoreDuplicates: true },
+      )
+      .select('id');
+    // Événement déjà traité (rejeu du webhook) : rien à refaire, pas de seconde alerte.
+    if (!error && (inserted ?? []).length === 0) return { delivery, newStatus, applied: false };
+    if (error) {
+      await admin.from('email_delivery_events').insert({
+        delivery_id: delivery.id,
+        provider_event: params.providerEvent,
+        payload: params.payload,
+      });
+    }
+  } else {
+    await admin.from('email_delivery_events').insert({
+      delivery_id: delivery.id,
+      provider_event: params.providerEvent,
+      payload: params.payload,
+    });
+  }
+
+  const currentStatus = delivery.status as EmailDeliveryStatus;
+  if (!shouldApplyProviderStatus(currentStatus, newStatus)) {
+    // Événement tardif ou répété : le statut ne régresse pas, on complète seulement la date de l'étape.
+    const column = EVENT_TIMESTAMP_COLUMN[newStatus];
+    if (column && newStatus !== currentStatus) {
+      const when = params.createdAt && Number.isFinite(Date.parse(params.createdAt)) ? new Date(params.createdAt).toISOString() : new Date().toISOString();
+      await admin.from('email_deliveries').update({ [column]: when }).eq('id', delivery.id).is(column, null);
+    }
+    return { delivery, newStatus, applied: false };
+  }
 
   await admin
     .from('email_deliveries')
-    .update(buildStatusUpdate(newStatus, getProviderErrorMessage(params.payload, newStatus)))
+    .update(buildStatusUpdate(newStatus, getProviderErrorMessage(params.payload, newStatus), params.createdAt))
     .eq('id', delivery.id);
+  await fillImpliedTimestamps(admin, delivery.id, newStatus, params.createdAt);
 
   return {
     delivery,
     newStatus,
+    applied: true,
   };
 }
 
 /**
- * Vérifie si un email est sur la liste noire des hard bounces.
- * Retourne true si l'email ne doit pas recevoir de messages.
+ * Vérifie si un email est bloqué (rebond définitif ou blocage admin).
+ * Retourne true si l'email ne doit pas recevoir de messages automatiques.
  */
 export async function isEmailBounced(email: string): Promise<boolean> {
   const normalizedEmail = email.trim().toLowerCase();
   if (!normalizedEmail) return false;
 
-  const admin = createAdminClient();
-  const { data } = await admin
-    .from('profiles')
-    .select('email_bounced_hard')
-    .eq('email', normalizedEmail)
-    .eq('email_bounced_hard', true)
-    .maybeSingle();
-
-  return Boolean(data);
+  return (await getSuppressedEmails([normalizedEmail])).has(normalizedEmail);
 }
+

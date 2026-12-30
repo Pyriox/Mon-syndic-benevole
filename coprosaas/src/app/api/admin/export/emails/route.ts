@@ -1,7 +1,7 @@
 // GET /api/admin/export/emails — CSV des envois suivis, avec les filtres de /admin/emails.
 import { NextRequest, NextResponse } from 'next/server';
 import { getRequestAdmin } from '@/lib/admin-request';
-import { buildEmailSearchClause, emailStatusesFor, parseAdminEmailsFilters } from '@/lib/admin-list-filters';
+import { applyAdminEmailFilters, parseAdminEmailsFilters } from '@/lib/admin-list-filters';
 import { emailStatusLabel, emailTemplateLabel } from '@/lib/admin-email-labels';
 import { collectExportRows, csvDate, csvResponse, EXPORT_MAX_ROWS, toCsv } from '@/lib/csv';
 import type { EmailDeliveryStatus } from '@/lib/email-delivery';
@@ -17,25 +17,31 @@ type Row = {
   subject: string | null;
   legal_reference: string | null;
   last_error: string | null;
+  sent_at: string | null;
+  delivered_at: string | null;
+  opened_at: string | null;
+  acknowledged_at: string | null;
 };
+
+// Typée `string` : évite l'analyse de la liste de colonnes par les types du client Supabase.
+const EXPORT_COLUMNS: string = 'created_at, status, template_key, recipient_email, subject, legal_reference, last_error, sent_at, delivered_at, opened_at, acknowledged_at';
 
 export async function GET(request: NextRequest) {
   const context = await getRequestAdmin();
   if (!context) return NextResponse.json({ error: 'Non autorisé' }, { status: 403 });
 
   const filters = parseAdminEmailsFilters((key) => request.nextUrl.searchParams.get(key));
-  const statuses = emailStatusesFor(filters.status);
-  const search = buildEmailSearchClause(filters.query);
 
   const { rows, truncated, error } = await collectExportRows<Row>(1000, async (limit, offset) => {
-    let query = context.admin
-      .from('email_deliveries')
-      .select('created_at, status, template_key, recipient_email, subject, legal_reference, last_error')
-      .order('created_at', { ascending: false })
+    const query = applyAdminEmailFilters(
+      context.admin
+        .from('email_deliveries')
+        .select(EXPORT_COLUMNS),
+      filters,
+    )
+      .order('created_at', { ascending: filters.sort === 'asc' })
       .order('id')
       .range(offset, offset + limit - 1);
-    if (statuses) query = query.in('status', statuses);
-    if (search) query = query.or(search);
     const result = await query;
     return { rows: (result.data ?? null) as Row[] | null, error: result.error?.message ?? null };
   });
@@ -49,6 +55,10 @@ export async function GET(request: NextRequest) {
     row.subject,
     row.legal_reference,
     row.last_error,
+    csvDate(row.sent_at),
+    csvDate(row.delivered_at),
+    csvDate(row.opened_at),
+    csvDate(row.acknowledged_at),
   ]);
   if (truncated) lines.push([`Export tronqué aux ${EXPORT_MAX_ROWS} premières lignes`]);
 
@@ -60,7 +70,7 @@ export async function GET(request: NextRequest) {
   });
 
   return csvResponse('emails', toCsv(
-    ['Créé le', 'Statut', 'Type', 'Destinataire', 'Sujet', 'Référence', 'Erreur'],
+    ['Créé le', 'Statut', 'Type', 'Destinataire', 'Sujet', 'Référence', 'Erreur', 'Envoyé le', 'Livré le', 'Ouvert le', 'Traité le'],
     lines,
   ));
 }

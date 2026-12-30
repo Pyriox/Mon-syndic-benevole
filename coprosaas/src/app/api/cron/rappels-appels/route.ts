@@ -40,6 +40,8 @@ import {
 } from '@/lib/emails/syndic-notifications';
 import { buildChurnReactivationEmail, buildChurnReactivationSubject, buildCheckoutAbandonEmail, buildCheckoutAbandonSubject, buildCheckoutAbandonJ3Email, buildCheckoutAbandonJ3Subject, buildCancelRenewalJ30Email, buildCancelRenewalJ30Subject, buildCancelRenewalJ7Email, buildCancelRenewalJ7Subject, buildCancelRenewalJ3Email, buildCancelRenewalJ3Subject, buildCancelRenewalJ1Email, buildCancelRenewalJ1Subject, buildCancelExpiredJ1Email, buildCancelExpiredJ1Subject, buildTrialSurveyJ1Email, buildTrialSurveyJ1Subject } from '@/lib/emails/subscription';
 import { trackEmailDelivery } from '@/lib/email-delivery';
+import { RETRYABLE_EMAIL_TEMPLATES } from '@/lib/email-retry';
+import { getSuppressedEmails } from '@/lib/email-suppression';
 import { pushAdminAlert } from '@/lib/notification-center';
 import { resolveOnboardingConfirmationWindow, resolveOnboardingKinds } from '@/lib/onboarding-reminders';
 import { getCronAuthState } from '@/lib/cron-auth';
@@ -262,7 +264,7 @@ export async function GET(req: NextRequest) {
     : await supabase
         .from('email_deliveries')
         .select('id, recipient_email, recipient_user_id, copropriete_id, appel_de_fonds_id, template_key, retry_count, next_retry_at')
-        .in('status', ['failed', 'bounced'])
+        .eq('status', 'failed')
         .not('next_retry_at', 'is', null)
         .lte('next_retry_at', new Date().toISOString())
         .lt('retry_count', 3)
@@ -274,7 +276,10 @@ export async function GET(req: NextRequest) {
   }
 
   // Batch-load appels et lignes pour les retries (évite N+1)
-  const validRetryRows = (retryRows ?? []).filter((r) => r.appel_de_fonds_id && r.copropriete_id);
+  // Pas de relance vers une adresse bloquée (rebond définitif ou blocage admin).
+  const retrySuppressed = await getSuppressedEmails((retryRows ?? []).map((r) => r.recipient_email as string));
+  const validRetryRows = (retryRows ?? []).filter((r) => r.appel_de_fonds_id && r.copropriete_id
+    && !retrySuppressed.has(String(r.recipient_email).trim().toLowerCase()));
   const retryAppelIds = [...new Set(validRetryRows.map((r) => r.appel_de_fonds_id as string))];
   const { data: batchRetryAppels } = retryAppelIds.length > 0
     ? await supabase
@@ -1242,9 +1247,10 @@ export async function GET(req: NextRequest) {
   const { count: failedRetryCount } = await supabase
     .from('email_deliveries')
     .select('id', { count: 'exact', head: true })
-    .in('status', ['failed', 'bounced'])
+    .eq('status', 'failed')
     .lt('retry_count', 3)
-    .not('next_retry_at', 'is', null);
+    .not('next_retry_at', 'is', null)
+    .in('template_key', [...RETRYABLE_EMAIL_TEMPLATES]);
 
   const RETRY_ALERT_THRESHOLD = 50;
   if ((failedRetryCount ?? 0) > RETRY_ALERT_THRESHOLD) {
@@ -1620,22 +1626,12 @@ async function sendRappelEmails(
     });
   }
 
-  // Filtre hard bounce : exclure les destinataires marqués en bounce permanent dans profiles
+  // Filtre hard bounce : exclure les destinataires bloqués (rebond définitif ou blocage admin)
   const allCandidateEmails = rows
     .map(({ cop }) => cop.email || (cop.user_id ? emailByUserId.get(cop.user_id) ?? '' : ''))
     .filter((e): e is string => e.length > 0)
     .map((e) => e.trim().toLowerCase());
-  const bouncedEmails = new Set<string>();
-  if (allCandidateEmails.length > 0) {
-    const { data: bouncedProfiles } = await supabase
-      .from('profiles')
-      .select('email')
-      .eq('email_bounced_hard', true)
-      .in('email', allCandidateEmails);
-    for (const p of (bouncedProfiles ?? []) as Array<{ email: string }>) {
-      if (p.email) bouncedEmails.add(p.email.trim().toLowerCase());
-    }
-  }
+  const bouncedEmails = await getSuppressedEmails(allCandidateEmails);
 
   // Envoi des emails par lots de 10 pour respecter le rate-limit Resend
   // et éviter des pics simultanés sur des copropriétés avec beaucoup de lots.

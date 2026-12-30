@@ -17,6 +17,10 @@ vi.mock('@/lib/email-delivery', () => ({
   trackEmailDelivery: vi.fn().mockResolvedValue(undefined),
 }));
 
+vi.mock('@/lib/email-suppression', () => ({
+  getSuppressedEmails: vi.fn().mockResolvedValue(new Set()),
+}));
+
 vi.mock('resend', () => ({
   Resend: class {
     emails = { send: sendMock };
