@@ -139,8 +139,6 @@ export default function AppelFondsActions({ coproprietes, showLabel, specialChar
   const [isExceptionnel, setIsExceptionnel] = useState(false);
   const [typeAppelExceptionnel, setTypeAppelExceptionnel] = useState<'budget_previsionnel' | 'fonds_travaux' | 'exceptionnel'>('budget_previsionnel');
   const [resolutionLieeId, setResolutionLieeId] = useState('');
-  // Part fonds travaux ALUR dans cet appel (0 si non applicable)
-  const [montantFondsTravaux, setMontantFondsTravaux] = useState(0);
   // Champ libre "dont fonds travaux" pour les appels sans AG
   const [montantFTManuel, setMontantFTManuel] = useState('');
 
@@ -267,7 +265,6 @@ export default function AppelFondsActions({ coproprietes, showLabel, specialChar
         }
       }
     }
-    setMontantFondsTravaux(fondsTravauxTotal);
     setPostes(newPostes.length > 0 ? newPostes : [{ ...POSTE_VIDE }]);
     setResolutionLieeId(primaryResId);
 
@@ -452,7 +449,6 @@ export default function AppelFondsActions({ coproprietes, showLabel, specialChar
     setIsExceptionnel(false);
     setTypeAppelExceptionnel('budget_previsionnel');
     setResolutionLieeId('');
-    setMontantFondsTravaux(0);
     setMontantFTManuel('');
     setPostes([{ ...POSTE_VIDE }]);
     setEditableVersements([]);
@@ -474,23 +470,12 @@ export default function AppelFondsActions({ coproprietes, showLabel, specialChar
     setPostesExpanded(true);
   };
 
-  // -- Générer l'échéancier depuis les contrôles ---------------
-  const genererEcheancier = () => {
-    if (!genDateDebut) return;
-    const nb = PERIODICITE_NB[genPeriodicite] ?? 4;
-    const ftEffectif = agImportee ? montantFondsTravaux : (parseFloat(montantFTManuel) || 0);
-    const totalAvecFT = montantTotal + ftEffectif;
-    const baseAmount = totalAvecFT > 0 ? Math.round((totalAvecFT / nb) * 100) / 100 : 0;
-    setEditableVersements(Array.from({ length: nb }, (_, i) => ({
-      date: addMonths(genDateDebut, i * PERIODICITE_MOIS[genPeriodicite]),
-      montant: String(baseAmount),
-    })));
-    setFromAGDates(false);
-  };
-
   // -- Calculs -------------------------------------------------
   const montantTotal = postes.reduce((s, p) => p.categorie === 'fonds_travaux_alur' ? s : s + (parseFloat(p.montant) || 0), 0);
-  const montantFTEffectif = agImportee ? montantFondsTravaux : (parseFloat(montantFTManuel) || 0);
+  // Avec une AG, le fonds travaux vient de ses lignes (modifiables) ; sans AG, du champ dédié.
+  const montantFTEffectif = agImportee
+    ? roundToCents(postes.reduce((s, p) => p.categorie === 'fonds_travaux_alur' ? s + (parseFloat(p.montant) || 0) : s, 0))
+    : (parseFloat(montantFTManuel) || 0);
   const totalBudgetAvecFT = roundToCents(montantTotal + montantFTEffectif);
   const postesPourRepartition = useMemo(() => {
     const validPostes = postes
@@ -520,6 +505,18 @@ export default function AppelFondsActions({ coproprietes, showLabel, specialChar
 
     return validPostes;
   }, [agImportee, montantFTEffectif, postes, typeAppelExceptionnel]);
+  // -- Générer l'échéancier depuis les contrôles ---------------
+  const genererEcheancier = () => {
+    if (!genDateDebut) return;
+    const nb = PERIODICITE_NB[genPeriodicite] ?? 4;
+    const baseAmount = totalBudgetAvecFT > 0 ? Math.round((totalBudgetAvecFT / nb) * 100) / 100 : 0;
+    setEditableVersements(Array.from({ length: nb }, (_, i) => ({
+      date: addMonths(genDateDebut, i * PERIODICITE_MOIS[genPeriodicite]),
+      montant: String(baseAmount),
+    })));
+    setFromAGDates(false);
+  };
+
   const totalEcheancier = useEcheancier
     ? roundToCents(editableVersements.reduce((s, v) => s + (parseFloat(v.montant) || 0), 0))
     : totalBudgetAvecFT;
@@ -896,7 +893,10 @@ export default function AppelFondsActions({ coproprietes, showLabel, specialChar
                     {agImportee && <span className="text-xs text-gray-400 font-normal">importé depuis l&apos;AG</span>}
                   </div>
                   <div className="flex items-center gap-3">
-                    <span className="text-base font-bold text-blue-700">{formatEuros(montantTotal)}</span>
+                    {montantFTEffectif > 0 && (
+                      <span className="text-xs text-gray-500">dont {formatEuros(montantFTEffectif)} de fonds travaux</span>
+                    )}
+                    <span className="text-base font-bold text-blue-700">{formatEuros(totalBudgetAvecFT)}</span>
                     {postesExpanded
                       ? <ChevronUp size={16} className="text-gray-400" />
                       : <ChevronDown size={16} className="text-gray-400" />}

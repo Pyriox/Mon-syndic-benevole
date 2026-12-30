@@ -8,6 +8,8 @@ type Row = Record<string, unknown>;
 let mockLotsRows: Row[] = [];
 let mockLotsError: string | null = null;
 let mockFailOnEmbeddedLotsSelect = false;
+let mockAGRows: Row[] = [];
+let mockResolutionRows: Row[] = [];
 
 class MockQuery {
   private rows: Row[];
@@ -77,11 +79,11 @@ vi.mock('@/lib/supabase/client', () => ({
       }
 
       if (table === 'assemblees_generales') {
-        return new MockQuery([]);
+        return new MockQuery(mockAGRows);
       }
 
       if (table === 'resolutions') {
-        return new MockQuery([]);
+        return new MockQuery(mockResolutionRows);
       }
 
       if (table === 'appels_de_fonds') {
@@ -112,6 +114,29 @@ describe('AppelFondsActions', () => {
     mockLotsRows = [];
     mockLotsError = null;
     mockFailOnEmbeddedLotsSelect = false;
+    mockAGRows = [];
+    mockResolutionRows = [];
+  });
+
+  it('compte le fonds travaux dans le total du budget importé, y compris après modification', async () => {
+    mockAGRows = [{ id: 'ag-1', copropriete_id: 'copro-1', statut: 'terminee', titre: 'AG 2026', date_ag: '2026-12-01' }];
+    mockResolutionRows = [
+      { id: 'r-1', ag_id: 'ag-1', statut: 'approuvee', titre: 'Budget 2027', type_resolution: 'budget_previsionnel', budget_postes: [{ libelle: 'Assurance', montant: 1330 }] },
+      { id: 'r-2', ag_id: 'ag-1', statut: 'approuvee', titre: 'Fonds travaux 2027', type_resolution: 'fonds_travaux', fonds_travaux_montant: 200 },
+    ];
+
+    const { default: AppelFondsActions } = await import('./AppelFondsActions');
+    render(<AppelFondsActions coproprietes={[{ id: 'copro-1', nom: 'Copro test' }]} showLabel />);
+    fireEvent.click(screen.getByRole('button', { name: /Créer un appel de fonds/i }));
+
+    const header = await screen.findByRole('button', { name: /importé depuis l'AG/i });
+    const headerText = () => header.textContent?.replace(/\s/g, '');
+    expect(headerText()).toContain('dont200,00€defondstravaux1530,00€');
+
+    fireEvent.click(header);
+    fireEvent.change(screen.getByDisplayValue('200'), { target: { value: '300' } });
+
+    expect(headerText()).toContain('dont300,00€defondstravaux1630,00€');
   });
 
   it('n’affiche pas de sélecteur de clé spéciale quand aucune clé n’est configurée', async () => {
