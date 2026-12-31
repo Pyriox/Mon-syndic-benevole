@@ -21,6 +21,7 @@ import {
   getParisDateInputValue,
   repartitionParPostes,
 } from '@/lib/utils';
+import { grouperResolutionsAg, postesTravaux, type BudgetResolution, type EntreeImport } from '@/lib/ag-import';
 import { Plus, Trash2, AlertTriangle, CheckCircle, ChevronDown, ChevronUp, Calendar } from 'lucide-react';
 
 interface Copropriete { id: string; nom: string; }
@@ -41,38 +42,10 @@ const POSTE_VIDE: Poste = {
   repartition_cible: null,
 };
 
-interface BudgetResolution {
-  id: string;
-  titre: string;
-  type_resolution: string | null;
-  budget_postes: {
-    libelle: string;
-    montant: number;
-    repartition_type?: 'generale' | 'groupe' | null;
-    repartition_cible?: string | null;
-  }[] | null;
-  fonds_travaux_montant: number | null;
-  montant_travaux: number | null;
-}
-
-const LABELS_BUDGET_TYPE: Record<string, string> = {
-  budget_previsionnel: 'Budget prévisionnel',
-  revision_budget: 'Révision budget',
-  travaux: 'Travaux votés',
-};
-
-function extractYearFromTitle(titre: string): number | null {
-  const m = titre.match(/\b(20\d{2})\b/);
-  return m ? parseInt(m[1], 10) : null;
-}
-
-interface AGWithBudgets {
+interface AGWithBudgets extends EntreeImport {
   ag_id: string;
   ag_titre: string;
   ag_date: string;
-  budgetLabel: string | null; // non-null quand l'AG avait plusieurs budgets
-  resolutions: BudgetResolution[];
-  votedDates: string[]; // dates extraites du calendrier_financement voté
 }
 
 function addMonths(dateStr: string, months: number): string {
@@ -255,9 +228,7 @@ export default function AppelFondsActions({ coproprietes, showLabel, specialChar
         }
       }
       if (res.type_resolution === 'travaux') {
-        if (res.montant_travaux) {
-          newPostes.push({ libelle: res.titre, categorie: 'travaux', montant: String(res.montant_travaux), repartition_type: 'generale', repartition_cible: null });
-        }
+        newPostes.push(...postesTravaux(res));
       }
     }
     setPostes(newPostes.length > 0 ? newPostes : [{ ...POSTE_VIDE }]);
@@ -276,8 +247,8 @@ export default function AppelFondsActions({ coproprietes, showLabel, specialChar
     }
     if (hasBudgetPrev) {
       setTitre(`Calendrier de financement du budget prévisionnel et du fonds travaux ${budgetYear}`);
-    } else if (hasTravaux && newPostes.length === 1) {
-      setTitre(`Appel de fonds travaux — ${newPostes[0].libelle}`);
+    } else if (hasTravaux && ag.resolutions.length === 1) {
+      setTitre(`Appel de fonds travaux — ${ag.resolutions[0].titre}`);
     } else if (hasTravaux) {
       setTitre(`Appel de fonds travaux ${agYear}`);
     } else {
@@ -358,74 +329,10 @@ export default function AppelFondsActions({ coproprietes, showLabel, specialChar
         .in('type_resolution', ['budget_previsionnel', 'revision_budget', 'fonds_travaux', 'revision_fonds_travaux', 'calendrier_financement', 'travaux'])
         .eq('statut', 'approuvee');
 
-      const grouped: AGWithBudgets[] = ags
-        .flatMap((ag): AGWithBudgets[] => {
-          const agRes = (resolutions ?? []).filter((r) => r.ag_id === ag.id);
-          const calendrier = agRes.find((r) => r.type_resolution === 'calendrier_financement');
-          const votedDates = (calendrier?.budget_postes ?? []).map((p: { libelle: string }) => p.libelle).filter(Boolean);
-
-          const budgetResolutions = agRes.filter((r) =>
-            r.type_resolution === 'budget_previsionnel' || r.type_resolution === 'revision_budget'
-          );
-          const ftResolutions = agRes.filter((r) =>
-            r.type_resolution === 'fonds_travaux' || r.type_resolution === 'revision_fonds_travaux'
-          );
-          const travauxResolutions = agRes.filter((r) => r.type_resolution === 'travaux');
-
-          const toEntry = (res: typeof agRes[number]) => ({
-            id: res.id,
-            titre: res.titre,
-            type_resolution: res.type_resolution,
-            budget_postes: res.budget_postes as BudgetResolution['budget_postes'],
-            fonds_travaux_montant: res.fonds_travaux_montant,
-            montant_travaux: (res as { montant_travaux?: number | null }).montant_travaux ?? null,
-          });
-
-          if (budgetResolutions.length <= 1) {
-            // Cas standard : une seule résolution budgétaire → une entrée
-            // Résolutions travaux sans budget : une entrée par résolution travaux
-            if (budgetResolutions.length === 0 && travauxResolutions.length > 0) {
-              return travauxResolutions.map((tv) => ({
-                ag_id: ag.id,
-                ag_titre: ag.titre,
-                ag_date: ag.date_ag,
-                budgetLabel: tv.titre,
-                votedDates,
-                resolutions: [toEntry(tv)],
-              }));
-            }
-            const allRes = agRes
-              .filter((r) => r.type_resolution !== 'calendrier_financement')
-              .map(toEntry);
-            if (allRes.length === 0) return [];
-            return [{ ag_id: ag.id, ag_titre: ag.titre, ag_date: ag.date_ag, budgetLabel: null, votedDates, resolutions: allRes }];
-          }
-
-          // Plusieurs résolutions budgétaires → une entrée par résolution
-          return budgetResolutions.map((budRes) => {
-            const budYear = extractYearFromTitle(budRes.titre);
-            // Associer les fonds travaux dont l'année correspond (ou sans année dans le titre)
-            const usedFtIds = new Set<string>();
-            const matchingFT = ftResolutions.filter((ft) => {
-              const ftYear = extractYearFromTitle(ft.titre);
-              return ftYear === null || ftYear === budYear;
-            }).filter((ft) => !usedFtIds.has(ft.id) && usedFtIds.add(ft.id));
-
-            const label = budYear
-              ? `${LABELS_BUDGET_TYPE[budRes.type_resolution ?? ''] ?? 'Budget'} ${budYear}`
-              : (LABELS_BUDGET_TYPE[budRes.type_resolution ?? ''] ?? 'Budget');
-
-            return {
-              ag_id: ag.id,
-              ag_titre: ag.titre,
-              ag_date: ag.date_ag,
-              budgetLabel: label,
-              votedDates,
-              resolutions: [budRes, ...matchingFT].map(toEntry),
-            };
-          });
-        })
-        .filter((ag) => ag.resolutions.length > 0);
+      const grouped: AGWithBudgets[] = ags.flatMap((ag) =>
+        grouperResolutionsAg(((resolutions ?? []) as (BudgetResolution & { ag_id: string })[]).filter((r) => r.ag_id === ag.id))
+          .map((entree) => ({ ag_id: ag.id, ag_titre: ag.titre, ag_date: ag.date_ag, ...entree })),
+      );
 
       setAgsDisponibles(grouped);
       setLoadingAGs(false);
@@ -727,7 +634,7 @@ export default function AppelFondsActions({ coproprietes, showLabel, specialChar
                     const agDate = new Date(ag.ag_date.slice(0, 10) + 'T00:00:00');
                     const isFirst = i === 0 || ag.ag_id !== agsDisponibles[i - 1]?.ag_id;
                     return (
-                      <button key={`${ag.ag_id}-${ag.budgetLabel ?? 'default'}`} type="button" onClick={() => selectAG(ag)}
+                      <button key={`${ag.ag_id}-${ag.resolutions[0]?.id}`} type="button" onClick={() => selectAG(ag)}
                         className="w-full flex items-center justify-between gap-3 bg-white hover:bg-blue-50 border border-gray-200 hover:border-blue-300 rounded-xl px-4 py-3 text-left transition-colors">
                         <div className="min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">

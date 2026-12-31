@@ -135,7 +135,7 @@ const FAQ: FaqEntry[] = [
     category: 'ag',
     slug: 'creer-convocation-ag',
     question: "Comment créer et envoyer une convocation d'AG ?",
-    answer: "Depuis « Assemblées », créez une AG (type, date, lieu) et ajoutez les résolutions à l'ordre du jour. Une fois planifiée, le bouton « Envoyer la convocation » génère un PDF et l'envoie par e-mail à tous les copropriétaires. Le délai légal est de 21 jours avant la date de l'AG.",
+    answer: "Depuis « Assemblées », créez une AG (type, date, lieu) et ajoutez les résolutions à l'ordre du jour. Une fois planifiée, le bouton « Envoyer la convocation » envoie par e-mail un PDF avec l'ordre du jour et le formulaire de vote par correspondance. Cet e-mail ne suffit pas juridiquement : notifiez aussi la convocation par lettre recommandée, au moins 21 jours avant l'AG, puis indiquez la date de première présentation sur la page de l'AG.",
   },
   {
     category: 'ag',

@@ -13,17 +13,23 @@ import EmptyState from '@/components/ui/EmptyState';
 import ResolutionActions from './ResolutionActions';
 import ResolutionList from './ResolutionList';
 import AGStatusActions from './AGStatusActions';
-import { AGDelete, AGAnnuler, AGEnvoyerPV, AGEnvoyerConvocation, AGEditInfos } from './AGStatusActions';
+import { AGDelete, AGAnnuler, AGEnvoyerPV, AGEnvoyerConvocation, AGEditInfos, AGRecommande } from './AGStatusActions';
 import PresencePanel from './PresencePanel';
 import { formatDate, formatTime, LABELS_STATUT_AG } from '@/lib/utils';
-import { ArrowLeft as _ArrowLeft, MapPin, CalendarDays, CheckCircle, XCircle, Clock, Video, ChevronRight } from 'lucide-react';
+import { ArrowLeft as _ArrowLeft, MapPin, CalendarDays, Video, ChevronRight, Download } from 'lucide-react';
 import { hasChargesSpecialesAddon, isSubscribed } from '@/lib/subscription';
 import ReadOnlyBanner from '@/components/ui/ReadOnlyBanner';
-import TermTooltip from '@/components/ui/TermTooltip';
-import { PVPDF, ConvocationPDF } from './PDFButtons';
 
 interface Props {
   params: Promise<{ id: string }>;
+}
+
+function PdfLink({ href, label }: { href: string; label: string }) {
+  return (
+    <a href={href} className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors">
+      <Download size={13} /> {label}
+    </a>
+  );
 }
 
 export default async function AGDetailPage({ params }: Props) {
@@ -49,12 +55,12 @@ export default async function AGDetailPage({ params }: Props) {
   ] = await Promise.all([
     db
       .from('assemblees_generales')
-      .select('id, copropriete_id, titre, date_ag, lieu, notes, statut, quorum_atteint, convocation_envoyee_le, pv_envoye_le, coproprietes(id, nom, adresse, ville, code_postal, syndic_id)')
+      .select('id, copropriete_id, titre, date_ag, lieu, notes, statut, convocation_envoyee_le, convocation_recommandee_le, pv_envoye_le, coproprietes(id, nom, adresse, ville, code_postal, syndic_id)')
       .eq('id', id)
       .single(),
     db
       .from('resolutions')
-      .select('id, ag_id, numero, titre, description, statut, majorite, voix_pour, voix_contre, voix_abstention, type_resolution, budget_postes, fonds_travaux_montant, designation_resultats, date_fin_mandat, montant_travaux, devis_url')
+      .select('id, ag_id, numero, titre, description, statut, majorite, voix_pour, voix_contre, voix_abstention, type_resolution, budget_postes, fonds_travaux_montant, designation_resultats, date_fin_mandat, montant_travaux, devis_url, resultat')
       .eq('ag_id', id)
       .order('numero', { ascending: true }),
     // Copropriétaires de la copropriété (pour présences, votes et PV).
@@ -149,10 +155,11 @@ export default async function AGDetailPage({ params }: Props) {
     .filter((c) => !!c.email)
     .map((c) => ({ id: c.id, nom: c.nom, prenom: c.prenom, email: c.email! }));
 
-  const isLaunched = ag.statut === 'en_cours' || ag.statut === 'terminee' || Boolean(ag.convocation_envoyee_le);
-  const canVote = isSyndic && canWrite && (ag.statut === 'en_cours' || ag.statut === 'terminee');
+  const convocationDate = ag.convocation_envoyee_le ?? ag.convocation_recommandee_le;
+  const isLaunched = ag.statut === 'en_cours' || ag.statut === 'terminee' || Boolean(convocationDate);
+  const canVote = isSyndic && canWrite && ag.statut === 'en_cours';
   const canEdit = isSyndic && canWrite && (ag.statut === 'creation' || ag.statut === 'planifiee') && !isLaunched;
-  const needsConvocation = ag.statut === 'planifiee' && !ag.convocation_envoyee_le;
+  const needsConvocation = ag.statut === 'planifiee' && !convocationDate;
   const hasPresences = (presences ?? []).length > 0;
   const toutesResolutionsVotees =
     (resolutions ?? []).length > 0 &&
@@ -160,7 +167,7 @@ export default async function AGDetailPage({ params }: Props) {
   const workflowSteps = [
     { label: 'Brouillon créé', done: true },
     { label: 'Planification validée', done: ['planifiee', 'en_cours', 'terminee'].includes(ag.statut) },
-    { label: 'Convocation envoyée', done: Boolean(ag.convocation_envoyee_le) },
+    { label: 'Convocation envoyée', done: Boolean(convocationDate) },
     { label: 'AG démarrée', done: ['en_cours', 'terminee'].includes(ag.statut), current: ag.statut === 'en_cours' },
     { label: 'PV envoyé', done: Boolean(ag.pv_envoye_le) },
   ];
@@ -168,7 +175,7 @@ export default async function AGDetailPage({ params }: Props) {
     ? 'Cette AG est annulée.'
     : ag.statut === 'creation'
       ? 'Étape suivante : finaliser et planifier l’AG.'
-      : ag.statut === 'planifiee' && !ag.convocation_envoyee_le
+      : needsConvocation
         ? 'Action requise : envoyer la convocation avant de démarrer l’AG.'
         : ag.statut === 'planifiee'
           ? "Étape suivante : démarrer l'AG le jour J."
@@ -178,17 +185,16 @@ export default async function AGDetailPage({ params }: Props) {
               ? 'Étape suivante : envoyer le PV.'
               : 'Parcours AG complété.';
 
-  // Présents + représentés (sans absents) pour VoteParCopro
+  // Participants (présents, représentés, votants par correspondance) pour VoteParCopro
   const voteurs = (presences ?? []).filter((p) => p.statut !== 'absent');
 
-  // Calcul dynamique du quorum à partir des présences et des tantièmes
-  // Seuil légal : 1/4 des tantièmes (25%) pour la 1re convocation (art. 15 décret 1967)
-  const tantièmesPresents = voteurs.reduce(
+  // Participation : il n'existe pas de quorum légal, c'est une information.
+  const tantiemesPresents = voteurs.reduce(
     (sum, p) => sum + (tantiemesMap[p.coproprietaire_id] ?? 0),
     0
   );
-  const pctQuorum = totalTantiemes > 0 ? (tantièmesPresents / totalTantiemes) * 100 : 0;
-  const quorumAtteintCalcule = totalTantiemes > 0 ? pctQuorum >= 25 : false;
+  const pctParticipation = totalTantiemes > 0 ? (tantiemesPresents / totalTantiemes) * 100 : 0;
+  const nextNumero = Math.max(0, ...(resolutions ?? []).map((r) => r.numero)) + 1;
 
   return (
     <div className="max-w-5xl mx-auto space-y-6">
@@ -242,9 +248,8 @@ export default async function AGDetailPage({ params }: Props) {
             agId={id}
             coproprieteId={ag.copropriete_id}
             currentStatut={ag.statut}
-            quorumAtteint={quorumAtteintCalcule}
             toutesResolutionsVotees={toutesResolutionsVotees}
-            convocationEnvoyeeLe={ag.convocation_envoyee_le ?? null}
+            convocationEnvoyeeLe={convocationDate ?? null}
           />
 
           {/* Actions secondaires : e-mails */}
@@ -252,18 +257,16 @@ export default async function AGDetailPage({ params }: Props) {
             <AGEnvoyerConvocation
               agId={id}
               coproprieteId={ag.copropriete_id}
-              ag={agWithCopropriete}
-              resolutions={resolutions ?? []}
               convocationEnvoyeeLe={ag.convocation_envoyee_le ?? null}
               emailStatusByEmail={convocationStatusByEmail}
               recipients={agRecipients}
             />
           )}
-          {/* Documents PDF */}
           {ag.statut === 'planifiee' && !needsConvocation && (
-            <div className="flex items-center gap-2">
-              <ConvocationPDF ag={agWithCopropriete} resolutions={resolutions ?? []} />
-            </div>
+            <>
+              <AGRecommande agId={id} date={ag.convocation_recommandee_le} dateAg={ag.date_ag} />
+              <PdfLink href={`/api/ag/${id}/convocation`} label="Convocation PDF" />
+            </>
           )}
 
           {/* Actions de gestion (modification / suppression) */}
@@ -325,17 +328,7 @@ export default async function AGDetailPage({ params }: Props) {
           pvEnvoyeLe={ag.pv_envoye_le ?? null}
           emailStatusByEmail={pvStatusByEmail}
           recipients={agRecipients}
-          exportSlot={
-            <PVPDF
-              ag={agWithCopropriete}
-              coproprieteId={ag.copropriete_id}
-              resolutions={resolutions ?? []}
-              presences={presences ?? []}
-              votesCopro={votesCopro}
-              coproprietaires={coproprietaires ?? []}
-              tantiemesParCopro={tantiemesMap}
-            />
-          }
+          exportSlot={<PdfLink href={`/api/ag/${id}/pv`} label="Télécharger le PV" />}
         />
       )}
 
@@ -352,20 +345,20 @@ export default async function AGDetailPage({ params }: Props) {
                 </p>
               </div>
               <p className="text-xs text-amber-700">
-                Rappel : prévoyez le délai légal de 21 jours avant la tenue de l&apos;assemblée.
+                La loi impose une notification par lettre recommandée (papier ou électronique) au moins 21 jours avant l&apos;assemblée.
+                Joignez-y les documents nécessaires aux votes (comptes, budget prévisionnel, contrats, devis).
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <AGEnvoyerConvocation
                 agId={id}
                 coproprieteId={ag.copropriete_id}
-                ag={agWithCopropriete}
-                resolutions={resolutions ?? []}
                 convocationEnvoyeeLe={ag.convocation_envoyee_le ?? null}
                 emailStatusByEmail={convocationStatusByEmail}
                 recipients={agRecipients}
               />
-              <ConvocationPDF ag={agWithCopropriete} resolutions={resolutions ?? []} />
+              <PdfLink href={`/api/ag/${id}/convocation`} label="Convocation PDF" />
+              <AGRecommande agId={id} date={ag.convocation_recommandee_le} dateAg={ag.date_ag} />
             </div>
           </div>
         </Card>
@@ -377,44 +370,18 @@ export default async function AGDetailPage({ params }: Props) {
         </Card>
       )}
 
-      {/* Quorum — calculé dynamiquement depuis la feuille de présence */}
-      {(ag.statut === 'en_cours' || ag.statut === 'terminee') && (
-        <Card className="flex items-center gap-4">
-          <div className={`p-2 rounded-full shrink-0 ${
-            !hasPresences ? 'bg-gray-100' : quorumAtteintCalcule ? 'bg-green-100' : 'bg-red-100'
-          }`}>
-            {!hasPresences
-              ? <Clock size={20} className="text-gray-400" />
-              : quorumAtteintCalcule
-                ? <CheckCircle size={20} className="text-green-600" />
-                : <XCircle size={20} className="text-red-500" />}
-          </div>
-          <div className="flex-1 min-w-0">
-            <p className={`text-sm font-semibold ${
-              !hasPresences ? 'text-gray-500' : quorumAtteintCalcule ? 'text-green-700' : 'text-red-600'
-            }`}>
-              <TermTooltip term="quorum">Quorum</TermTooltip> : {!hasPresences ? 'En attente de la feuille de présence' : quorumAtteintCalcule ? 'Atteint' : 'Non atteint'}
-            </p>
-            {hasPresences && totalTantiemes > 0 ? (
-              <div className="mt-1 flex items-center gap-3">
-                <div className="flex-1 h-1.5 bg-gray-100 rounded-full overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all ${quorumAtteintCalcule ? 'bg-green-500' : 'bg-red-400'}`}
-                    style={{ width: `${Math.min(pctQuorum, 100).toFixed(1)}%` }}
-                  />
-                </div>
-                <span className="text-xs font-medium text-gray-600 shrink-0">
-                  {tantièmesPresents.toLocaleString('fr-FR')}&thinsp;/&thinsp;{totalTantiemes.toLocaleString('fr-FR')} tantièmes
-                  ({pctQuorum.toFixed(1)} % &mdash; seuil : 25 %)
-                </span>
-              </div>
-            ) : (
-              <p className="text-xs text-gray-400 mt-0.5">
-                {totalTantiemes === 0
-                  ? 'Renseignez les tantièmes des lots pour un calcul automatique.'
-                  : 'Renseignez les présences pour calculer le quorum.'}
-              </p>
-            )}
+      {/* Participation — la loi n'impose aucun quorum */}
+      {(ag.statut === 'en_cours' || ag.statut === 'terminee') && hasPresences && totalTantiemes > 0 && (
+        <Card>
+          <p className="text-sm font-semibold text-gray-700">Participation</p>
+          <div className="mt-1 flex items-center gap-3">
+            <div className="flex-1 h-1.5 bg-gray-100 rounded-full overflow-hidden">
+              <div className="h-full rounded-full bg-blue-500 transition-all" style={{ width: `${Math.min(pctParticipation, 100).toFixed(1)}%` }} />
+            </div>
+            <span className="text-xs font-medium text-gray-600 shrink-0">
+              {tantiemesPresents.toLocaleString('fr-FR')}&thinsp;/&thinsp;{totalTantiemes.toLocaleString('fr-FR')} tantièmes
+              ({pctParticipation.toFixed(1)} %)
+            </span>
           </div>
         </Card>
       )}
@@ -435,7 +402,7 @@ export default async function AGDetailPage({ params }: Props) {
         <CardHeader
           title="Résolutions"
           description={`${resolutions?.length ?? 0} résolution(s)${canVote && hasPresences ? ' — sélectionnez le vote de chaque copropriétaire' : ''}`}
-          actions={canEdit ? <ResolutionActions agId={id} nextNumero={(resolutions ?? []).length + 1} specialChargesEnabled={specialChargesEnabled} /> : undefined}
+          actions={canEdit ? <ResolutionActions agId={id} nextNumero={nextNumero} specialChargesEnabled={specialChargesEnabled} /> : undefined}
         />
 
         {/* Barre de progression des résolutions */}

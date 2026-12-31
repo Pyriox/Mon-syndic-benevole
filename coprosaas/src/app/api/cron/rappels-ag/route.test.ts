@@ -4,6 +4,8 @@ import type { NextRequest } from 'next/server';
 const fromMock = vi.fn();
 const sendMock = vi.fn();
 
+vi.mock('server-only', () => ({}));
+
 vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: () => ({ from: fromMock }),
 }));

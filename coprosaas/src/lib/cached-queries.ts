@@ -541,6 +541,7 @@ export function getCoproprietaireDashboardSnapshot(userId: string, coproId: stri
         .select('id, titre, date_ag, statut')
         .eq('copropriete_id', coproId)
         .gte('date_ag', new Date().toISOString().split('T')[0])
+        .neq('statut', 'creation')
         .neq('statut', 'terminee')
         .neq('statut', 'annulee')
         .order('date_ag', { ascending: true })

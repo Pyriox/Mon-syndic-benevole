@@ -28,8 +28,8 @@ import { formatRepartitionScope, TYPES_RESOLUTION } from '@/lib/utils';
 import { buildCoproStorageDownloadHref, extractStorageBasename } from '@/lib/storage-path';
 import { ResolutionEdit, ResolutionDelete } from './ResolutionActions';
 import VoteParCopro from './VoteParCopro';
-import VoteActions from './VoteActions';
 import MajoriteTooltip from './MajoriteTooltip';
+import { MAJORITE_LABELS, type ResultatVote } from '@/lib/ag-votes';
 
 type AnyResolution = {
   id: string;
@@ -54,6 +54,7 @@ type AnyResolution = {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   designation_resultats?: any[] | null;
   date_fin_mandat?: string | null;
+  resultat?: ResultatVote | null;
 };
 
 interface ResolutionListProps {
@@ -90,6 +91,7 @@ const labelStatut: Record<string, string> = {
 
 function SortableCard({
   res,
+  agId,
   agStatut,
   canEdit,
   canVote,
@@ -107,7 +109,7 @@ function SortableCard({
   res: AnyResolution;
   onResolutionUpdated: (resolution: AnyResolution) => void;
   onResolutionDeleted: (resolutionId: string) => void;
-} & Omit<ResolutionListProps, 'resolutions' | 'agId'>) {
+} & Omit<ResolutionListProps, 'resolutions'>) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
     useSortable({ id: res.id });
 
@@ -247,6 +249,9 @@ function SortableCard({
           {canVote ? (
             hasPresences && voteurs.length > 0 ? (
               <VoteParCopro
+                // Une feuille de présence modifiée change les votants : la saisie repart de la base.
+                key={voteurs.map((p) => p.coproprietaire_id).join()}
+                agId={agId}
                 resolutionId={res.id}
                 resolutionStatut={res.statut}
                 majorite={res.majorite ?? null}
@@ -256,6 +261,7 @@ function SortableCard({
                 initialVotes={votesCopro
                   .filter((v) => v.resolution_id === res.id)
                   .map((v) => ({ coproprietaire_id: v.coproprietaire_id, vote: v.vote as 'pour' | 'contre' | 'abstention' }))}
+                initialResultat={res.resultat ?? null}
                 presences={voteurs}
                 coproprietaires={coproprietaires}
                 canEdit={agStatut === 'en_cours'}
@@ -265,20 +271,20 @@ function SortableCard({
                 initialDateFinMandat={res.date_fin_mandat ?? null}
               />
             ) : (
-              <VoteActions
-                resolutionId={res.id}
-                voixPour={res.voix_pour ?? 0}
-                voixContre={res.voix_contre ?? 0}
-                voixAbstention={res.voix_abstention ?? 0}
-                statut={res.statut}
-                budgetPostes={res.budget_postes ?? []}
-              />
+              <p className="mt-2 text-xs text-gray-400 italic">
+                Complétez la feuille de présence pour saisir les votes.
+              </p>
             )
           ) : !isPreLaunch ? (
             <div>
+              {(res.resultat?.tours.length ?? 0) > 1 && (
+                <p className="mt-2 text-xs text-gray-500">
+                  Résultat du second vote immédiat : {MAJORITE_LABELS[res.resultat!.tours[1].majorite]}
+                </p>
+              )}
               {(() => {
                 const desig = res.designation_resultats as { id: string; nom: string; prenom: string }[] | null;
-                if (cfg?.designation && desig && desig.length > 0) {
+                if (cfg?.designation && res.statut === 'approuvee' && desig && desig.length > 0) {
                   return (
                     <div className="mt-2 text-xs text-indigo-700 bg-indigo-50 rounded-lg px-3 py-2">
                       <span className="font-medium">Désigné{desig.length > 1 ? 's' : ''} : </span>
@@ -351,7 +357,7 @@ function SortableCard({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          {canEdit && <ResolutionEdit resolution={res} agStatut={agStatut} onUpdated={onResolutionUpdated} specialChargesEnabled={specialChargesEnabled} />}
+          {canEdit && <ResolutionEdit resolution={res} onUpdated={onResolutionUpdated} specialChargesEnabled={specialChargesEnabled} />}
           {canEdit && <ResolutionDelete resolutionId={res.id} onDeleted={onResolutionDeleted} />}
         </div>
       </div>
@@ -379,7 +385,13 @@ export default function ResolutionList({
   };
 
   const handleResolutionDeleted = (resolutionId: string) => {
-    setResolutions((prev) => prev.filter((r) => r.id !== resolutionId));
+    const remaining = resolutions.filter((r) => r.id !== resolutionId).map((r, i) => ({ ...r, numero: i + 1 }));
+    setResolutions(remaining);
+    void Promise.all(
+      remaining
+        .filter((r) => resolutions.find((old) => old.id === r.id)?.numero !== r.numero)
+        .map((r) => supabase.from('resolutions').update({ numero: r.numero }).eq('id', r.id))
+    );
   };
 
   const sensors = useSensors(

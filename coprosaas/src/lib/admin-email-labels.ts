@@ -20,6 +20,7 @@ const TEMPLATE_LABELS: Record<string, string> = {
   ag_convocation_reminder_j7: 'Relance convocation J-7',
   ag_convocation_unopened_relance: 'Relance convocation non ouverte',
   ag_pv: 'Procès-verbal AG',
+  ag_annulation: 'Annulation d’AG',
   ag_ended_syndic_notification: 'Notification fin d’AG',
   invitation: 'Invitation copropriétaire',
   signup_confirmation: 'Confirmation de compte',

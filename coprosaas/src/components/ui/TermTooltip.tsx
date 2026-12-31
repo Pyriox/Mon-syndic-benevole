@@ -54,7 +54,7 @@ const GLOSSARY: Record<string, { label: string; definition: string }> = {
   quorum: {
     label: 'quorum',
     definition:
-      `Nombre minimal de voix (en tantièmes) nécessaire pour que l'assemblée générale puisse valablement délibérer. Sans quorum, l'AG doit être reconvoquée.`,
+      `En copropriété, il n'existe pas de quorum : l'assemblée délibère quel que soit le nombre de participants. Seules les majorités de vote comptent.`,
   },
   majorite: {
     label: 'majorité',

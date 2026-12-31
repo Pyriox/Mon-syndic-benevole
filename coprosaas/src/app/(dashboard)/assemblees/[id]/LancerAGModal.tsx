@@ -7,10 +7,9 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/lazy-client';
-import { logCurrentUserEvent } from '@/lib/actions/log-user-event';
 import Button from '@/components/ui/Button';
 import Modal from '@/components/ui/Modal';
-import { AlertTriangle, PlayCircle, UserCheck, UserX, Users } from 'lucide-react';
+import { AlertTriangle, PlayCircle, UserCheck, UserX, Users, Mail } from 'lucide-react';
 
 function replaceCurrentRoute(router: ReturnType<typeof useRouter>) {
   if (typeof window === 'undefined') return;
@@ -23,7 +22,7 @@ interface Copro {
   prenom: string;
 }
 
-type PresenceStatut = 'present' | 'absent' | 'represente';
+type PresenceStatut = 'present' | 'absent' | 'represente' | 'correspondance';
 
 interface PresenceEntry {
   statut: PresenceStatut;
@@ -51,6 +50,7 @@ const STATUS_OPTIONS: { value: PresenceStatut; label: string; activeClass: strin
   { value: 'present',    label: 'Présent',     activeClass: 'bg-green-100 border-green-300 text-green-700' },
   { value: 'absent',     label: 'Absent',      activeClass: 'bg-gray-200 border-gray-300 text-gray-600' },
   { value: 'represente', label: 'Représenté',  activeClass: 'bg-blue-100 border-blue-300 text-blue-700' },
+  { value: 'correspondance', label: 'Par correspondance', activeClass: 'bg-purple-100 border-purple-300 text-purple-700' },
 ];
 
 export default function LancerAGModal({
@@ -86,7 +86,7 @@ export default function LancerAGModal({
           const ex = existingPresences.find((p) => p.coproprietaire_id === c.id);
           const isExterne = ex?.statut === 'represente' && !ex.represente_par_id && Boolean(ex.represente_par_nom);
           init[c.id] = {
-            statut: (ex?.statut as PresenceStatut) ?? 'present',
+            statut: (ex?.statut as PresenceStatut) ?? 'absent',
             represente_par_id: ex?.represente_par_id ?? '',
             represente_par_nom: ex?.represente_par_nom ?? '',
             represente_type: isExterne ? 'externe' : 'interne',
@@ -123,7 +123,6 @@ export default function LancerAGModal({
       const isRepresente = entry?.statut === 'represente';
       const isExterne = isRepresente && entry?.represente_type === 'externe';
       return {
-        ag_id: agId,
         coproprietaire_id: c.id,
         statut: entry?.statut ?? 'absent',
         represente_par_id: isRepresente && !isExterne && entry?.represente_par_id
@@ -135,34 +134,16 @@ export default function LancerAGModal({
       };
     });
 
-    const { error: upsertError } = await supabase
-      .from('ag_presences')
-      .upsert(rows, { onConflict: 'ag_id,coproprietaire_id' });
-
-    if (upsertError) {
-      setSaveError(`Erreur lors de l'enregistrement des présences : ${upsertError.message}`);
+    const res = await fetch(`/api/ag/${agId}/presences`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lancer: mode === 'launch', presences: rows }),
+    });
+    if (!res.ok) {
+      const payload = await res.json().catch(() => ({}));
+      setSaveError(payload.message ?? "L'enregistrement de la feuille de présence a échoué.");
       setLoading(false);
       return;
-    }
-
-    if (mode === 'launch') {
-      const { error: updateError } = await supabase
-        .from('assemblees_generales')
-        .update({ statut: 'en_cours' })
-        .eq('id', agId)
-        .eq('statut', 'planifiee');
-
-      if (updateError) {
-        setSaveError(`Erreur lors du démarrage de l'AG : ${updateError.message}`);
-        setLoading(false);
-        return;
-      }
-
-      void logCurrentUserEvent({
-        eventType: 'ag_status_changed',
-        label: 'Statut AG modifié : planifiee → en_cours',
-        metadata: { agId, oldStatus: 'planifiee', newStatus: 'en_cours' },
-      }).catch(() => undefined);
     }
 
     setIsOpen(false);
@@ -171,7 +152,7 @@ export default function LancerAGModal({
   };
 
   const presentCount = copros.filter(
-    (c) => presences[c.id]?.statut === 'present' || presences[c.id]?.statut === 'represente',
+    (c) => (presences[c.id]?.statut ?? 'absent') !== 'absent',
   ).length;
 
   const launchButtonLabel = isLaunch
@@ -227,8 +208,9 @@ export default function LancerAGModal({
               <p className="text-sm text-gray-600">
                 Indiquez la situation de chaque copropriétaire pour cette assemblée.{' '}
                 <span className="font-semibold text-blue-700">
-                  {presentCount} présent(s) / représenté(s)
+                  {presentCount} participant(s)
                 </span>
+                {' '}— seuls les présents, représentés et votants par correspondance sont comptés.
               </p>
 
               <div className="max-h-[28rem] overflow-y-auto border border-gray-200 rounded-xl divide-y divide-gray-100">
@@ -255,6 +237,7 @@ export default function LancerAGModal({
                               {opt.value === 'present'    && <UserCheck size={11} />}
                               {opt.value === 'absent'     && <UserX    size={11} />}
                               {opt.value === 'represente' && <Users    size={11} />}
+                              {opt.value === 'correspondance' && <Mail size={11} />}
                               {opt.label}
                             </button>
                           ))}

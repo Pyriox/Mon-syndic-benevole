@@ -69,7 +69,7 @@ export default async function AssembleesPage({ searchParams }: { searchParams: P
         </span>
       );
     }
-    if (ag.statut === 'planifiee' && !ag.convocation_envoyee_le) {
+    if (ag.statut === 'planifiee' && !ag.convocation_envoyee_le && !ag.convocation_recommandee_le) {
       return (
         <span className="inline-flex items-center gap-1 text-xs font-medium bg-amber-100 text-amber-700 px-2 py-0.5 rounded-full">
           <Mail size={11} />Convocation à envoyer

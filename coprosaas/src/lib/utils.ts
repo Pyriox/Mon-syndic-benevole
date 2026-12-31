@@ -738,7 +738,7 @@ export const TYPES_RESOLUTION: Record<string, TypeResolutionConfig> = {
   },
   conseil_syndical: {
     label: 'Désignation ou renouvellement du conseil syndical',
-    majorite: 'article_24', designation: true, multiple: true, optional: true,
+    majorite: 'article_25', designation: true, multiple: true, optional: true,
     hasBudget: false, hasFondsTravaux: false, hasTravaux: false,
   },
   travaux: {

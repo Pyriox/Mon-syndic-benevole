@@ -14,17 +14,14 @@ import { logCurrentUserEvent } from '@/lib/actions/log-user-event';
 import Button from '@/components/ui/Button';
 import Modal from '@/components/ui/Modal';
 import {
-  formatDate,
   formatDateTime,
   getParisDateInputValue,
   getParisTimeInputValue,
-  getParisYear,
   toParisISOString,
 } from '@/lib/utils';
-import { buildConvocationPdfDisplayName, buildConvocationPdfFileName } from '@/lib/pdf-filenames';
+import { joursAvantAg } from '@/lib/ag-votes';
 import { CheckCircle, Trash2, XCircle, Send, CalendarCheck, Pencil, Video, AlertTriangle, Mail } from 'lucide-react';
 import LancerAGModal from './LancerAGModal';
-import type { ConvocationAGData, ConvocationResolution } from './ConvocationPDF';
 
 type EmailSendSummary = {
   level: 'success' | 'warning' | 'error';
@@ -34,52 +31,6 @@ type EmailSendSummary = {
 
 type AgEmailStatut = 'ouvert' | 'envoyé' | 'erreur';
 type AgRecipient = { id: string; nom: string; prenom: string; email: string };
-
-// ---- Helper : trouver ou créer un sous-dossier ----
-async function getOrCreateSubDossier(
-  supabase: ReturnType<typeof createClient>,
-  nom: string,
-  parentId: string | null,
-  syndicId: string
-): Promise<string | null> {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const base = (supabase.from('document_dossiers') as any)
-    .select('id')
-    .eq('syndic_id', syndicId)
-    .eq('nom', nom);
-  const filtered = parentId ? base.eq('parent_id', parentId) : base.is('parent_id', null);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data: existing } = await (filtered as any).maybeSingle();
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  if ((existing as any)?.id) return (existing as any).id;
-
-  const insertPayload: Record<string, string | null | boolean> = { nom, syndic_id: syndicId, is_default: false };
-  if (parentId) insertPayload.parent_id = parentId;
-  const { data: created } = await supabase
-    .from('document_dossiers')
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    .insert(insertPayload as any)
-    .select('id')
-    .single();
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return (created as any)?.id ?? null;
-}
-
-async function getDossierConvocationsAG(
-  supabase: ReturnType<typeof createClient>,
-  syndicId: string,
-  dateAg: string,
-  titreAg: string
-): Promise<string | null> {
-  const year = String(getParisYear(dateAg) ?? new Date().getFullYear());
-  const rootId = await getOrCreateSubDossier(supabase, 'Assemblées Générales', null, syndicId);
-  if (!rootId) return null;
-  const yearId = await getOrCreateSubDossier(supabase, year, rootId, syndicId);
-  if (!yearId) return null;
-  const dateFr = formatDate(dateAg, { day: 'numeric', month: 'long', year: 'numeric' });
-  const agFolderName = `${titreAg} — ${dateFr}`;
-  return getOrCreateSubDossier(supabase, agFolderName, yearId, syndicId);
-}
 
 // ---- Modification de la date/heure et du lieu ----
 export function AGEditInfos({ agId, dateAg, lieu, coproprieteId }: { agId: string; dateAg: string; lieu: string | null; coproprieteId: string }) {
@@ -110,6 +61,7 @@ export function AGEditInfos({ agId, dateAg, lieu, coproprieteId }: { agId: strin
       .eq('id', agId)
       .in('statut', ['creation', 'planifiee'])
       .is('convocation_envoyee_le', null)
+      .is('convocation_recommandee_le', null)
       .select('id');
     if (dbError) { setError(dbError.message); setLoading(false); return; }
     if (!data || data.length === 0) {
@@ -268,12 +220,13 @@ export function AGAnnuler({ agId }: { agId: string }) {
     setLoading(true);
     setError('');
     const res = await fetch(`/api/ag/${agId}/annuler`, { method: 'POST' });
+    const payload = await res.json().catch(() => ({}));
     if (!res.ok) {
-      const payload = await res.json().catch(() => ({}));
       setError(payload.message ?? 'Impossible d\'annuler cette AG.');
       setLoading(false);
       return;
     }
+    if (payload.message) window.alert(payload.message);
     router.refresh();
     setLoading(false);
     setIsOpen(false);
@@ -296,6 +249,7 @@ export function AGAnnuler({ agId }: { agId: string }) {
             <AlertTriangle size={18} className="text-amber-600 shrink-0 mt-0.5" />
             <p className="text-sm text-amber-700">
               L&apos;AG sera conservée avec le statut <strong>« Annulée »</strong> mais ne pourra plus être modifiée.
+              Si la convocation a été envoyée, les copropriétaires recevront un avis d&apos;annulation par e-mail.
             </p>
           </div>
           <p className="text-sm text-gray-600">Confirmer l&apos;annulation de cette assemblée générale ?</p>
@@ -309,6 +263,55 @@ export function AGAnnuler({ agId }: { agId: string }) {
         </div>
       </Modal>
     </>
+  );
+}
+
+// ---- Date du recommandé (fait courir le délai de 21 jours) ----
+export function AGRecommande({ agId, date, dateAg }: { agId: string; date: string | null; dateAg: string }) {
+  const router = useRouter();
+  const [value, setValue] = useState(date ?? '');
+  const [loading, setLoading] = useState(false);
+  const [message, setMessage] = useState('');
+
+  const save = async () => {
+    setLoading(true);
+    setMessage('');
+    const res = await fetch(`/api/ag/${agId}/recommande`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ date: value || null }),
+    });
+    const payload = await res.json().catch(() => ({}));
+    setMessage(payload.message ?? (res.ok ? 'Date enregistrée.' : 'Enregistrement impossible.'));
+    if (res.ok) router.refresh();
+    setLoading(false);
+  };
+
+  return (
+    <div className="w-full space-y-1">
+      <label className="block text-xs font-medium text-gray-600" htmlFor={`recommande-${agId}`}>
+        1re présentation du recommandé
+      </label>
+      <div className="flex items-center gap-2">
+        <input
+          id={`recommande-${agId}`}
+          type="date"
+          value={value}
+          max={getParisDateInputValue(new Date().toISOString())}
+          onChange={(e) => setValue(e.target.value)}
+          className="rounded-lg border border-gray-300 bg-white px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+        />
+        <Button variant="secondary" size="sm" loading={loading} onClick={save} disabled={value === (date ?? '')}>
+          Enregistrer
+        </Button>
+      </div>
+      {message && <p className="text-xs text-amber-700 max-w-xs">{message}</p>}
+      {date && !message && (
+        <p className="text-xs text-gray-400">
+          {joursAvantAg(getParisDateInputValue(dateAg), date)} jour(s) avant l&apos;assemblée
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -388,16 +391,12 @@ function EmailStatusPanel({ recipients, statusMap }: {
 export function AGEnvoyerConvocation({
   agId,
   coproprieteId,
-  ag,
-  resolutions,
   convocationEnvoyeeLe,
   emailStatusByEmail,
   recipients,
 }: {
   agId: string;
   coproprieteId: string;
-  ag: ConvocationAGData;
-  resolutions: ConvocationResolution[];
   convocationEnvoyeeLe?: string | null;
   emailStatusByEmail?: Record<string, AgEmailStatut> | null;
   recipients?: AgRecipient[];
@@ -411,6 +410,7 @@ export function AGEnvoyerConvocation({
   const [emailCount, setEmailCount] = useState<number | null>(null);
   const [sendSummary, setSendSummary] = useState<EmailSendSummary | null>(null);
   const [localEmailStatus, setLocalEmailStatus] = useState<Record<string, AgEmailStatut> | null>(emailStatusByEmail ?? null);
+  const [delaiCourt, setDelaiCourt] = useState('');
 
   useEffect(() => {
     if (!isOpen || emailCount !== null) return;
@@ -430,52 +430,27 @@ export function AGEnvoyerConvocation({
     setError('');
     setSendSummary(null);
     try {
-      // 1. Générer le PDF de convocation (jsPDF chargé à la demande)
-      const { genererConvocationDoc } = await import('./ConvocationPDF');
-      const pdfDoc = genererConvocationDoc(ag, resolutions);
-      const pdfBytes = pdfDoc.output('arraybuffer');
-      const pdfBlob = new Blob([pdfBytes], { type: 'application/pdf' });
-
-      // 2. Trouver/créer Assemblées Générales / Convocations AG
-      const { data: { user } } = await supabase.auth.getUser();
-      const dossierId = user ? await getDossierConvocationsAG(supabase, user.id, ag.date_ag, ag.titre) : null;
-
-      // 3. Uploader le PDF dans la section documents
-      const fileName = buildConvocationPdfFileName({
-        coproprieteNom: ag.coproprietes?.nom,
-        titreAg: ag.titre,
-        dateAg: ag.date_ag,
+      const res = await fetch(`/api/ag/${agId}/envoyer-convocation`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirmerDelaiCourt: Boolean(delaiCourt) }),
       });
-      const documentName = buildConvocationPdfDisplayName({
-        coproprieteNom: ag.coproprietes?.nom,
-        titreAg: ag.titre,
-        dateAg: ag.date_ag,
-      });
-      const uploadForm = new FormData();
-      uploadForm.append('file', pdfBlob, fileName);
-      uploadForm.append('copropriete_id', coproprieteId);
-      uploadForm.append('nom', documentName);
-      uploadForm.append('type', 'convocation_ag');
-      if (dossierId) uploadForm.append('dossier_id', dossierId);
-      await fetch('/api/upload-document', { method: 'POST', body: uploadForm });
-
-      // 4. Envoyer les e-mails de convocation
-      const res = await fetch(`/api/ag/${agId}/envoyer-convocation`, { method: 'POST' });
       const json = await res.json().catch(() => ({}));
+      if (json.delaiCourt) {
+        setDelaiCourt(json.message);
+        return;
+      }
       const sent = Number(json.sent ?? 0);
       const failed = Number(json.failed ?? 0);
       const details = Array.isArray(json.errors) ? json.errors.filter((item: unknown): item is string => typeof item === 'string') : [];
 
       if (!res.ok) {
         const message = json.message ?? "Erreur lors de l'envoi.";
-        setError(message);
         setSendSummary({ level: 'error', message, details });
       } else {
+        setDelaiCourt('');
         if (sent > 0) {
-          const now = new Date().toISOString();
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          await supabase.from('assemblees_generales').update({ convocation_envoyee_le: now } as any).eq('id', agId);
-          setSentDate(now);
+          setSentDate(new Date().toISOString());
           router.refresh();
           // Optimistic status — preserve 'ouvert', set others to 'envoyé'
           const optimistic: Record<string, AgEmailStatut> = { ...localEmailStatus };
@@ -486,20 +461,15 @@ export function AGEnvoyerConvocation({
           setLocalEmailStatus(optimistic);
         }
 
+        // La fenêtre reste ouverte : le message liste les personnes à joindre autrement.
         setSendSummary({
           level: failed > 0 ? 'warning' : 'success',
           message: json.message ?? `${sent} convocation(s) envoyée(s).`,
           details,
         });
-
-        if (failed === 0) {
-          setIsOpen(false);
-        }
       }
     } catch (e) {
-      const message = 'Erreur : ' + (e instanceof Error ? e.message : 'inconnue');
-      setError(message);
-      setSendSummary({ level: 'error', message, details: [] });
+      setError('Erreur : ' + (e instanceof Error ? e.message : 'inconnue'));
     } finally {
       setLoading(false);
     }
@@ -529,7 +499,7 @@ export function AGEnvoyerConvocation({
         )}
       </div>
 
-      <Modal isOpen={isOpen} onClose={() => setIsOpen(false)} title="Envoyer la convocation par e-mail" size="sm">
+      <Modal isOpen={isOpen} onClose={() => { setIsOpen(false); setDelaiCourt(''); }} title="Envoyer la convocation par e-mail" size="sm">
         <div className="space-y-4">
           {sentDate && (
             <div className="flex items-start gap-3 p-3 bg-amber-50 rounded-lg border border-amber-100">
@@ -551,10 +521,15 @@ export function AGEnvoyerConvocation({
             </div>
           )}
           <p className="text-sm text-gray-600">
-            La convocation inclut la date, le lieu et l&apos;ordre du jour complet.
-            L&apos;e-mail sert de notification et renvoie le copropriétaire vers son espace.
-            Le PDF est enregistré dans vos <strong>Documents</strong> (dossier Convocations AG).
+            La convocation est jointe en PDF avec l&apos;ordre du jour et le formulaire de vote par correspondance,
+            puis archivée dans vos <strong>Documents</strong>.
           </p>
+          <p className="text-sm text-amber-800">
+            L&apos;e-mail simple ne suffit pas juridiquement : notifiez aussi la convocation par lettre recommandée.
+          </p>
+          {delaiCourt && (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{delaiCourt}</div>
+          )}
           {sendSummary && (
             <div className={`rounded-lg border px-3 py-2 text-sm ${
               sendSummary.level === 'success'
@@ -579,9 +554,9 @@ export function AGEnvoyerConvocation({
           {error && <p className="text-sm text-red-600">{error}</p>}
           <div className="flex gap-3 pt-1">
             <Button loading={loading} onClick={handleEnvoyer} disabled={emailCount === 0}>
-              <Send size={14} /> {sentDate ? 'Renvoyer' : 'Envoyer'}
+              <Send size={14} /> {delaiCourt ? 'Envoyer malgré le délai' : sentDate ? 'Renvoyer' : 'Envoyer'}
             </Button>
-            <Button variant="secondary" onClick={() => setIsOpen(false)}>Annuler</Button>
+            <Button variant="secondary" onClick={() => { setIsOpen(false); setDelaiCourt(''); }}>Fermer</Button>
           </div>
         </div>
       </Modal>
@@ -637,10 +612,7 @@ export function AGEnvoyerPV({ agId, coproprieteId, pvEnvoyeLe, emailStatusByEmai
         setSendSummary({ level: 'error', message, details });
       } else {
         if (sent > 0) {
-          const now = new Date().toISOString();
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          await supabase.from('assemblees_generales').update({ pv_envoye_le: now } as any).eq('id', agId);
-          setSentDate(now);
+          setSentDate(new Date().toISOString());
           // Optimistic status — preserve 'ouvert', set others to 'envoyé'
           const optimistic: Record<string, AgEmailStatut> = { ...localEmailStatus };
           for (const r of recipients ?? []) {
@@ -655,10 +627,6 @@ export function AGEnvoyerPV({ agId, coproprieteId, pvEnvoyeLe, emailStatusByEmai
           message: json.message ?? `${sent} PV envoyé(s).`,
           details,
         });
-
-        if (failed === 0) {
-          setIsOpen(false);
-        }
       }
     } catch {
       const message = 'Erreur réseau.';
@@ -715,7 +683,10 @@ export function AGEnvoyerPV({ agId, coproprieteId, pvEnvoyeLe, emailStatusByEmai
               </p>
             </div>
           )}
-          <p className="text-sm text-gray-600">L&apos;e-mail sert de notification. Le copropriétaire consultera ensuite le PV dans son espace Documents.</p>
+          <p className="text-sm text-gray-600">
+            Le procès-verbal est joint en PDF. L&apos;e-mail ne fait pas courir le délai de contestation :
+            notifiez-le par lettre recommandée aux opposants et aux absents.
+          </p>
           {sendSummary && (
             <div className={`rounded-lg border px-3 py-2 text-sm ${
               sendSummary.level === 'success'
@@ -754,7 +725,6 @@ interface AGStatusActionsProps {
   agId: string;
   coproprieteId: string;
   currentStatut: string;
-  quorumAtteint: boolean;
   toutesResolutionsVotees: boolean;
   convocationEnvoyeeLe?: string | null;
 }
@@ -763,7 +733,6 @@ export default function AGStatusActions({
   agId,
   coproprieteId,
   currentStatut,
-  quorumAtteint,
   toutesResolutionsVotees,
   convocationEnvoyeeLe,
 }: AGStatusActionsProps) {
@@ -771,30 +740,39 @@ export default function AGStatusActions({
   const supabase = createClient();
   const [loading, setLoading] = useState(false);
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
-  const [confirmeNoQuorum, setConfirmeNoQuorum] = useState(false);
+  const [error, setError] = useState('');
 
   const handleValiderPlanification = async () => {
     setLoading(true);
-    setIsConfirmOpen(false);
-    await supabase.from('assemblees_generales').update({ statut: 'planifiee' }).eq('id', agId);
+    setError('');
+    const { error: dbError } = await supabase.from('assemblees_generales').update({ statut: 'planifiee' }).eq('id', agId);
+    if (dbError) {
+      setError('La planification a échoué. Vérifiez votre abonnement puis réessayez.');
+      setLoading(false);
+      return;
+    }
     void logCurrentUserEvent({
       eventType: 'ag_status_changed',
       label: 'Statut AG modifié : creation → planifiee',
       coproprieteId: coproprieteId,
       metadata: { agId, coproId: coproprieteId, oldStatus: 'creation', newStatus: 'planifiee' },
     }).catch(() => undefined);
+    setIsConfirmOpen(false);
     router.refresh();
     setLoading(false);
   };
 
   const handleCloturer = async () => {
     setLoading(true);
+    setError('');
+    const res = await fetch(`/api/ag/${agId}/terminer`, { method: 'POST' });
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setError(payload.message ?? 'La clôture a échoué.');
+      setLoading(false);
+      return;
+    }
     setIsConfirmOpen(false);
-    await fetch(`/api/ag/${agId}/terminer`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ quorumAtteint }),
-    });
     router.refresh();
     setLoading(false);
   };
@@ -810,6 +788,7 @@ export default function AGStatusActions({
             <p className="text-sm text-gray-600">
               Le brouillon passera au statut <strong>« Planifiée »</strong>. Vous pourrez ensuite envoyer les convocations par e-mail et préparer le jour J.
             </p>
+            {error && <p className="text-sm text-red-600">{error}</p>}
             <div className="flex gap-3 pt-1">
               <Button variant="primary" loading={loading} onClick={handleValiderPlanification}>
                 <CalendarCheck size={14} /> Confirmer et planifier
@@ -849,36 +828,13 @@ export default function AGStatusActions({
                 </p>
               </div>
             )}
-            <div className={`flex items-start gap-3 p-3 rounded-lg border ${quorumAtteint ? 'bg-green-50 border-green-100' : 'bg-amber-50 border-amber-100'}`}>
-              {quorumAtteint
-                ? <CheckCircle size={18} className="text-green-600 shrink-0 mt-0.5" />
-                : <AlertTriangle size={18} className="text-amber-600 shrink-0 mt-0.5" />}
-              <p className={`text-sm ${quorumAtteint ? 'text-green-700' : 'text-amber-700'}`}>
-                {quorumAtteint
-                  ? "Le quorum est atteint. L'AG peut être clôturée normalement."
-                  : "Attention : le quorum n'est pas atteint. La clôture sera quand même enregistrée."}
-              </p>
-            </div>
-            {!quorumAtteint && (
-              <label className="flex items-start gap-3 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={confirmeNoQuorum}
-                  onChange={e => setConfirmeNoQuorum(e.target.checked)}
-                  className="mt-0.5 h-4 w-4 shrink-0 rounded border-gray-300 text-amber-600 focus:ring-amber-500"
-                />
-                <span className="text-sm text-gray-700">
-                  Je confirme avoir pris connaissance du défaut de quorum et souhaite quand même clôturer
-                  (2e convocation ou décision consciente).
-                </span>
-              </label>
-            )}
-            <p className="text-sm text-gray-600">Confirmer la clôture de l&apos;assemblée ? Cette action est irréversible.</p>
+            <p className="text-sm text-gray-600">Confirmer la clôture de l&apos;assemblée ? Les votes et la feuille de présence seront figés. Cette action est irréversible.</p>
+            {error && <p className="text-sm text-red-600">{error}</p>}
             <div className="flex gap-3 pt-1">
-              <Button variant="success" loading={loading} onClick={handleCloturer} disabled={!toutesResolutionsVotees || (!quorumAtteint && !confirmeNoQuorum)}>
+              <Button variant="success" loading={loading} onClick={handleCloturer} disabled={!toutesResolutionsVotees}>
                 <CheckCircle size={14} /> Clôturer définitivement
               </Button>
-              <Button variant="secondary" onClick={() => { setIsConfirmOpen(false); setConfirmeNoQuorum(false); }}>Annuler</Button>
+              <Button variant="secondary" onClick={() => setIsConfirmOpen(false)}>Annuler</Button>
             </div>
           </div>
         </Modal>

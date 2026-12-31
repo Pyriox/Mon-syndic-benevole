@@ -8,11 +8,16 @@ import {
 } from '@/lib/emails/syndic-notifications';
 import { pushNotification, pushAdminAlert } from '@/lib/notification-center';
 import { trackEmailDelivery } from '@/lib/email-delivery';
-import { getSuppressedEmails } from '@/lib/email-suppression';
+import { getSuppressedEmails, normalizeSuppressionEmail } from '@/lib/email-suppression';
 import { getCronAuthState } from '@/lib/cron-auth';
+import { loadAgContext, type AgContext } from '@/lib/ag-server';
+import { retryAgEmail } from '@/lib/ag-emails-send';
+import { isSubscribed } from '@/lib/subscription';
 
 const resend = new Resend(process.env.RESEND_API_KEY);
 const FROM = `Mon Syndic Bénévole <${process.env.EMAIL_FROM ?? 'noreply@mon-syndic-benevole.fr'}>`;
+
+export const maxDuration = 300;
 
 function addDays(base: Date, days: number): string {
   const d = new Date(base);
@@ -40,8 +45,9 @@ export async function GET(req: NextRequest) {
 
   const { data: agsJ14 } = await admin
     .from('assemblees_generales')
-    .select('id, copropriete_id, titre, date_ag, lieu, convocation_envoyee_le, convocation_rappel_j14_at, coproprietes(nom, syndic_id)')
+    .select('id, copropriete_id, titre, date_ag, lieu, convocation_envoyee_le, convocation_rappel_j14_at, coproprietes!inner(nom, syndic_id, plan)')
     .eq('statut', 'planifiee')
+    .in('coproprietes.plan', ['actif', 'essai'])
     .gt('date_ag', j7)
     .lte('date_ag', j14)
     .not('convocation_envoyee_le', 'is', null)
@@ -49,8 +55,9 @@ export async function GET(req: NextRequest) {
 
   const { data: agsJ7 } = await admin
     .from('assemblees_generales')
-    .select('id, copropriete_id, titre, date_ag, lieu, convocation_envoyee_le, convocation_rappel_j7_at, coproprietes(nom, syndic_id)')
+    .select('id, copropriete_id, titre, date_ag, lieu, convocation_envoyee_le, convocation_rappel_j7_at, coproprietes!inner(nom, syndic_id, plan)')
     .eq('statut', 'planifiee')
+    .in('coproprietes.plan', ['actif', 'essai'])
     .gte('date_ag', today)
     .lte('date_ag', j7)
     .not('convocation_envoyee_le', 'is', null)
@@ -67,7 +74,9 @@ export async function GET(req: NextRequest) {
       .select('id, nom, prenom, email, user_id, copropriete_id')
       .in('copropriete_id', allCoproIds)
       .not('email', 'is', null);
+    const suppressed = await getSuppressedEmails((allRecipients ?? []).map((cp) => cp.email as string));
     for (const cp of allRecipients ?? []) {
+      if (suppressed.has(normalizeSuppressionEmail(cp.email as string))) continue;
       const list = recipientsByCopro.get(cp.copropriete_id) ?? [];
       list.push({ id: cp.id, nom: cp.nom, prenom: cp.prenom, email: cp.email as string, user_id: cp.user_id });
       recipientsByCopro.set(cp.copropriete_id, list);
@@ -240,57 +249,57 @@ export async function GET(req: NextRequest) {
     console.warn('[cron/rappels-ag] Limite de retries atteinte (200) — file partiellement traitée, certains retries reportés au prochain run');
   }
 
-  // Batch-load AGs et coproprietaires pour les retries (évite N+1)
   const retrySuppressed = await getSuppressedEmails((retryRows ?? []).map((r) => r.recipient_email as string));
-  const validRetryRows = (retryRows ?? []).filter((r) => r.ag_id && r.copropriete_id
-    && !retrySuppressed.has(String(r.recipient_email).trim().toLowerCase()));
-  const uniqueRetryAgIds = [...new Set(validRetryRows.map((r) => r.ag_id as string))];
-  const { data: batchRetryAGs } = uniqueRetryAgIds.length > 0
-    ? await admin
-        .from('assemblees_generales')
-        .select('id, titre, date_ag, lieu, coproprietes(nom)')
-        .in('id', uniqueRetryAgIds)
-    : { data: [] };
-  type BatchRetryAG = { id: string; titre: string; date_ag: string; lieu: string | null; coproprietes: { nom: string } | { nom: string }[] | null };
-  const retryAgMap = new Map<string, BatchRetryAG>();
-  for (const ag of (batchRetryAGs ?? []) as unknown as BatchRetryAG[]) retryAgMap.set(ag.id, ag);
+  const contexts = new Map<string, AgContext | null>();
+  const abandon = (id: string) => admin.from('email_deliveries').update({ next_retry_at: null }).eq('id', id);
 
-  const uniqueRetryCoproIds = [...new Set(validRetryRows.map((r) => r.copropriete_id as string))];
-  const { data: batchRetryCps } = uniqueRetryCoproIds.length > 0
-    ? await admin
-        .from('coproprietaires')
-        .select('nom, prenom, email, copropriete_id')
-        .in('copropriete_id', uniqueRetryCoproIds)
-    : { data: [] };
-  const retryCpMap = new Map<string, { nom: string; prenom: string }>();
-  for (const cp of batchRetryCps ?? []) {
-    if (cp.email) retryCpMap.set(`${cp.copropriete_id}:${String(cp.email).trim().toLowerCase()}`, { nom: cp.nom, prenom: cp.prenom });
-  }
+  for (const row of retryRows ?? []) {
+    const email = normalizeSuppressionEmail(String(row.recipient_email));
+    if (!row.ag_id || retrySuppressed.has(email)) {
+      await abandon(row.id);
+      continue;
+    }
 
-  for (const row of validRetryRows) {
-    const ag = retryAgMap.get(row.ag_id as string);
-    if (!ag) continue;
+    if (!contexts.has(row.ag_id)) {
+      try {
+        contexts.set(row.ag_id, await loadAgContext(admin, row.ag_id));
+      } catch (error) {
+        console.error('[cron/rappels-ag] Lecture AG impossible pour un retry:', error);
+        continue;
+      }
+    }
+    const context = contexts.get(row.ag_id);
+    const membre = context?.membres.find((m) => (m.email
+      ? normalizeSuppressionEmail(m.email) === email
+      : m.user_id !== null && m.user_id === row.recipient_user_id));
 
-    const copro = Array.isArray(ag.coproprietes) ? ag.coproprietes[0] : ag.coproprietes;
-    const cp = retryCpMap.get(`${row.copropriete_id}:${row.recipient_email.trim().toLowerCase()}`);
+    // Plus rien à envoyer : AG annulée, tenue ou passée, destinataire retiré, abonnement clos.
+    if (!context || !membre || context.ag.statut !== 'planifiee'
+      || context.ag.date_ag.slice(0, 10) < today || !isSubscribed(context.copro.plan)) {
+      await abandon(row.id);
+      continue;
+    }
 
-    const subject = buildAGReminderSubject({
-      coproprieteNom: copro?.nom ?? '',
-      dateAg: ag.date_ag,
-      kind: 'unopened',
-    });
-
-    const html = buildAGReminderEmail({
-      prenom: cp?.prenom ?? 'Coproprietaire',
-      nom: cp?.nom ?? '',
-      coproprieteNom: copro?.nom ?? '',
-      agTitre: ag.titre,
-      dateAg: ag.date_ag,
-      lieu: ag.lieu,
-      kind: 'unopened',
-    });
-
-    const result = await resend.emails.send({ from: FROM, to: row.recipient_email, subject, html });
+    let result;
+    if (row.template_key === 'ag_convocation') {
+      result = await retryAgEmail(context, 'convocation', membre, row.recipient_email);
+    } else {
+      const kind = row.template_key === 'ag_convocation_reminder_j14' ? 'j14' : 'j7';
+      result = await resend.emails.send({
+        from: FROM,
+        to: row.recipient_email,
+        subject: buildAGReminderSubject({ coproprieteNom: context.copro.nom, dateAg: context.ag.date_ag, kind }),
+        html: buildAGReminderEmail({
+          prenom: '',
+          nom: membre.nom,
+          coproprieteNom: context.copro.nom,
+          agTitre: context.ag.titre,
+          dateAg: context.ag.date_ag,
+          lieu: context.ag.lieu,
+          kind,
+        }),
+      });
+    }
 
     if (result.error) {
       const count = (row.retry_count ?? 0) + 1;
@@ -331,6 +340,10 @@ export async function GET(req: NextRequest) {
         last_error: null,
       })
       .eq('id', row.id);
+
+    if (row.template_key === 'ag_convocation' && !context.ag.convocation_envoyee_le) {
+      await admin.from('assemblees_generales').update({ convocation_envoyee_le: new Date().toISOString() }).eq('id', row.ag_id);
+    }
 
     retries++;
   }
@@ -418,11 +431,13 @@ export async function GET(req: NextRequest) {
 
   const { data: agsManquantes } = await admin
     .from('assemblees_generales')
-    .select('id, copropriete_id, titre, date_ag, coproprietes(nom, syndic_id)')
+    .select('id, copropriete_id, titre, date_ag, coproprietes!inner(nom, syndic_id, plan)')
     .eq('statut', 'planifiee')
+    .in('coproprietes.plan', ['actif', 'essai'])
     .gt('date_ag', today)
     .lte('date_ag', in30days)
     .is('convocation_envoyee_le', null)
+    .is('convocation_recommandee_le', null)
     .lt('created_at', createdBeforeStr);
 
   for (const ag of agsManquantes ?? []) {

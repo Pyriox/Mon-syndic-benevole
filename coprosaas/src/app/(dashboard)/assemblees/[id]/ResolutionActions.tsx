@@ -113,7 +113,6 @@ export default function ResolutionActions({ agId, showLabel, nextNumero, special
     titre: '',
     description: '',
     majorite: '',
-    statut: 'en_attente',
   });
   const [budgetPostes, setBudgetPostes] = useState<PosteBudgetForm[]>([]);
   const [fondsTravaux, setFondsTravaux] = useState('');
@@ -217,7 +216,7 @@ export default function ResolutionActions({ agId, showLabel, nextNumero, special
       titre: formData.titre.trim(),
       description: formData.description.trim() || null,
       majorite: formData.majorite || null,
-      statut: formData.statut,
+      statut: 'en_attente',
       voix_pour: 0,
       voix_contre: 0,
       voix_abstention: 0,
@@ -235,8 +234,9 @@ export default function ResolutionActions({ agId, showLabel, nextNumero, special
     }
 
     setIsOpen(false);
+    setLoading(false);
     setTypeResolution('libre');
-    setFormData({ titre: '', description: '', majorite: '', statut: 'en_attente' });
+    setFormData({ titre: '', description: '', majorite: '' });
     setBudgetPostes([]);
     setFondsTravaux('');
     setMontantTravaux('');
@@ -270,17 +270,7 @@ export default function ResolutionActions({ agId, showLabel, nextNumero, special
 
           <Input label="Titre" name="titre" value={formData.titre} onChange={handleChange} placeholder="Titre de la résolution" required />
 
-          <div className="grid grid-cols-2 gap-3">
-            <Select label="Statut" name="statut" value={formData.statut} onChange={handleChange}
-              options={[
-                { value: 'en_attente', label: 'En attente' },
-                { value: 'approuvee', label: 'Approuvée' },
-                { value: 'refusee', label: 'Refusée' },
-                { value: 'reportee', label: 'Reportée' },
-              ]}
-            />
-            <Select label="Type de majorité" name="majorite" value={formData.majorite} onChange={handleChange} options={MAJORITE_OPTIONS} />
-          </div>
+          <Select label="Type de majorité" name="majorite" value={formData.majorite} onChange={handleChange} options={MAJORITE_OPTIONS} />
 
           <Textarea label="Description (optionnel)" name="description" value={formData.description} onChange={handleChange} rows={2} />
 
@@ -440,16 +430,13 @@ interface Resolution {
 
 export function ResolutionEdit({
   resolution,
-  agStatut,
   onUpdated,
   specialChargesEnabled = true,
 }: {
   resolution: Resolution;
-  agStatut?: string;
   onUpdated?: (resolution: Resolution) => void;
   specialChargesEnabled?: boolean;
 }) {
-  const isPreLaunch = agStatut === 'creation' || agStatut === 'planifiee';
   const supabase = createClient();
   const [isOpen, setIsOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -458,10 +445,6 @@ export function ResolutionEdit({
     titre: resolution.titre,
     description: resolution.description ?? '',
     majorite: resolution.majorite ?? '',
-    statut: resolution.statut,
-    voix_pour: String(resolution.voix_pour),
-    voix_contre: String(resolution.voix_contre),
-    voix_abstention: String(resolution.voix_abstention),
   });
   const [budgetPostes, setBudgetPostes] = useState<PosteBudgetForm[]>(
     mapBudgetPostesToForm(resolution.budget_postes ?? [])
@@ -541,10 +524,6 @@ export function ResolutionEdit({
       return;
     }
 
-    const nextStatut = isPreLaunch ? 'en_attente' : formData.statut;
-    const nextVoixPour = isPreLaunch ? 0 : (parseInt(formData.voix_pour) || 0);
-    const nextVoixContre = isPreLaunch ? 0 : (parseInt(formData.voix_contre) || 0);
-    const nextVoixAbstention = isPreLaunch ? 0 : (parseInt(formData.voix_abstention) || 0);
     const nextBudgetPostes = editPostesValides.length > 0 ? editPostesValides : null;
     const nextFondsTravaux = typeConfig.hasFondsTravaux && fondsTravaux ? parseFloat(fondsTravaux) : null;
     const nextMontantTravaux = typeConfig.hasTravaux && montantTravaux ? parseFloat(montantTravaux) : null;
@@ -574,10 +553,6 @@ export function ResolutionEdit({
       titre: formData.titre.trim(),
       description: formData.description.trim() || null,
       majorite: formData.majorite || null,
-      statut: nextStatut,
-      voix_pour: nextVoixPour,
-      voix_contre: nextVoixContre,
-      voix_abstention: nextVoixAbstention,
       budget_postes: nextBudgetPostes,
       fonds_travaux_montant: nextFondsTravaux,
       montant_travaux: nextMontantTravaux,
@@ -590,10 +565,6 @@ export function ResolutionEdit({
       titre: formData.titre.trim(),
       description: formData.description.trim() || null,
       majorite: formData.majorite || null,
-      statut: nextStatut,
-      voix_pour: nextVoixPour,
-      voix_contre: nextVoixContre,
-      voix_abstention: nextVoixAbstention,
       budget_postes: nextBudgetPostes,
       fonds_travaux_montant: nextFondsTravaux,
       montant_travaux: nextMontantTravaux,
@@ -616,28 +587,13 @@ export function ResolutionEdit({
               Type : {TYPES_RESOLUTION[typeResolution]?.label ?? typeResolution}
             </div>
           )}
-          {!isPreLaunch && (
-            <Select label="Statut" name="statut" value={formData.statut} onChange={handleChange}
-              options={[
-                { value: 'en_attente', label: 'En attente' },
-                { value: 'approuvee', label: 'Approuvée' },
-                { value: 'refusee', label: 'Refusée' },
-                { value: 'reportee', label: 'Reportée' },
-              ]}
-            />
-          )}
           <Input label="Titre" name="titre" value={formData.titre} onChange={handleChange} required />
-          {typeResolution === 'libre' ? (
+          <div>
             <Select label="Type de majorité" name="majorite" value={formData.majorite} onChange={handleChange} options={MAJORITE_OPTIONS} />
-          ) : (
-            <div>
-              <p className="block text-sm font-medium text-gray-700 mb-1">Type de majorité</p>
-              <div className="px-3 py-2 rounded-lg border border-gray-200 bg-gray-50 text-sm text-gray-500">
-                {MAJORITE_OPTIONS.find((o) => o.value === formData.majorite)?.label ?? formData.majorite ?? '—'}
-                <span className="ml-2 text-xs text-gray-400">(défini par le type de résolution)</span>
-              </div>
-            </div>
-          )}
+            {typeResolution !== 'libre' && (
+              <p className="mt-1 text-xs text-gray-400">Majorité habituelle pour ce type : modifiez-la si la décision en relève d&apos;une autre.</p>
+            )}
+          </div>
           <Textarea label="Description (optionnel)" name="description" value={formData.description} onChange={handleChange} rows={2} />
 
           {typeConfig.hasFondsTravaux && (
@@ -755,16 +711,6 @@ export function ResolutionEdit({
             </div>
           )}
 
-          {!isPreLaunch && (
-            <div>
-              <p className="text-sm font-medium text-gray-700 mb-2">Résultats du vote</p>
-              <div className="grid grid-cols-3 gap-3">
-                <Input label="Pour" name="voix_pour" type="number" min="0" value={formData.voix_pour} onChange={handleChange} />
-                <Input label="Contre" name="voix_contre" type="number" min="0" value={formData.voix_contre} onChange={handleChange} />
-                <Input label="Abstentions" name="voix_abstention" type="number" min="0" value={formData.voix_abstention} onChange={handleChange} />
-              </div>
-            </div>
-          )}
           {error && <p className="text-sm text-red-600">{error}</p>}
           <div className="flex gap-3 pt-1">
             <Button type="submit" loading={loading}>Enregistrer</Button>

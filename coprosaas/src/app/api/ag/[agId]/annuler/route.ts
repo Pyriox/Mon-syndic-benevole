@@ -1,61 +1,46 @@
+// ============================================================
+// Route : POST /api/ag/[agId]/annuler
+// Annule une AG planifiée ou en cours et prévient les copropriétaires
+// déjà convoqués.
+// ============================================================
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@/lib/supabase/server';
+import { agRpcError, requireAgSyndic } from '@/lib/ag-server';
+import { resumeEnvoi, sendAgEmails } from '@/lib/ag-emails-send';
 import { logEventForEmail } from '@/lib/user-event-log';
 
-export async function POST(
-  _req: NextRequest,
-  { params }: { params: Promise<{ agId: string }> }
-) {
+export const maxDuration = 60;
+
+export async function POST(_req: NextRequest, { params }: { params: Promise<{ agId: string }> }) {
   const { agId } = await params;
+  const access = await requireAgSyndic(agId, { abonnement: false });
+  if ('response' in access) return access.response;
+  const { user, admin, context } = access;
+  const { ag } = context;
 
-  const authClient = await createClient();
-  const {
-    data: { user },
-  } = await authClient.auth.getUser();
+  const { data: previous, error } = await admin.rpc('ag_annuler', { p_ag_id: agId, p_user_id: user.id });
+  if (error) return agRpcError(error);
 
-  if (!user) return NextResponse.json({ message: 'Non autorisé' }, { status: 401 });
-
-  const supabase = authClient;
-
-  const { data: ag } = await supabase
-    .from('assemblees_generales')
-    .select('id, titre, statut, convocation_envoyee_le, copropriete_id, coproprietes(syndic_id)')
-    .eq('id', agId)
-    .single();
-
-  if (!ag) return NextResponse.json({ message: 'AG introuvable' }, { status: 404 });
-
-  const copro = Array.isArray(ag.coproprietes) ? ag.coproprietes[0] : ag.coproprietes;
-  if (!copro || copro.syndic_id !== user.id) {
-    return NextResponse.json({ message: 'Accès refusé' }, { status: 403 });
+  let message = 'AG annulée (historique conservé).';
+  if (ag.convocation_envoyee_le || ag.convocation_recommandee_le) {
+    try {
+      const result = await sendAgEmails(admin, context, 'annulation');
+      message += ` ${resumeEnvoi(result, "avis d'annulation")}`;
+    } catch (sendError) {
+      console.error('[ag/annuler] avis non envoyés :', sendError);
+      message += " Les avis d'annulation n'ont pas pu être envoyés : prévenez les copropriétaires.";
+    }
   }
-
-  if (ag.statut === 'annulee') {
-    return NextResponse.json({ message: 'Cette AG est déjà annulée.' }, { status: 409 });
-  }
-
-  const isLaunched = ag.statut === 'en_cours' || ag.statut === 'terminee' || Boolean(ag.convocation_envoyee_le);
-  if (!isLaunched && ag.statut !== 'planifiee') {
-    return NextResponse.json({ message: 'Cette AG ne peut pas être annulée dans son état actuel.' }, { status: 409 });
-  }
-
-  const { error } = await supabase
-    .from('assemblees_generales')
-    .update({ statut: 'annulee' })
-    .eq('id', agId);
-
-  if (error) return NextResponse.json({ message: 'Erreur annulation : ' + error.message }, { status: 500 });
 
   if (user.email) {
     await logEventForEmail({
       email: user.email,
       eventType: 'ag_status_changed',
-      label: `Statut AG modifié : ${ag.statut} → annulee (${ag.titre})`,
+      label: `Statut AG modifié : ${previous} → annulee (${ag.titre})`,
       severity: 'warning',
-      coproprieteId: (ag as { copropriete_id?: string }).copropriete_id,
-      metadata: { agId, oldStatus: ag.statut, newStatus: 'annulee' },
+      coproprieteId: ag.copropriete_id,
+      metadata: { agId, oldStatus: previous, newStatus: 'annulee' },
     });
   }
 
-  return NextResponse.json({ message: 'AG annulée (historique conservé).' });
+  return NextResponse.json({ message });
 }

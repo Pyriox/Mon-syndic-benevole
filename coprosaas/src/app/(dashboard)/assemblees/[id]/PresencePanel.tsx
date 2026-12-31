@@ -43,6 +43,7 @@ export default function PresencePanel({
   const presents   = presences.filter((p) => p.statut === 'present').length;
   const representes = presences.filter((p) => p.statut === 'represente').length;
   const absents    = presences.filter((p) => p.statut === 'absent').length;
+  const correspondance = presences.filter((p) => p.statut === 'correspondance').length;
 
   return (
     <Card>
@@ -51,7 +52,7 @@ export default function PresencePanel({
         description={
           presences.length === 0
             ? 'Aucune présence enregistrée'
-            : `${presents} présent(s) · ${representes} représenté(s) · ${absents} absent(s)`
+            : `${presents} présent(s) · ${representes} représenté(s) · ${correspondance} par correspondance · ${absents} absent(s)`
         }
         actions={
           canEdit ? (
@@ -87,6 +88,9 @@ export default function PresencePanel({
                   <span className="flex items-center gap-1 text-gray-400 text-xs">
                     <UserX size={12} /> Absent
                   </span>
+                )}
+                {p.statut === 'correspondance' && (
+                  <span className="text-purple-600 text-xs font-medium">Vote par correspondance</span>
                 )}
                 {p.statut === 'represente' && (
                   <span className="flex items-center gap-1 text-blue-600 text-xs font-medium">

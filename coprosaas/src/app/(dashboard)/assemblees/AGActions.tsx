@@ -107,7 +107,7 @@ function buildOrdinaryTemplates(referenceYear: number): Omit<WizardResolution, '
     // ── Points facultatifs ───────────────────────────────────────────────────
     { id: 'r10', numero: 10, titre: 'Désignation ou renouvellement du conseil syndical',
       description: 'Élection des membres du conseil syndical. Facultatif.',
-      majorite: 'article_24', type_resolution: 'conseil_syndical', optional: true, hasBudget: false, hasFondsTravaux: false, isDesignation: true },
+      majorite: 'article_25', type_resolution: 'conseil_syndical', optional: true, hasBudget: false, hasFondsTravaux: false, isDesignation: true },
     { id: 'r11', numero: 11, titre: `Révision du budget prévisionnel ${currentExerciseYear}`,
       description: `Ajustement facultatif du budget de l'exercice ${currentExerciseYear}. Indiquez les postes modifiés si nécessaire.`,
       majorite: 'article_24', type_resolution: 'revision_budget', optional: true, hasBudget: true, hasFondsTravaux: false, isDesignation: false },
@@ -116,7 +116,7 @@ function buildOrdinaryTemplates(referenceYear: number): Omit<WizardResolution, '
       majorite: 'article_24', type_resolution: 'revision_fonds_travaux', optional: true, hasBudget: false, hasFondsTravaux: true, isDesignation: false },
     { id: 'r13', numero: 13, titre: 'Autorisation de travaux sur parties communes',
       description: "Vote d'autorisation et de financement de travaux sur les parties communes (hors entretien courant déjà budgété). Détaillez les postes et le montant estimatif.",
-      majorite: 'article_25', type_resolution: null, optional: true, hasBudget: true, hasFondsTravaux: false, isDesignation: false },
+      majorite: 'article_25', type_resolution: 'travaux', optional: true, hasBudget: true, hasFondsTravaux: false, isDesignation: false },
   ];
 }
 
@@ -301,12 +301,22 @@ export default function AGActions({ coproprietes, showLabel, specialChargesEnabl
           voix_abstention: 0,
           type_resolution: r.type_resolution,
           budget_postes: postesValides.length > 0 ? postesValides : null,
+          // Montant repris à l'import dans les appels de fonds.
+          montant_travaux: r.type_resolution === 'travaux'
+            ? postesValides.reduce((s, p) => s + p.montant, 0) || null
+            : null,
           fonds_travaux_montant: r.hasFondsTravaux && r.fondsTravaux ? parseFloat(r.fondsTravaux) : null,
         };
       });
 
     if (toInsert.length > 0) {
-      await supabase.from('resolutions').insert(toInsert);
+      const { error: resolutionsError } = await supabase.from('resolutions').insert(toInsert);
+      if (resolutionsError) {
+        await supabase.from('assemblees_generales').delete().eq('id', ag.id);
+        setError("L'ordre du jour n'a pas pu être enregistré. Réessayez.");
+        setLoading(false);
+        return;
+      }
     }
 
     // Log événement (keepalive fetch — survit aux navigations immédiates)
