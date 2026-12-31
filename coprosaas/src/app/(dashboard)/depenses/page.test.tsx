@@ -109,6 +109,11 @@ class MockQuery {
   }
 }
 
+// Les fiches des copropriétaires sont lues côté serveur (RLS).
+vi.mock('@/lib/supabase/admin', () => ({
+  createAdminClient: () => ({ from: () => new MockQuery(mockCoproprietairesRows) }),
+}));
+
 vi.mock('@/lib/supabase/server', () => ({
   createClient: vi.fn(async () => ({
     from: (table: string) => {

@@ -18,15 +18,6 @@ function roundToCents(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
-export function resolveAppelBalanceAccountType(appel: {
-  type_appel?: string | null;
-  montant_fonds_travaux?: number | null;
-}): CoproprietaireBalanceAccountType {
-  if (appel.type_appel === 'fonds_travaux') return 'fonds_travaux';
-  if ((appel.montant_fonds_travaux ?? 0) > 0) return 'mixte';
-  return 'principal';
-}
-
 interface ApplyBalanceDeltaParams {
   coproprietaireId: string;
   delta: number;

@@ -18,6 +18,7 @@ import {
   collectAvailableRepartitionGroups,
   formatEuros,
   formatRepartitionScope,
+  getParisDateInputValue,
   repartitionParPostes,
 } from '@/lib/utils';
 import { Plus, Trash2, AlertTriangle, CheckCircle, ChevronDown, ChevronUp, Calendar } from 'lucide-react';
@@ -153,6 +154,7 @@ export default function AppelFondsActions({ coproprietes, showLabel, specialChar
   const [dateSingle, setDateSingle] = useState('');             // versement unique
   const [editableVersements, setEditableVersements] = useState<{ date: string; montant: string }[]>([]); // versements multiples (éditables)
   const [fromAGDates, setFromAGDates] = useState(false);
+  const [importPastAsPaid, setImportPastAsPaid] = useState(false);
   // Générateur automatique
   const [genDateDebut, setGenDateDebut] = useState('');
   const [genPeriodicite, setGenPeriodicite] = useState<'mensuel' | 'trimestriel' | 'semestriel' | 'annuel'>('trimestriel');
@@ -167,14 +169,7 @@ export default function AppelFondsActions({ coproprietes, showLabel, specialChar
 
   // -- Charger les lots ----------------------------------------
   useEffect(() => {
-    if (!isOpen) return;
-
-    if (!coproprieteId) {
-      setLots([]);
-      setLotsLoading(false);
-      setLotsError('');
-      return;
-    }
+    if (!isOpen || !coproprieteId) return;
 
     let cancelled = false;
 
@@ -459,6 +454,7 @@ export default function AppelFondsActions({ coproprietes, showLabel, specialChar
     setGenPeriodicite('trimestriel');
     setTitre('');
     setPostesExpanded(false);
+    setImportPastAsPaid(false);
   };
 
   const startExceptionnel = () => {
@@ -579,6 +575,9 @@ export default function AppelFondsActions({ coproprietes, showLabel, specialChar
     : agImportee?.resolutions.find((r) => r.id === resolutionLieeId)?.type_resolution ?? 'exceptionnel';
 
   const finalDatesCount = useEcheancier ? editableVersements.length : 1;
+  const today = getParisDateInputValue(new Date().toISOString());
+  const pastCount = (useEcheancier ? editableVersements.map((v) => v.date) : [dateSingle])
+    .filter((date) => date && date < today).length;
   const hasLockedSpecialScopes = !specialChargesEnabled && postesPourRepartition.some((poste) => poste.repartition_type === 'groupe');
 
   // -- Soumission ----------------------------------------------
@@ -642,73 +641,40 @@ export default function AppelFondsActions({ coproprietes, showLabel, specialChar
       return;
     }
 
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return;
-
-    const today = new Date().toISOString().slice(0, 10);
-    const isPast = (date: string) => date < today;
-
-    if (finalVersements.length > 1) {
-      const totalPlan = finalVersements.reduce((s, v) => s + (parseFloat(v.montant) || 0), 0);
-      for (let i = 0; i < finalVersements.length; i++) {
-        const vers = finalVersements[i];
-        const versAmount = parseFloat(vers.montant) || 0;
-        const shareRatio = totalPlan > 0 ? versAmount / totalPlan : 1 / finalVersements.length;
-        const { error: err, data: inserted } = await supabase
-          .from('appels_de_fonds')
-          .insert({
-            copropriete_id: coproprieteId,
-            titre: `${titre.trim()} — ${i + 1}/${finalVersements.length}`,
-            montant_total: versAmount,
-            montant_fonds_travaux: montantFTEffectif > 0
-              ? Math.round((montantFTEffectif * shareRatio) * 100) / 100
-              : 0,
-            date_echeance: vers.date,
-            description: JSON.stringify(postesValides.map((p) => ({
-              ...p,
-              montant: Math.round(p.montant * shareRatio * 100) / 100,
-            }))),
-            ag_resolution_id: resolutionLieeId || null,
-            type_appel: typeAppel,
-            statut: 'brouillon',
-            created_by: user.id,
-          })
-          .select('id')
-          .single();
-
-        if (err) { setError(`Erreur versement ${i + 1} : ${err.message}`); setLoading(false); return; }
-
-        // Appel dans le passé → import automatique (lignes payées, sans e-mail)
-        if (inserted?.id && isPast(vers.date)) {
-          await fetch(`/api/appels-de-fonds/${inserted.id}/importer`, { method: 'POST' });
-        }
-      }
-    } else {
-      const { error: err, data: inserted } = await supabase
-        .from('appels_de_fonds')
-        .insert({
-          copropriete_id: coproprieteId,
-          titre: titre.trim(),
-          montant_total: totalBudgetAvecFT,
-          montant_fonds_travaux: montantFTEffectif,
-          date_echeance: finalVersements[0].date,
-          description: JSON.stringify(postesValides),
-          ag_resolution_id: resolutionLieeId || null,
-          type_appel: typeAppel,
-          statut: 'brouillon',
-          created_by: user.id,
-        })
-        .select('id')
-        .single();
-
-      if (err) { setError('Erreur : ' + err.message); setLoading(false); return; }
-
-      // Appel dans le passé → import automatique (lignes payées, sans e-mail)
-      if (inserted?.id && isPast(finalVersements[0].date)) {
-        await fetch(`/api/appels-de-fonds/${inserted.id}/importer`, { method: 'POST' });
-      }
+    if (postes.some((poste) => (parseFloat(poste.montant) || 0) > 0 && !poste.libelle.trim())) {
+      setError('Renseignez un libellé pour chaque poste avec un montant.');
+      setLoading(false);
+      return;
     }
 
+    // Création côté serveur, en une seule transaction : tout est créé ou rien.
+    try {
+      const res = await fetch('/api/appels-de-fonds', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          coproprieteId,
+          titre: titre.trim(),
+          typeAppel,
+          agResolutionId: resolutionLieeId || null,
+          postes: postesValides,
+          versements: finalVersements.map((v) => ({ date: v.date, montant: parseFloat(v.montant) || 0 })),
+          importPastAsPaid,
+        }),
+      });
+      if (!res.ok) {
+        const payload = await res.json().catch(() => ({})) as { message?: string };
+        setError(payload.message ?? 'La création a échoué.');
+        setLoading(false);
+        return;
+      }
+    } catch {
+      setError('Erreur réseau : vérifiez la liste des appels avant de réessayer.');
+      setLoading(false);
+      return;
+    }
+
+    setLoading(false);
     close();
     // Log événement (keepalive fetch — survit aux navigations immédiates)
     const nb = finalVersements.length;
@@ -1185,27 +1151,24 @@ export default function AppelFondsActions({ coproprietes, showLabel, specialChar
                 </div>
               )}
 
-              {/* Bandeau appels passés */}
-              {(() => {
-                const today = new Date().toISOString().slice(0, 10);
-                const finalDates = useEcheancier
-                  ? editableVersements.map((v) => v.date)
-                  : dateSingle ? [dateSingle] : [];
-                const pastCount = finalDates.filter((d) => d && d < today).length;
-                if (pastCount === 0) return null;
-                return (
-                  <div className="flex items-start gap-2 bg-blue-50 border border-blue-200 rounded-xl px-4 py-3 text-xs text-blue-800">
-                    <CheckCircle size={14} className="text-blue-500 shrink-0 mt-0.5" />
-                    <span>
-                      {pastCount === finalDates.length
-                        ? 'Tous les versements sont dans le passé'
-                        : `${pastCount} versement${pastCount > 1 ? 's' : ''} dans le passé`}
-                      {' '}— les paiements seront automatiquement validés (sans notification).
-                      Vous pourrez décocher les copropriétaires qui n&apos;ont pas encore payé.
-                    </span>
-                  </div>
-                );
-              })()}
+              {/* Versements échus : enregistrement comme réglés sur demande explicite */}
+              {pastCount > 0 && (
+                <label className="flex items-start gap-2 bg-blue-50 border border-blue-200 rounded-xl px-4 py-3 text-xs text-blue-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={importPastAsPaid}
+                    onChange={(e) => setImportPastAsPaid(e.target.checked)}
+                    className="mt-0.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                  />
+                  <span>
+                    <span className="font-semibold">
+                      Enregistrer {pastCount > 1 ? `les ${pastCount} versements passés comme déjà réglés` : 'le versement passé comme déjà réglé'} par tous (sans e-mail).
+                    </span>{' '}
+                    Vous pourrez ensuite décocher les copropriétaires qui n&apos;ont pas payé.
+                    Si la case reste décochée, {pastCount > 1 ? 'ils sont créés' : 'il est créé'} en préparation, à émettre vous-même.
+                  </span>
+                </label>
+              )}
 
               <div className="flex gap-3 pt-1">
                 <Button type="submit" loading={loading} disabled={hasHardEcheancierMismatch}>

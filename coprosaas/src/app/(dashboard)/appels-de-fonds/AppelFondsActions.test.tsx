@@ -86,12 +86,6 @@ vi.mock('@/lib/supabase/client', () => ({
         return new MockQuery(mockResolutionRows);
       }
 
-      if (table === 'appels_de_fonds') {
-        return {
-          insert: async () => ({ data: null, error: null }),
-        };
-      }
-
       return new MockQuery([]);
     },
   }),

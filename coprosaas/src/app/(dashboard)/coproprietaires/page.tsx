@@ -7,6 +7,7 @@ export const metadata: Metadata = { title: 'Copropriétaires' };
 
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
+import { createAdminClient } from '@/lib/supabase/admin';
 import { requireCoproAccess } from '@/lib/supabase/require-copro-access';
 import { isSubscribed } from '@/lib/subscription';
 import ReadOnlyBanner from '@/components/ui/ReadOnlyBanner';
@@ -58,7 +59,9 @@ export default async function CoproprietairesPage({ searchParams }: { searchPara
   const [coproResult, { data: allLots }, { data: balanceEventsRows }, { data: invitationRows }] = await Promise.all([
     isSyndic
       ? supabase.from('coproprietaires').select('id, nom, prenom, raison_sociale, email, telephone, adresse, code_postal, ville, solde, user_id').eq('copropriete_id', selectedCoproId ?? 'none').order('position', { ascending: true, nullsFirst: false })
-      : supabase.from('coproprietaires').select('id, nom, prenom, raison_sociale, adresse, code_postal, ville, user_id').eq('copropriete_id', selectedCoproId ?? 'none').order('position', { ascending: true, nullsFirst: false }),
+      // Les fiches des autres ne sont pas lisibles en direct (RLS) : le serveur n'en
+      // expose que ces colonnes, après le contrôle d'accès de requireCoproAccess.
+      : createAdminClient().from('coproprietaires').select('id, nom, prenom, raison_sociale, adresse, code_postal, ville, user_id').eq('copropriete_id', selectedCoproId ?? 'none').order('position', { ascending: true, nullsFirst: false }),
     supabase
       .from('lots')
       .select('id, numero, type, tantiemes, coproprietaire_id')

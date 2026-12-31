@@ -39,15 +39,17 @@ function parseSerie(titre: string): { base: string; n: number; total: number } |
 
 export default async function AppelsDeFondsPage({ searchParams }: { searchParams: Promise<{ annee?: string; new?: string }> }) {
   const { annee: anneeParam, new: newParam } = await searchParams;
-  const annee = parseInt(anneeParam ?? String(new Date().getFullYear()));
+  const annee = /^\d{4}$/.test(anneeParam ?? '') ? Number(anneeParam) : new Date().getFullYear();
 
   const supabase = await createClient();
   const { user, selectedCoproId, role: userRole, copro: copropriete, trialUsed } = await requireCoproAccess();
+  // role === null = nouveau compte sans copropriété → traité comme syndic (cohérent avec le layout)
+  const isSyndic = userRole === 'syndic' || userRole === null;
 
   const coproprietes = copropriete ? [{ id: copropriete.id, nom: copropriete.nom }] : [];
   const db = supabase; // Les RLS policies autorisent la lecture pour les deux rôles
 
-  const [{ data: appels }, { data: coproAddons }] = await Promise.all([
+  const [{ data: appels }, { data: coproAddons }, { data: mesFiches }] = await Promise.all([
     db
       .from('appels_de_fonds')
       .select('*, coproprietes(nom), lignes_appels_de_fonds(id, montant_du, regularisation_ajustement, paye, date_paiement, coproprietaires(id, nom, prenom, email))')
@@ -59,7 +61,16 @@ export default async function AppelsDeFondsPage({ searchParams }: { searchParams
       .from('copro_addons')
       .select('addon_key, status, current_period_end, cancel_at_period_end')
       .eq('copropriete_id', selectedCoproId ?? 'none'),
+    isSyndic
+      ? Promise.resolve({ data: [] as { id: string }[] })
+      : db
+          .from('coproprietaires')
+          .select('id')
+          .eq('copropriete_id', selectedCoproId ?? 'none')
+          .eq('user_id', user.id),
   ]);
+  // Un copropriétaire ne reçoit que ses propres lignes.
+  const mesIds = new Set((mesFiches ?? []).map((fiche) => fiche.id));
 
   // Statuts e-mail par appel et par destinataire (Envoyé / Ouvert / Erreur)
   type EmailStatut = 'ouvert' | 'envoyé' | 'erreur';
@@ -78,9 +89,10 @@ export default async function AppelsDeFondsPage({ searchParams }: { searchParams
       else if (d.status === 'failed' || d.status === 'bounced' || d.status === 'complained') statut = 'erreur';
       else statut = 'envoyé';
       const map = emailStatusByAppelId.get(d.appel_de_fonds_id) ?? {};
-      const existing = map[d.recipient_email] as EmailStatut | undefined;
+      const email = d.recipient_email.toLowerCase();
+      const existing = map[email] as EmailStatut | undefined;
       if (!existing || EMAIL_PRIORITY[statut] > EMAIL_PRIORITY[existing]) {
-        map[d.recipient_email] = statut;
+        map[email] = statut;
       }
       emailStatusByAppelId.set(d.appel_de_fonds_id, map);
     }
@@ -88,8 +100,6 @@ export default async function AppelsDeFondsPage({ searchParams }: { searchParams
 
   const today = new Date();
   today.setHours(0, 0, 0, 0);
-  // role === null = nouveau compte sans copropriété → traité comme syndic (cohérent avec le layout)
-  const isSyndic = userRole === 'syndic' || userRole === null;
   const canWrite = isSubscribed(copropriete?.plan);
   const specialChargesEnabled = hasChargesSpecialesAddon(coproAddons ?? []);
 
@@ -116,15 +126,20 @@ export default async function AppelsDeFondsPage({ searchParams }: { searchParams
     });
 
   const withStats: AppelWithStats[] = filteredAppels.map((appel) => {
-    const lignes = normaliseLignes((appel.lignes_appels_de_fonds ?? []) as unknown[]);
-    const nbPayes = lignes.filter((l) => (l as unknown as { paye: boolean }).paye).length;
+    const lignes = normaliseLignes((appel.lignes_appels_de_fonds ?? []) as unknown[])
+      .filter((ligne) => isSyndic || mesIds.has((ligne as { coproprietaires?: { id?: string } | null }).coproprietaires?.id ?? ''));
+    const stats = lignes as unknown as { paye: boolean; montant_du: number }[];
+    const nbPayes = stats.filter((l) => l.paye).length;
     const echeance = new Date(appel.date_echeance);
     echeance.setHours(0, 0, 0, 0);
     const echeancePlusGrace = new Date(echeance);
     echeancePlusGrace.setDate(echeancePlusGrace.getDate() + 15);
-    const nbImpayes = today > echeancePlusGrace ? lignes.filter((l) => !(l as unknown as { paye: boolean }).paye).length : 0;
-    const pctPaye = lignes.length > 0 ? Math.round((nbPayes / lignes.length) * 100) : 0;
-    return { appel, lignes: lignes as ReturnType<typeof normaliseLignes>, postes: parsePostes(appel.description), nbPayes, nbImpayes, pctPaye };
+    const nbImpayes = appel.statut !== 'annulee' && today > echeancePlusGrace ? stats.length - nbPayes : 0;
+    const total = stats.reduce((sum, l) => sum + l.montant_du, 0);
+    const paye = stats.reduce((sum, l) => sum + (l.paye ? l.montant_du : 0), 0);
+    const pctPaye = total > 0 ? Math.round((paye / total) * 100) : stats.length > 0 && nbPayes === stats.length ? 100 : 0;
+    // Les lignes sont transmises séparément : ne pas les embarquer deux fois côté navigateur.
+    return { appel: { ...appel, lignes_appels_de_fonds: [] }, lignes: lignes as ReturnType<typeof normaliseLignes>, postes: parsePostes(appel.description), nbPayes, nbImpayes, pctPaye };
   });
 
   // ── Grouper les séries ────────────────────────────────────────────────────
@@ -208,7 +223,8 @@ export default async function AppelsDeFondsPage({ searchParams }: { searchParams
               key={serie.key}
               serieTitre={serie.serieTitre}
               agResolutionId={serie.agResolutionId}
-              total={serie.items.reduce((s, i) => s + i.appel.montant_total, 0)}
+              total={serie.items.filter((i) => !isCancelledItem(i)).reduce((s, i) => s + i.appel.montant_total, 0)}
+              nbVersements={parseSerie(serie.items[0].appel.titre)?.total ?? serie.items.length}
               appels={serie.items.map((item) => ({
                 id: item.appel.id,
                 titre: item.appel.titre,
@@ -218,6 +234,8 @@ export default async function AppelsDeFondsPage({ searchParams }: { searchParams
                 nbImpayes: item.nbImpayes,
                 pctPaye: item.pctPaye,
                 lignesCount: item.lignes.length,
+                numero: parseSerie(item.appel.titre)?.n ?? 1,
+                annule: isCancelledItem(item),
               }))}
               appelCards={serie.items.map((item) => (
                 <AppelFondsCard
@@ -227,9 +245,6 @@ export default async function AppelsDeFondsPage({ searchParams }: { searchParams
                   postes={item.postes}
                   isSyndic={isSyndic}
                   canWrite={canWrite}
-                  nbPayes={item.nbPayes}
-                  nbImpayes={item.nbImpayes}
-                  pctPaye={item.pctPaye}
                   emailStatusByEmail={emailStatusByAppelId.get(item.appel.id) ?? null}
                 />
               ))}
@@ -245,9 +260,6 @@ export default async function AppelsDeFondsPage({ searchParams }: { searchParams
               postes={item.postes}
               isSyndic={isSyndic}
               canWrite={canWrite}
-              nbPayes={item.nbPayes}
-              nbImpayes={item.nbImpayes}
-              pctPaye={item.pctPaye}
               emailStatusByEmail={emailStatusByAppelId.get(item.appel.id) ?? null}
             />
           ))}

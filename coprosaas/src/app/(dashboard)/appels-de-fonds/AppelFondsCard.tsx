@@ -1,19 +1,17 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ChevronDown, ChevronUp, AlertTriangle, Link2, Mail, Loader2, CalendarCheck2, RefreshCw, Send, Trash2 } from 'lucide-react';
 import Badge from '@/components/ui/Badge';
-import { applyCoproprietaireBalanceDelta, resolveAppelBalanceAccountType } from '@/lib/coproprietaire-balance';
 import {
   formatEuros,
   formatDate,
   formatRepartitionScope,
   LABELS_CATEGORIE,
-  parseBudgetPostesFromDescription,
-  repartitionParPostes,
   repartitionParPostesDetailed,
 } from '@/lib/utils';
+import { buildAppelPostes, isFondsTravauxPoste } from '@/lib/appel-repartition';
 import { createClient } from '@/lib/supabase/lazy-client';
 import { revalidateCoproFinance } from '@/lib/actions/revalidate-copro-finance';
 import { buildAvisAppelFondsPdfDisplayName, buildAvisAppelFondsPdfFileName } from '@/lib/pdf-filenames';
@@ -58,14 +56,11 @@ interface AppelCardProps {
   postes: Poste[] | null;
   isSyndic: boolean;
   canWrite?: boolean;
-  nbPayes: number;
-  nbImpayes: number;
-  pctPaye: number;
   emailStats?: { opened: number; errors: number; sent: number } | null;
   emailStatusByEmail?: Record<string, 'ouvert' | 'envoyé' | 'erreur'> | null;
 }
 
-export default function AppelFondsCard({ appel, lignes, postes, isSyndic, canWrite = true, nbPayes, nbImpayes, pctPaye, emailStatusByEmail }: AppelCardProps) {
+export default function AppelFondsCard({ appel, lignes, postes, isSyndic, canWrite = true, emailStatusByEmail }: AppelCardProps) {
   const [open, setOpen] = useState(false);
   const [sending, setSending] = useState(false);
   const [sendMsg, setSendMsg] = useState('');
@@ -73,7 +68,6 @@ export default function AppelFondsCard({ appel, lignes, postes, isSyndic, canWri
   const [statut, setStatut] = useState(appel.statut ?? null);
   const [emailedAt, setEmailedAt] = useState<string | null>(appel.emailed_at ?? null);
   const [localEmailStatusByEmail, setLocalEmailStatusByEmail] = useState<Record<string, 'ouvert' | 'envoyé' | 'erreur'> | null>(emailStatusByEmail ?? null);
-  const [lignesCount, setLignesCount] = useState(lignes.length);
   const [localLignes, setLocalLignes] = useState<Ligne[]>(lignes);
   const [regenerating, setRegenerating] = useState(false);
   const [regenMsg, setRegenMsg] = useState('');
@@ -85,20 +79,26 @@ export default function AppelFondsCard({ appel, lignes, postes, isSyndic, canWri
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteMsg, setDeleteMsg] = useState('');
-  const autoRegenRef = useRef(false);
   const router = useRouter();
   const supabase = createClient();
   const currentStatut = statut ?? appel.statut;
   const isCancelled = currentStatut === 'annulee';
   const canEditCall = isSyndic && canWrite && !isCancelled;
 
-  useEffect(() => {
+  // Nouvelles données serveur (router.refresh) : réaligner l'état local pendant le rendu.
+  const [serverProps, setServerProps] = useState({ appel, lignes, emailStatusByEmail });
+  if (
+    serverProps.appel.statut !== appel.statut
+    || serverProps.appel.emailed_at !== appel.emailed_at
+    || serverProps.lignes !== lignes
+    || serverProps.emailStatusByEmail !== emailStatusByEmail
+  ) {
+    setServerProps({ appel, lignes, emailStatusByEmail });
     setStatut(appel.statut ?? null);
     setEmailedAt(appel.emailed_at ?? null);
     setLocalEmailStatusByEmail(emailStatusByEmail ?? null);
-    setLignesCount(lignes.length);
     setLocalLignes(lignes);
-  }, [appel.emailed_at, appel.statut, emailStatusByEmail, lignes]);
+  }
 
   const today = new Date();
   today.setHours(0, 0, 0, 0);
@@ -107,8 +107,14 @@ export default function AppelFondsCard({ appel, lignes, postes, isSyndic, canWri
   const echeancePlusGrace = new Date(echeance);
   echeancePlusGrace.setDate(echeancePlusGrace.getDate() + 15);
   const displayedNbPayes = localLignes.filter((ligne) => ligne.paye).length;
-  const displayedNbImpayes = today > echeancePlusGrace ? localLignes.filter((ligne) => !ligne.paye).length : 0;
-  const displayedPctPaye = localLignes.length > 0 ? Math.round((displayedNbPayes / localLignes.length) * 100) : 0;
+  const nbNonPayes = localLignes.length - displayedNbPayes;
+  const displayedNbImpayes = !isCancelled && today > echeancePlusGrace ? nbNonPayes : 0;
+  // Avancement en montant : une petite quote-part ne pèse pas autant qu'une grande.
+  const totalLignes = localLignes.reduce((sum, ligne) => sum + ligne.montant_du, 0);
+  const totalPaye = localLignes.reduce((sum, ligne) => sum + (ligne.paye ? ligne.montant_du : 0), 0);
+  const displayedPctPaye = totalLignes > 0
+    ? Math.round((totalPaye / totalLignes) * 100)
+    : localLignes.length > 0 && nbNonPayes === 0 ? 100 : 0;
 
   const handleDelete = async () => {
     setDeleting(true);
@@ -145,16 +151,7 @@ export default function AppelFondsCard({ appel, lignes, postes, isSyndic, canWri
         if ((json.sent ?? 0) > 0) {
           setEmailedAt(new Date().toISOString());
         }
-        const { data: freshLignes } = await supabase
-          .from('lignes_appels_de_fonds')
-          .select('id, montant_du, regularisation_ajustement, paye, date_paiement, coproprietaires(id, nom, prenom)')
-          .eq('appel_de_fonds_id', appel.id);
-        const mappedLignes: Ligne[] = (freshLignes ?? []).map((l) => {
-          const c = Array.isArray(l.coproprietaires) ? l.coproprietaires[0] ?? null : l.coproprietaires;
-          return { ...l, coproprietaires: c as Ligne['coproprietaires'] };
-        });
-        setLocalLignes(mappedLignes);
-        setLignesCount(mappedLignes.length);
+        const mappedLignes = await reloadLignes();
         const saveResult = await saveToDocuments(mappedLignes);
         if (!saveResult.ok) {
           setPublishMsg((prev) => `${prev} (publication OK, archivage impossible: ${saveResult.error})`);
@@ -171,97 +168,37 @@ export default function AppelFondsCard({ appel, lignes, postes, isSyndic, canWri
     setPublishing(false);
   };
 
-  // Auto-generate répartition when accordion opens with no lines (publié only)
-  useEffect(() => {
-    if (open && lignesCount === 0 && canEditCall && !autoRegenRef.current && !regenerating && currentStatut !== 'brouillon') {
-      autoRegenRef.current = true;
-      handleRegenerate();
-    }
-  }, [canEditCall, currentStatut, lignesCount, open]); // eslint-disable-line react-hooks/exhaustive-deps
+  const reloadLignes = async (): Promise<Ligne[]> => {
+    const { data } = await supabase
+      .from('lignes_appels_de_fonds')
+      .select('id, montant_du, regularisation_ajustement, paye, date_paiement, coproprietaires(id, nom, prenom, email)')
+      .eq('appel_de_fonds_id', appel.id);
+    const mapped: Ligne[] = (data ?? []).map((ligne) => {
+      const copro = Array.isArray(ligne.coproprietaires) ? ligne.coproprietaires[0] ?? null : ligne.coproprietaires;
+      return { ...ligne, coproprietaires: copro as Ligne['coproprietaires'] };
+    });
+    setLocalLignes(mapped);
+    return mapped;
+  };
 
   const handleRegenerate = async () => {
     setRegenerating(true);
     setRegenMsg('');
     try {
-      if (!appel.copropriete_id) { setRegenMsg('Copropriété introuvable.'); return; }
-      const { data: lots } = await supabase
-        .from('lots')
-        .select('id, tantiemes, coproprietaire_id, batiment, groupes_repartition, tantiemes_groupes')
-        .eq('copropriete_id', appel.copropriete_id);
-
-      const lotsWithCopro = (lots ?? []).filter((l) => l.coproprietaire_id != null);
-
-      if (lotsWithCopro.length === 0) {
-        setRegenMsg('Aucun lot avec copropriétaire assigné trouvé. Assignez d’abord des copropriétaires aux lots.');
-        return;
+      const res = await fetch(`/api/appels-de-fonds/${appel.id}/regenerer`, { method: 'POST' });
+      const json = await res.json() as { message?: string };
+      if (!res.ok) {
+        setRegenMsg(json.message ?? 'Erreur lors du calcul de la répartition.');
+      } else {
+        await reloadLignes();
+        setRegenMsg(json.message ?? 'Répartition recalculée.');
+        await revalidateCoproFinance(appel.copropriete_id);
+        router.refresh();
       }
-      const postes = parseBudgetPostesFromDescription(appel.description);
-      if (
-        (appel.montant_fonds_travaux ?? 0) > 0
-        && !postes.some((poste) => poste.categorie === 'fonds_travaux_alur' || /fonds\s+de\s+travaux/i.test(poste.libelle))
-      ) {
-        postes.push({
-          libelle: 'Fonds de travaux (ALUR)',
-          categorie: 'fonds_travaux_alur',
-          montant: appel.montant_fonds_travaux ?? 0,
-          repartition_type: 'generale',
-          repartition_cible: null,
-        });
-      }
-
-      const grouped = repartitionParPostes(appel.montant_total, lotsWithCopro, postes);
-
-      const { error } = await supabase.from('lignes_appels_de_fonds').insert(
-        grouped.map((g) => ({
-          appel_de_fonds_id: appel.id,
-          coproprietaire_id: g.copId,
-          lot_id: g.lotId,
-          montant_du: g.montant,
-          regularisation_ajustement: 0,
-          paye: false,
-          date_paiement: null,
-        }))
-      );
-      if (error) { setRegenMsg('Erreur : ' + error.message); return; }
-      // Reconstituer le solde dans le journal financier (une entrée par copropriétaire)
-      const accountType = resolveAppelBalanceAccountType(appel);
-      for (const g of grouped) {
-        const { error: balanceError } = await applyCoproprietaireBalanceDelta(supabase, {
-          coproprietaireId: g.copId,
-          delta: -g.montant,
-          label: `Répartition régénérée — ${appel.titre}`,
-          sourceType: 'appel_publication',
-          effectiveDate: appel.date_echeance,
-          accountType,
-          sourceId: appel.id,
-          metadata: {
-            appelId: appel.id,
-            lotId: g.lotId,
-            montantDu: g.montant,
-            regenerated: true,
-          },
-        });
-
-        if (balanceError) {
-          setRegenMsg('Erreur : ' + balanceError.message);
-          return;
-        }
-      }
-
-      const { data: freshLignes } = await supabase
-        .from('lignes_appels_de_fonds')
-        .select('id, montant_du, regularisation_ajustement, paye, date_paiement, coproprietaires(id, nom, prenom)')
-        .eq('appel_de_fonds_id', appel.id);
-      const mappedLignes: Ligne[] = (freshLignes ?? []).map((ligne) => {
-        const copro = Array.isArray(ligne.coproprietaires) ? ligne.coproprietaires[0] ?? null : ligne.coproprietaires;
-        return { ...ligne, coproprietaires: copro as Ligne['coproprietaires'] };
-      });
-      setLocalLignes(mappedLignes);
-      setLignesCount(mappedLignes.length);
-      setRegenMsg('Répartition recalculée.');
-    } finally {
-      setRegenerating(false);
+    } catch {
+      setRegenMsg('Erreur réseau.');
     }
+    setRegenerating(false);
   };
 
   const saveToDocuments = async (freshLignes?: Ligne[]): Promise<{ ok: boolean; error?: string }> => {
@@ -274,12 +211,14 @@ export default function AppelFondsCard({ appel, lignes, postes, isSyndic, canWri
       if (!user) return { ok: false, error: 'Session expirée. Reconnectez-vous pour archiver les avis.' };
 
       // Trouver ou créer le dossier racine "Appels de fonds"
+      // limit(1) : un doublon existant ne doit pas en faire créer un nouveau.
       let { data: dossier } = await supabase
         .from('document_dossiers')
         .select('id')
         .eq('nom', 'Appels de fonds')
         .eq('syndic_id', user.id)
         .is('parent_id', null)
+        .limit(1)
         .maybeSingle();
 
       if (!dossier) {
@@ -304,6 +243,7 @@ export default function AppelFondsCard({ appel, lignes, postes, isSyndic, canWri
           .eq('nom', annee)
           .eq('syndic_id', user.id)
           .eq('parent_id', dossier.id)
+          .limit(1)
           .maybeSingle();
 
         if (!yearDossier) {
@@ -326,19 +266,7 @@ export default function AppelFondsCard({ appel, lignes, postes, isSyndic, canWri
         montant_fonds_travaux: appel.montant_fonds_travaux,
       };
 
-      const postesPourDetail = parseBudgetPostesFromDescription(appel.description);
-      if (
-        (appel.montant_fonds_travaux ?? 0) > 0
-        && !postesPourDetail.some((poste) => poste.categorie === 'fonds_travaux_alur' || /fonds\s+de\s+travaux/i.test(poste.libelle))
-      ) {
-        postesPourDetail.push({
-          libelle: 'Fonds de travaux (ALUR)',
-          categorie: 'fonds_travaux_alur',
-          montant: appel.montant_fonds_travaux ?? 0,
-          repartition_type: 'generale',
-          repartition_cible: null,
-        });
-      }
+      const postesPourDetail = buildAppelPostes(appel);
 
       let detailsByCoproId = new Map<string, PersonalPosteDetail[]>();
       if (appel.copropriete_id && postesPourDetail.length > 0) {
@@ -362,17 +290,33 @@ export default function AppelFondsCard({ appel, lignes, postes, isSyndic, canWri
         );
       }
 
+      // Un nouvel envoi n'ajoute pas un second exemplaire des avis déjà archivés.
+      const { data: archives } = await supabase
+        .from('documents')
+        .select('nom, coproprietaire_id')
+        .eq('copropriete_id', appel.copropriete_id);
+      const dejaArchives = new Set((archives ?? []).map((doc) => `${doc.coproprietaire_id}|${doc.nom}`));
+
       // Générer et archiver un avis individuel pour chaque copropriétaire
+      let echecs = 0;
+      let dernierEchec = '';
       for (const ligne of effectiveLignes) {
         if (!ligne.coproprietaires?.id) continue;
+
+        const coproprietaireNom = `${ligne.coproprietaires.prenom} ${ligne.coproprietaires.nom}`.trim();
+        const nomDocument = buildAvisAppelFondsPdfDisplayName({
+          coproprietaireNom,
+          titreAppel: appel.titre,
+          dateEcheance: appel.date_echeance,
+        });
+        if (dejaArchives.has(`${ligne.coproprietaires.id}|${nomDocument}`)) continue;
 
         const pdfDoc = buildAvisPersonnelPDF(
           appelForPDF,
           ligne,
-          ligne.coproprietaires?.id ? (detailsByCoproId.get(ligne.coproprietaires.id) ?? []) : [],
+          detailsByCoproId.get(ligne.coproprietaires.id) ?? [],
         );
         const pdfBlob = pdfDoc.output('blob');
-        const coproprietaireNom = `${ligne.coproprietaires.prenom} ${ligne.coproprietaires.nom}`.trim();
         const file = new File([pdfBlob], buildAvisAppelFondsPdfFileName({
           coproprietaireNom,
           titreAppel: appel.titre,
@@ -380,11 +324,7 @@ export default function AppelFondsCard({ appel, lignes, postes, isSyndic, canWri
         }), { type: 'application/pdf' });
         const form = new FormData();
         form.append('file', file);
-        form.append('nom', buildAvisAppelFondsPdfDisplayName({
-          coproprietaireNom,
-          titreAppel: appel.titre,
-          dateEcheance: appel.date_echeance,
-        }));
+        form.append('nom', nomDocument);
         form.append('type', 'autre');
         form.append('copropriete_id', appel.copropriete_id);
         if (targetDossierId) form.append('dossier_id', targetDossierId);
@@ -393,11 +333,12 @@ export default function AppelFondsCard({ appel, lignes, postes, isSyndic, canWri
         const uploadRes = await fetch('/api/upload-document', { method: 'POST', body: form });
         if (!uploadRes.ok) {
           const payload = await uploadRes.json().catch(() => ({})) as { error?: string };
-          return { ok: false, error: payload.error ?? 'Échec de l\'archivage dans Documents.' };
+          echecs++;
+          dernierEchec = payload.error ?? 'Échec de l\'archivage dans Documents.';
         }
       }
 
-      return { ok: true };
+      return echecs > 0 ? { ok: false, error: `${echecs} avis non archivé(s) : ${dernierEchec}` } : { ok: true };
     } catch {
       return { ok: false, error: 'Erreur technique lors de l’archivage dans Documents.' };
     }
@@ -414,15 +355,15 @@ export default function AppelFondsCard({ appel, lignes, postes, isSyndic, canWri
       const json = await res.json();
       setSendMsg(json.message ?? 'Envoyé');
       setSendOk(res.ok);
-      if (res.ok) {
+      if (res.ok && (json.sent ?? 0) > 0) {
         setEmailedAt(new Date().toISOString());
-        // Optimisme : marquer tous les destinataires comme "envoyé"
+        // Optimisme : marquer les impayés comme "envoyé"
         const optimistic: Record<string, 'envoyé'> = {};
         for (const l of localLignes) {
           const email = l.coproprietaires?.email?.toLowerCase();
-          if (email) optimistic[email] = 'envoyé';
+          if (!l.paye && email) optimistic[email] = 'envoyé';
         }
-        setLocalEmailStatusByEmail(optimistic);
+        setLocalEmailStatusByEmail((previous) => ({ ...previous, ...optimistic }));
         const saveResult = await saveToDocuments();
         if (!saveResult.ok) {
           setSendMsg((prev) => `${prev} (envoi OK, archivage impossible: ${saveResult.error})`);
@@ -501,7 +442,7 @@ export default function AppelFondsCard({ appel, lignes, postes, isSyndic, canWri
                   {publishing ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
                   <span>{publishing ? 'Émission…' : 'Émettre'}</span>
                 </button>
-              ) : displayedPctPaye < 100 ? (
+              ) : nbNonPayes > 0 ? (
                 <button
                   type="button"
                   onClick={() => setShowEmailConfirm(true)}
@@ -518,7 +459,9 @@ export default function AppelFondsCard({ appel, lignes, postes, isSyndic, canWri
                 </button>
               ) : null
             )}
-            <AppelFondsPDF appel={appel} />
+            {isSyndic && (
+              <AppelFondsPDF appel={{ ...appel, statut: currentStatut, lignes_appels_de_fonds: localLignes }} />
+            )}
             {canEditCall && (
               <button
                 type="button"
@@ -547,11 +490,9 @@ export default function AppelFondsCard({ appel, lignes, postes, isSyndic, canWri
           <div className="flex items-center gap-2 text-sm text-red-800">
             <Trash2 size={15} className="shrink-0 text-red-500" />
             <span>
-              {currentStatut === 'publie'
-                ? <>Annuler « <strong>{appel.titre}</strong> » ? Les soldes des copropriétaires non payés seront rétablis et l&apos;historique sera conservé.</>
-                : currentStatut === 'confirme'
-                  ? <>Annuler « <strong>{appel.titre}</strong> » ? L&apos;appel restera visible en historique avec le statut annulé.</>
-                  : <>Supprimer l&apos;appel en préparation « <strong>{appel.titre}</strong> » ? Cette action est irréversible.</>
+              {currentStatut === 'publie' || currentStatut === 'confirme'
+                ? <>Annuler « <strong>{appel.titre}</strong> » ? Les sommes encore impayées seront retirées des soldes, les paiements déjà enregistrés sont conservés et l&apos;appel reste dans l&apos;historique.</>
+                : <>Supprimer l&apos;appel en préparation « <strong>{appel.titre}</strong> » ? Cette action est irréversible.</>
               }
             </span>
           </div>
@@ -597,7 +538,7 @@ export default function AppelFondsCard({ appel, lignes, postes, isSyndic, canWri
             <CalendarCheck2 size={15} className="shrink-0 text-amber-600" />
             <span>
               L&apos;échéance est à 30 jours. Envoyer maintenant l&apos;avis à{' '}
-              <strong>{lignesCount} copropriétaire{lignesCount > 1 ? 's' : ''}</strong> ?
+              <strong>{nbNonPayes} copropriétaire{nbNonPayes > 1 ? 's' : ''}</strong> ?
             </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -628,7 +569,7 @@ export default function AppelFondsCard({ appel, lignes, postes, isSyndic, canWri
             <Mail size={15} className="shrink-0 text-blue-600" />
             <span>
               Envoyer les avis de paiement à{' '}
-              <strong>{lignesCount} copropriétaire{lignesCount > 1 ? 's' : ''}</strong> ?
+              <strong>{nbNonPayes} copropriétaire{nbNonPayes > 1 ? 's' : ''}</strong> ?
             </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -685,7 +626,7 @@ export default function AppelFondsCard({ appel, lignes, postes, isSyndic, canWri
                     <span className="font-semibold text-gray-900 tabular-nums shrink-0 ml-3">{formatEuros(p.montant)}</span>
                   </div>
                 ))}
-                {(appel.montant_fonds_travaux ?? 0) > 0 && !postes.some((p) => p.categorie === 'fonds_travaux_alur') && (
+                {(appel.montant_fonds_travaux ?? 0) > 0 && !postes.some(isFondsTravauxPoste) && (
                   <div className="flex items-center justify-between px-3 py-2 text-xs border-t border-amber-100 bg-amber-50">
                     <div className="flex items-center gap-2 min-w-0">
                       <span className="font-medium text-amber-800"><TermTooltip term="fonds_travaux">Fonds travaux ALUR</TermTooltip></span>

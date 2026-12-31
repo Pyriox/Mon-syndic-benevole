@@ -7,7 +7,8 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { FileDown } from 'lucide-react';
 import { buildAppelFondsPdfFileName } from '@/lib/pdf-filenames';
-import { formatEuros, formatDate, LABELS_CATEGORIE } from '@/lib/utils';
+import { formatDate, LABELS_CATEGORIE } from '@/lib/utils';
+import { buildPersonalDetailRows, isFondsTravauxPoste } from '@/lib/appel-repartition';
 import { addPdfFooters, drawPdfHero, drawPdfInfoCard, drawPdfSectionTitle, ensurePdfSpace, formatPdfEuros, PDF_COLORS } from '@/lib/pdf';
 
 interface Poste { libelle: string; categorie: string; montant: number }
@@ -33,6 +34,7 @@ export interface AppelForPDF {
   type_appel?: string | null;
   ag_resolution_id?: string | null;
   montant_fonds_travaux?: number | null;
+  statut?: string | null;
 }
 
 interface AppelFondsPDFProps {
@@ -81,8 +83,9 @@ export function buildAppelFondsPDF(appel: AppelForPDF): jsPDF {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
   doc.setTextColor(20, 20, 20);
-  doc.text(appel.titre, mL, y);
-  y += 10;
+  const titleLines: string[] = doc.splitTextToSize(appel.statut === 'annulee' ? `${appel.titre} (annulé)` : appel.titre, inner);
+  doc.text(titleLines, mL, y);
+  y += 10 + (titleLines.length - 1) * 5.5;
 
   // ── Bloc méta-données ─────────────────────────────────────
   const metaItems: { label: string; value: string }[] = [
@@ -106,7 +109,7 @@ export function buildAppelFondsPDF(appel: AppelForPDF): jsPDF {
   if (postes && postes.length > 0) {
     y = drawPdfSectionTitle(doc, 'Détail des postes de charges', y, PDF_COLORS.indigo);
     const ftAlurRow: [string, string, string][] =
-      (appel.montant_fonds_travaux ?? 0) > 0
+      (appel.montant_fonds_travaux ?? 0) > 0 && !postes.some(isFondsTravauxPoste)
         ? [['Fonds travaux ALUR', 'Fonds travaux', formatPdfEuros(appel.montant_fonds_travaux!)]]
         : [];
     autoTable(doc, {
@@ -140,9 +143,10 @@ export function buildAppelFondsPDF(appel: AppelForPDF): jsPDF {
     body: lignes.map((l) => [
       l.coproprietaires ? `${l.coproprietaires.prenom} ${l.coproprietaires.nom}` : 'N/A',
       formatPdfEuros(l.montant_du),
-      l.paye ? 'Payé' : 'En attente',
+      l.paye ? 'Payé' : appel.statut === 'annulee' ? 'Annulé' : 'En attente',
     ]),
-    foot: [['TOTAL', formatPdfEuros(appel.montant_total), '']],
+    // Le total des lignes peut différer du budget quand un solde antérieur est reporté.
+    foot: [['TOTAL', formatPdfEuros(lignes.reduce((sum, l) => sum + l.montant_du, 0)), '']],
     headStyles: { fillColor: PDF_COLORS.blue, fontSize: 9, fontStyle: 'bold' },
     footStyles: { fillColor: PDF_COLORS.midGray, textColor: [17, 24, 39], fontStyle: 'bold', fontSize: 9 },
     alternateRowStyles: { fillColor: PDF_COLORS.gray },
@@ -185,13 +189,13 @@ export function buildAvisPersonnelPDF(
   const mL = 14;
   const mR = 14;
   const inner = W - mL - mR;
-  const postes = parsePostes(appel.description) ?? [];
   const nomCopro = ligne.coproprietaires
     ? `${ligne.coproprietaires.prenom} ${ligne.coproprietaires.nom}`
     : 'Copropriétaire';
-  const ratio = appel.montant_total > 0 ? ligne.montant_du / appel.montant_total : 0;
   const regularisationAjustement = ligne.regularisation_ajustement ?? 0;
   const hasRegularisationAjustement = Math.abs(regularisationAjustement) > 0.0001;
+  // La quote-part se calcule hors report de solde antérieur.
+  const ratio = appel.montant_total > 0 ? (ligne.montant_du - regularisationAjustement) / appel.montant_total : 0;
 
   drawPdfHero(doc, {
     title: "AVIS D'APPEL DE FONDS",
@@ -206,8 +210,9 @@ export function buildAvisPersonnelPDF(
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
   doc.setTextColor(20, 20, 20);
-  doc.text(appel.titre, mL, y);
-  y += 10;
+  const titleLines: string[] = doc.splitTextToSize(appel.titre, inner);
+  doc.text(titleLines, mL, y);
+  y += 10 + (titleLines.length - 1) * 5.5;
 
   y = drawPdfInfoCard(doc, {
     x: mL,
@@ -252,19 +257,7 @@ export function buildAvisPersonnelPDF(
   }
 
   // ── Postes ────────────────────────────────────────────────
-  const ftAlurTotal = appel.montant_fonds_travaux ?? 0;
-  const effectiveDetailRows: PersonalPosteDetail[] = detailPostes !== undefined
-    ? detailPostes
-    : [
-        ...postes.map((p) => ({
-          libelle: p.libelle,
-          categorie: p.categorie,
-          montant: Math.round(p.montant * ratio * 100) / 100,
-        })),
-        ...(ftAlurTotal > 0
-          ? [{ libelle: 'Fonds travaux ALUR', categorie: 'fonds_travaux_alur', montant: Math.round(ftAlurTotal * ratio * 100) / 100 }]
-          : []),
-      ].filter((row) => Math.abs(row.montant) >= 0.01);
+  const effectiveDetailRows = buildPersonalDetailRows(appel, ligne, detailPostes);
 
   if (effectiveDetailRows.length > 0) {
         y = drawPdfSectionTitle(doc, 'Détail de votre quote-part par poste', y, PDF_COLORS.indigo);

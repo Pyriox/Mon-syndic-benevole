@@ -4,6 +4,7 @@
 // ============================================================
 
 import { wrapEmail, h, formatDateFR, formatEurosFR, infoTable, infoRow, alertBanner, ctaButton, legalFooter, COLOR, SITE_URL } from './base';
+import { getParisDateInputValue } from '@/lib/utils';
 
 // `mise_en_demeure` est conservé comme clé interne legacy pour compatibilité,
 // mais l'e-mail envoyé au copropriétaire est un simple rappel d'impayé.
@@ -52,7 +53,7 @@ export function buildAppelEmailSubject(params: {
     rappel:          `Rappel de paiement — ${params.coproprieteNom}`,
     // P2.b : évite d'afficher une date passée dans le sujet de la relance post-échéance.
     rappel_j1:       `Règlement en attente — ${params.coproprieteNom}`,
-    mise_en_demeure: `Rappel d'impayé (J+30) — ${params.coproprieteNom}`,
+    mise_en_demeure: `Rappel d'impayé — ${params.coproprieteNom}`,
   };
 
   // P2.b : pas de suffixe de date pour rappel_j1 (la date serait déjà dépassée).
@@ -63,8 +64,19 @@ export function buildAppelEmailSubject(params: {
   return `${prefixes[params.type]}${dateSuffix} — Mon Syndic Bénévole`;
 }
 
+const MS_PER_DAY = 86_400_000;
+
+/** Nombre de jours entre aujourd'hui (Paris) et l'échéance ; négatif si elle est passée. */
+function daysUntil(dateEcheance: string, today: string): number {
+  return Math.round((Date.parse(dateEcheance.slice(0, 10)) - Date.parse(today)) / MS_PER_DAY);
+}
+
 export function buildAppelEmail(params: AppelEmailParams): string {
   const { type, prenom, nom, coproprieteNom, titre, montantDu, regularisationAjustement = 0, dateEcheance } = params;
+  const days = daysUntil(dateEcheance, getParisDateInputValue(new Date().toISOString()));
+  const overdueDays = Math.max(-days, 0);
+  const plural = (count: number) => (count > 1 ? 's' : '');
+  const dueIn = days > 1 ? `dans <strong>${days} jours</strong>` : days === 1 ? '<strong>demain</strong>' : "<strong>aujourd'hui</strong>";
   const color   = ACCENT[type];
   const dateStr = formatDateFR(dateEcheance);
   const montant = formatEurosFR(montantDu);
@@ -76,9 +88,9 @@ export function buildAppelEmail(params: AppelEmailParams): string {
 
   const intro: Record<AppelEmailType, string> = {
     avis: `Un avis d'appel de fonds est disponible pour la copropriété <strong>${h(coproprieteNom)}</strong>.`,
-    rappel: `Cet appel de fonds pour la copropriété <strong>${h(coproprieteNom)}</strong> arrive à échéance dans <strong>7 jours</strong>.`,
-    rappel_j1: `Nous n'avons pas encore enregistré votre règlement pour la copropriété <strong>${h(coproprieteNom)}</strong>. L'échéance de cet appel de fonds est <strong>dépassée depuis 7 jours</strong>.`,
-    mise_en_demeure: `Votre règlement pour l'appel de fonds de la copropriété <strong>${h(coproprieteNom)}</strong> n'a pas été enregistré à ce jour. <strong>30 jours se sont écoulés depuis l'échéance</strong> de cet appel.`,
+    rappel: `Cet appel de fonds pour la copropriété <strong>${h(coproprieteNom)}</strong> arrive à échéance ${dueIn}.`,
+    rappel_j1: `Nous n'avons pas encore enregistré votre règlement pour la copropriété <strong>${h(coproprieteNom)}</strong>. L'échéance de cet appel de fonds est <strong>dépassée depuis ${overdueDays} jour${plural(overdueDays)}</strong>.`,
+    mise_en_demeure: `Votre règlement pour l'appel de fonds de la copropriété <strong>${h(coproprieteNom)}</strong> n'a pas été enregistré à ce jour. <strong>${overdueDays} jour${plural(overdueDays)} se sont écoulés depuis l'échéance</strong> de cet appel.`,
   };
 
   const closing: Record<AppelEmailType, string> = {

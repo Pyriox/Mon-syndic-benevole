@@ -5,6 +5,7 @@ import type { Metadata } from 'next';
 export const metadata: Metadata = { title: 'Dépenses et charges' };
 
 import { createClient } from '@/lib/supabase/server';
+import { createAdminClient } from '@/lib/supabase/admin';
 import { requireCoproAccess } from '@/lib/supabase/require-copro-access';
 import Card from '@/components/ui/Card';
 import Badge from '@/components/ui/Badge';
@@ -269,7 +270,9 @@ export default async function DepensesPage({ searchParams }: { searchParams: Pro
         .select('id, tantiemes, coproprietaire_id, groupes_repartition, tantiemes_groupes')
         .eq('copropriete_id', scopeId)
         .not('coproprietaire_id', 'is', null),
-      admin
+      // Fiches des autres copropriétaires non lisibles en direct (RLS) : lecture serveur,
+      // rien n'est transmis au navigateur au-delà de l'affichage.
+      createAdminClient()
         .from('coproprietaires')
         .select('id, nom, prenom, user_id, email')
         .eq('copropriete_id', scopeId)

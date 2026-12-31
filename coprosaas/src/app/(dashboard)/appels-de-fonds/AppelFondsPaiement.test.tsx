@@ -54,11 +54,6 @@ vi.mock('@/lib/actions/log-user-event', () => ({
   logCurrentUserEvent: vi.fn(async () => undefined),
 }));
 
-vi.mock('@/lib/coproprietaire-balance', () => ({
-  applyCoproprietaireBalanceDelta: vi.fn(async () => ({ error: null })),
-  resolveAppelBalanceAccountType: vi.fn(() => 'principal'),
-}));
-
 afterEach(() => {
   cleanup();
 });

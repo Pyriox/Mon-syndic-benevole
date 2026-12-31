@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { buildAppelEmail, buildAppelEmailSubject } from '../emails/appel-de-fonds';
 import { buildSyndicImpayesRecapEmail, buildSyndicImpayesRecapSubject } from '../emails/syndic-notifications';
@@ -25,6 +25,17 @@ describe('appel email reminders', () => {
     expect(subject).not.toMatch(/Échéance/i);
     expect(html).toMatch(/échéance.*dépassée/i);
     expect(html).toMatch(/242,10\s?€/i);
+  });
+
+  it('annonce le nombre réel de jours de retard', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-04-22T10:00:00Z'));
+    const html = buildAppelEmail({
+      type: 'rappel_j1', prenom: 'Camille', nom: 'Martin', coproprieteNom: 'Parc', titre: 'T2', montantDu: 1, dateEcheance: '2026-04-10',
+    });
+    vi.useRealTimers();
+
+    expect(html).toContain('dépassée depuis 12 jours');
   });
 
   it('construit un récapitulatif syndic des impayés à J0', () => {

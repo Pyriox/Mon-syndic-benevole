@@ -13,24 +13,29 @@ interface AppelInSerie {
   nbImpayes: number;
   pctPaye: number;
   lignesCount: number;
+  numero: number;
+  annule: boolean;
 }
 
 interface AppelFondsSerieCardProps {
   serieTitre: string;
   agResolutionId: string | null;
   total: number;
+  /** Nombre de versements de la série, y compris ceux échéant une autre année */
+  nbVersements: number;
   appels: AppelInSerie[];
   appelCards: React.ReactNode[];
 }
 
 export default function AppelFondsSerieCard({
-  serieTitre, total, appels, appelCards,
+  serieTitre, total, nbVersements, appels, appelCards,
 }: AppelFondsSerieCardProps) {
   const [expanded, setExpanded] = useState(false);
 
   const nbTotal = appels.length;
   const nbImpayes = appels.reduce((s, a) => s + a.nbImpayes, 0);
-  const totalPaye = appels.reduce((s, a) => s + Math.round(a.montant_total * (a.pctPaye / 100) * 100) / 100, 0);
+  const actifs = appels.filter((a) => !a.annule);
+  const totalPaye = actifs.reduce((s, a) => s + Math.round(a.montant_total * (a.pctPaye / 100) * 100) / 100, 0);
   const pctGlobal = total > 0 ? Math.round((totalPaye / total) * 100) : 0;
 
   return (
@@ -49,7 +54,7 @@ export default function AppelFondsSerieCard({
           <div className="flex items-center gap-2 flex-wrap mb-1">
             <span className="text-sm font-bold text-gray-900 truncate">{serieTitre}</span>
             <span className="text-[11px] bg-blue-50 text-blue-700 border border-blue-200 px-2 py-0.5 rounded-full font-semibold shrink-0">
-              Série · {nbTotal} versements
+              Série · {nbTotal < nbVersements ? `${nbTotal} versements sur ${nbVersements} cette année` : `${nbTotal} versements`}
             </span>
             {nbImpayes > 0 && (
               <span className="text-[11px] bg-red-50 text-red-600 border border-red-200 px-2 py-0.5 rounded-full font-semibold shrink-0">
@@ -71,10 +76,10 @@ export default function AppelFondsSerieCard({
 
           {/* Dots versements */}
           <div className="flex items-center gap-1">
-            {appels.map((a, i) => (
+            {appels.map((a) => (
               <span
                 key={a.id}
-                title={`Versement ${i + 1} — ${formatDate(a.date_echeance)} — ${a.pctPaye}%`}
+                title={`Versement ${a.numero} — ${formatDate(a.date_echeance)} — ${a.annule ? 'annulé' : `${a.pctPaye}%`}`}
                 className={`w-2 h-2 rounded-full ${
                   a.pctPaye === 100
                     ? 'bg-green-500'
@@ -89,7 +94,7 @@ export default function AppelFondsSerieCard({
 
         <div className="text-right shrink-0 flex flex-col items-end gap-1">
           <span className="text-base font-bold text-gray-900">{formatEuros(total)}</span>
-          <span className="text-xs text-gray-400">{formatEuros(total / nbTotal)}/versement</span>
+          <span className="text-xs text-gray-400">{formatEuros(total / Math.max(actifs.length, 1))}/versement</span>
           {expanded
             ? <ChevronUp size={16} className="text-gray-400 mt-1" />
             : <ChevronDown size={16} className="text-gray-400 mt-1" />}
@@ -99,7 +104,7 @@ export default function AppelFondsSerieCard({
       {/* Détails des versements */}
       {expanded && (
         <div className="border-t border-gray-100 px-4 py-3 space-y-2 bg-gray-50">
-          {appels.map((appel, i) => (
+          {appels.map((appel) => (
             <div key={appel.id} className="flex items-center gap-3 px-3 py-2 bg-white rounded-xl border border-gray-100">
               {appel.pctPaye === 100 ? (
                 <CheckCircle2 size={15} className="text-green-600 shrink-0" />
@@ -107,7 +112,7 @@ export default function AppelFondsSerieCard({
                 <Clock size={15} className={appel.nbImpayes > 0 ? 'text-red-600 shrink-0' : 'text-gray-500 shrink-0'} />
               )}
               <div className="flex-1 min-w-0">
-                <p className="text-sm font-medium text-gray-800">Versement {i + 1}</p>
+                <p className="text-sm font-medium text-gray-800">Versement {appel.numero}{appel.annule ? ' · annulé' : ''}</p>
                 <p className="text-xs text-gray-500">{formatDate(appel.date_echeance)}</p>
               </div>
               <div className="text-right shrink-0">

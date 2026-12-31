@@ -10,8 +10,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createClient } from '@/lib/supabase/lazy-client';
 import { revalidateCoproFinance } from '@/lib/actions/revalidate-copro-finance';
-import { applyCoproprietaireBalanceDelta, resolveAppelBalanceAccountType } from '@/lib/coproprietaire-balance';
-import { formatEuros, LABELS_CATEGORIE, parseBudgetPostesFromDescription, repartitionParPostesDetailed } from '@/lib/utils';
+import { formatEuros, getParisDateInputValue, LABELS_CATEGORIE, repartitionParPostesDetailed } from '@/lib/utils';
+import { buildAppelPostes, buildPersonalDetailRows } from '@/lib/appel-repartition';
 import { buildAvisAppelFondsPdfFileName } from '@/lib/pdf-filenames';
 import {
   CheckCircle, Clock, XCircle, Loader2,
@@ -60,7 +60,7 @@ interface AppelFondsPaiementProps {
 export default function AppelFondsPaiement({ appel, lignes, isSyndic, canWrite = true, onLignesChange, emailStatusByEmail }: AppelFondsPaiementProps) {
   const supabase = createClient();
 
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = getParisDateInputValue(new Date().toISOString());
   const today = new Date(todayStr + 'T00:00:00');
   const echeance = new Date(appel.date_echeance.slice(0, 10) + 'T00:00:00');
   const echeancePlusGrace = new Date(echeance);
@@ -81,30 +81,14 @@ export default function AppelFondsPaiement({ appel, lignes, isSyndic, canWrite =
   }>>([]);
 
   const ftAlur = appel.montant_fonds_travaux ?? 0;
-  const postes = useMemo(() => {
-    const parsed = parseBudgetPostesFromDescription(appel.description);
-    if (
-      ftAlur > 0
-      && !parsed.some((poste) => poste.categorie === 'fonds_travaux_alur' || /fonds\s+de\s+travaux/i.test(poste.libelle))
-    ) {
-      parsed.push({
-        libelle: 'Fonds de travaux (ALUR)',
-        categorie: 'fonds_travaux_alur',
-        montant: ftAlur,
-        repartition_type: 'generale',
-        repartition_cible: null,
-      });
-    }
-    return parsed;
-  }, [appel.description, ftAlur]);
-  const hasPostes = postes.length > 0 || ftAlur > 0;
-  const accountType = resolveAppelBalanceAccountType(appel);
+  const postes = useMemo(
+    () => buildAppelPostes({ description: appel.description, montant_fonds_travaux: ftAlur }),
+    [appel.description, ftAlur],
+  );
+  const hasPostes = postes.length > 0;
 
   useEffect(() => {
-    if (!appel.copropriete_id || !hasPostes) {
-      setLots([]);
-      return;
-    }
+    if (!appel.copropriete_id || !hasPostes) return;
 
     let cancelled = false;
 
@@ -155,123 +139,52 @@ export default function AppelFondsPaiement({ appel, lignes, isSyndic, canWrite =
     );
   };
 
-  const handleConfirmPay = async (ligne: Ligne) => {
-    setToggling(ligne.id);
-    setErrorMsg('');
-    const date = payDate || todayStr;
-
-    const { error: ligneError } = await supabase.from('lignes_appels_de_fonds').update({
-      paye: true,
-      date_paiement: date,
-    }).eq('id', ligne.id);
-
-    if (ligneError) {
-      setToggling(null);
-      return;
-    }
-
-    // Paiement reçu : la dette diminue (solde positif = doit, donc on soustrait)
-    if (ligne.coproprietaires?.id) {
-      const { error: balanceError } = await applyCoproprietaireBalanceDelta(supabase, {
-        coproprietaireId: ligne.coproprietaires.id,
-        delta: -ligne.montant_du,
-        label: `Paiement reçu — ${appel.titre}`,
-        sourceType: 'payment_received',
-        effectiveDate: date,
-        accountType,
-        sourceId: appel.id,
-        metadata: {
-          appelId: appel.id,
-          ligneAppelId: ligne.id,
-          montantDu: ligne.montant_du,
-          datePaiement: date,
-        },
-      });
-
-      if (balanceError) {
-        await supabase.from('lignes_appels_de_fonds').update({ paye: false, date_paiement: null }).eq('id', ligne.id);
-        setErrorMsg(balanceError.message);
-        setToggling(null);
-        return;
-      }
-    }
-
-    updateLignesState(ligne.id, { paye: true, date_paiement: date });
-    await revalidateCoproFinance(appel.copropriete_id);
-    void logCurrentUserEvent({
-      eventType: 'paiement_confirme',
-      label: `Paiement reçu — ${appel.titre} — ${ligne.coproprietaires?.prenom ?? ''} ${ligne.coproprietaires?.nom ?? ''}`.trim(),
-      coproprieteId: appel.copropriete_id ?? null,
-      metadata: {
-        appelId: appel.id,
-        appelTitre: appel.titre,
-        ligneId: ligne.id,
-        coproprietaireId: ligne.coproprietaires?.id ?? null,
-        coproprietaireNom: `${ligne.coproprietaires?.prenom ?? ''} ${ligne.coproprietaires?.nom ?? ''}`.trim(),
-        montant: ligne.montant_du,
-        datePaiement: date,
-      },
-    });
-    setPayingId(null);
-    setToggling(null);
-  };
-
-  const handleUnpay = async (ligne: Ligne) => {
+  // Ligne et solde sont mis à jour ensemble côté serveur.
+  const setPaiement = async (ligne: Ligne, paye: boolean, datePaiement: string | null) => {
     setToggling(ligne.id);
     setErrorMsg('');
 
-    const { error: ligneError } = await supabase.from('lignes_appels_de_fonds').update({
-      paye: false,
-      date_paiement: null,
-    }).eq('id', ligne.id);
-
-    if (ligneError) {
-      setToggling(null);
-      return;
-    }
-
-    // Annulation paiement : la dette réapparaît (on additionne)
-    if (ligne.coproprietaires?.id) {
-      const { error: balanceError } = await applyCoproprietaireBalanceDelta(supabase, {
-        coproprietaireId: ligne.coproprietaires.id,
-        delta: ligne.montant_du,
-        label: `Annulation de paiement — ${appel.titre}`,
-        sourceType: 'payment_cancelled',
-        effectiveDate: todayStr,
-        accountType,
-        sourceId: appel.id,
-        metadata: {
-          appelId: appel.id,
-          ligneAppelId: ligne.id,
-          montantDu: ligne.montant_du,
-        },
+    try {
+      const res = await fetch(`/api/appels-de-fonds/${appel.id}/lignes/${ligne.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paye, datePaiement }),
       });
-
-      if (balanceError) {
-        await supabase.from('lignes_appels_de_fonds').update({ paye: true, date_paiement: ligne.date_paiement }).eq('id', ligne.id);
-        setErrorMsg(balanceError.message);
+      const result = await res.json() as { message?: string; changed?: boolean; paye?: boolean; datePaiement?: string | null };
+      if (!res.ok) {
+        setErrorMsg(result.message ?? 'Le paiement n’a pas pu être enregistré.');
         setToggling(null);
         return;
       }
-    }
 
-    updateLignesState(ligne.id, { paye: false, date_paiement: null });
-    await revalidateCoproFinance(appel.copropriete_id);
-    void logCurrentUserEvent({
-      eventType: 'paiement_annule',
-      label: `Paiement annulé — ${appel.titre} — ${ligne.coproprietaires?.prenom ?? ''} ${ligne.coproprietaires?.nom ?? ''}`.trim(),
-      coproprieteId: appel.copropriete_id ?? null,
-      metadata: {
-        appelId: appel.id,
-        appelTitre: appel.titre,
-        ligneId: ligne.id,
-        coproprietaireId: ligne.coproprietaires?.id ?? null,
-        coproprietaireNom: `${ligne.coproprietaires?.prenom ?? ''} ${ligne.coproprietaires?.nom ?? ''}`.trim(),
-        montant: ligne.montant_du,
-      },
-    });
+      updateLignesState(ligne.id, { paye: result.paye ?? paye, date_paiement: result.datePaiement ?? null });
+      setPayingId(null);
+      await revalidateCoproFinance(appel.copropriete_id);
+      if (result.changed) {
+        const nomCopro = `${ligne.coproprietaires?.prenom ?? ''} ${ligne.coproprietaires?.nom ?? ''}`.trim();
+        void logCurrentUserEvent({
+          eventType: paye ? 'paiement_confirme' : 'paiement_annule',
+          label: `${paye ? 'Paiement reçu' : 'Paiement annulé'} — ${appel.titre} — ${nomCopro}`.trim(),
+          coproprieteId: appel.copropriete_id ?? null,
+          metadata: {
+            appelId: appel.id,
+            appelTitre: appel.titre,
+            ligneId: ligne.id,
+            coproprietaireId: ligne.coproprietaires?.id ?? null,
+            coproprietaireNom: nomCopro,
+            montant: ligne.montant_du,
+            ...(paye ? { datePaiement: result.datePaiement } : {}),
+          },
+        });
+      }
+    } catch {
+      setErrorMsg('Erreur réseau.');
+    }
     setToggling(null);
   };
+
+  const handleConfirmPay = (ligne: Ligne) => setPaiement(ligne, true, payDate || todayStr);
+  const handleUnpay = (ligne: Ligne) => setPaiement(ligne, false, null);
 
   const nbPayes = lignes.filter((l) => l.paye).length;
 
@@ -297,6 +210,7 @@ export default function AppelFondsPaiement({ appel, lignes, isSyndic, canWrite =
           const isExpanded = expandedId === ligne.id;
           const isPaying = payingId === ligne.id;
           const isToggling = toggling === ligne.id;
+          const quotePart = ligne.montant_du - regularisationAjustement;
 
           return (
             <div
@@ -398,7 +312,9 @@ export default function AppelFondsPaiement({ appel, lignes, isSyndic, canWrite =
 
                 {/* Action syndic */}
                 {isSyndic && canWrite && !isPaying && (
-                  ligne.paye ? (
+                  ligne.montant_du <= 0 ? (
+                    <span className="shrink-0 w-28 text-center text-xs text-gray-400">Soldé par crédit</span>
+                  ) : ligne.paye ? (
                     <button
                       type="button"
                       onClick={() => handleUnpay(ligne)}
@@ -427,6 +343,7 @@ export default function AppelFondsPaiement({ appel, lignes, isSyndic, canWrite =
                   <input
                     type="date"
                     value={payDate}
+                    max={todayStr}
                     onChange={(e) => setPayDate(e.target.value)}
                     className="rounded-lg border border-gray-300 bg-white px-2 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-green-400"
                   />
@@ -451,11 +368,11 @@ export default function AppelFondsPaiement({ appel, lignes, isSyndic, canWrite =
                   <p className="text-xs font-semibold text-indigo-700 mb-2">
                     Détail des postes — part de {nom}
                     <span className="ml-2 font-normal text-gray-400">
-                      ({((ligne.montant_du / appel.montant_total) * 100).toFixed(1)}&nbsp;% du budget)
+                      ({((quotePart / appel.montant_total) * 100).toFixed(1)}&nbsp;% du budget)
                     </span>
                   </p>
                   <div className="space-y-1">
-                    {(ligne.coproprietaires?.id ? (detailByCoproId.get(ligne.coproprietaires.id) ?? []) : []).map((poste, i) => (
+                    {buildPersonalDetailRows(appel, ligne, ligne.coproprietaires?.id ? detailByCoproId.get(ligne.coproprietaires.id) : undefined).map((poste, i) => (
                       <div key={`${poste.libelle}-${i}`} className="flex items-center justify-between text-xs bg-white rounded-lg px-3 py-1.5 border border-indigo-100">
                         <div>
                           <span className="font-medium text-gray-800">{poste.libelle}</span>

@@ -3,6 +3,7 @@
 // Gestion des résolutions, présences, votes et génération du PV
 // ============================================================
 import { createClient } from '@/lib/supabase/server';
+import { createAdminClient } from '@/lib/supabase/admin';
 import { requireCoproAccess } from '@/lib/supabase/require-copro-access';
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
@@ -56,12 +57,13 @@ export default async function AGDetailPage({ params }: Props) {
       .select('id, ag_id, numero, titre, description, statut, majorite, voix_pour, voix_contre, voix_abstention, type_resolution, budget_postes, fonds_travaux_montant, designation_resultats, date_fin_mandat, montant_travaux, devis_url')
       .eq('ag_id', id)
       .order('numero', { ascending: true }),
-    // Copropriétaires de la copropriété (pour présences, votes et PV)
-    db
-      .from('coproprietaires')
-      .select('id, nom, prenom, email')
-      .eq('copropriete_id', scopeId)
-      .order('nom'),
+    // Copropriétaires de la copropriété (pour présences, votes et PV).
+    // Un copropriétaire ne lit pas les fiches des autres en direct (RLS) : lecture serveur,
+    // sans les e-mails. L'AG est rattachée à la copropriété contrôlée plus bas.
+    isSyndic
+      ? db.from('coproprietaires').select('id, nom, prenom, email').eq('copropriete_id', scopeId).order('nom')
+      : createAdminClient().from('coproprietaires').select('id, nom, prenom').eq('copropriete_id', scopeId).order('nom')
+          .then(({ data }) => ({ data: (data ?? []).map((c) => ({ ...c, email: null as string | null })) })),
     // Lots et tantièmes de la copropriété (pour le calcul légal des votes)
     db
       .from('lots')
