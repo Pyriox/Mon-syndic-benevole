@@ -543,7 +543,7 @@ export default function AideClient({ initial, requestedTicketId = null }: { init
           num: '4',
           color: 'bg-green-100 text-green-700',
           title: "Le dashboard reflète l'exercice en cours",
-          body: "Les provisions appelées, les dépenses réelles et l'écart prévisionnel s'affichent automatiquement dès que les données sont saisies. Le solde impayé correspond aux appels de fonds échus dont les lignes ne sont pas marquées comme payées.",
+          body: "Les provisions appelées, les dépenses réelles et l'écart prévisionnel s'affichent automatiquement dès que les données sont saisies. Le solde impayé correspond aux appels de fonds échus depuis plus de 15 jours dont les lignes ne sont pas marquées comme payées.",
         },
         {
           num: '5',

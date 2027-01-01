@@ -34,6 +34,7 @@ const RPC_ERRORS: Record<string, [string, number]> = {
   LIGNE_SANS_MONTANT: ['Cette ligne est soldée par un crédit : aucun paiement à enregistrer.', 409],
   INVALID_DATE: ['Date de paiement invalide (elle ne peut pas être dans le futur).', 400],
   INVALID_INPUT: ["Les informations de l'appel sont invalides.", 400],
+  APPEL_EXERCICE_CLOTURE: ["L'exercice de cet appel est clôturé. Choisissez un autre exercice ou une autre échéance.", 409],
 };
 
 export function appelRpcError(error: { message: string }): NextResponse {

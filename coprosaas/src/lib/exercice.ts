@@ -39,8 +39,18 @@ export function exerciceAppel(appel: { exercice?: number | null; date_echeance?:
   return appel.date_echeance ? Number(appel.date_echeance.slice(0, 4)) : null;
 }
 
-/** Exercice visé par une résolution budgétaire : l'année citée dans son titre, sinon l'année suivant l'AG. */
-export function exerciceResolution(titre: string, dateAg: string): number {
+/**
+ * Exercice visé par une résolution budgétaire : l'année citée dans son titre, sinon
+ * celle de l'AG pour une révision (budget en cours), l'année suivante dans les autres cas.
+ */
+export function exerciceResolution(titre: string, dateAg: string, type?: string | null): number {
   const match = titre.match(/\b(20\d{2})\b/);
-  return match ? Number(match[1]) : Number(dateAg.slice(0, 4)) + 1;
+  if (match) return Number(match[1]);
+  return Number(dateAg.slice(0, 4)) + (type?.startsWith('revision_') ? 0 : 1);
+}
+
+/** Des travaux sans année dans le titre se rapportent à l'année de l'AG qui les vote. */
+export function exerciceTravaux(titre: string, dateAg: string): number {
+  const match = titre.match(/\b(20\d{2})\b/);
+  return match ? Number(match[1]) : Number(dateAg.slice(0, 4));
 }

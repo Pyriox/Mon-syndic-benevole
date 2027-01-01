@@ -30,14 +30,14 @@ describe('SyndicBilanExercice', () => {
 
   it('dit en une phrase que les comptes sont à l’équilibre, fonds de travaux en réserve', async () => {
     await afficher(900);
-    expect(screen.getByText('Les comptes 2026 sont à l’équilibre')).toBeTruthy();
-    expect(screen.getByText(/Mis en réserve/)).toBeTruthy();
-    expect(screen.getByText('Tous les appels sont payés')).toBeTruthy();
+    expect(screen.getByText('Exercice 2026 à l’équilibre')).toBeTruthy();
+    expect(screen.getByText(/Conservé en réserve/)).toBeTruthy();
+    expect(screen.getByText('Tous les appels publiés sont réglés')).toBeTruthy();
   });
 
-  it('annonce ce qui reste à réclamer quand les dépenses dépassent les appels', async () => {
+  it('annonce l’insuffisance quand les dépenses dépassent les appels', async () => {
     await afficher(1200);
-    expect(screen.getByText(/300,00\s€ à réclamer aux copropriétaires/)).toBeTruthy();
+    expect(screen.getByText(/Insuffisance de 300,00\s€ à régulariser/)).toBeTruthy();
     expect(screen.getByText(/Dépassement de 300,00/)).toBeTruthy();
   });
 });

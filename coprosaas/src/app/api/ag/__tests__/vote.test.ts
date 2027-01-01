@@ -8,7 +8,7 @@ const requireAgSyndic = vi.fn();
 vi.mock('@/lib/user-event-log', () => ({ logEventForEmail: vi.fn() }));
 vi.mock('@/lib/ag-server', () => ({
   requireAgSyndic,
-  syndicCoproprietaireId: vi.fn(),
+  syndicCoproprietaireIds: vi.fn(async () => []),
   agRpcError: vi.fn(),
 }));
 

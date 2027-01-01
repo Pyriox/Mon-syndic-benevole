@@ -111,6 +111,23 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  const agResolutionId = typeof body.agResolutionId === 'string' && body.agResolutionId ? body.agResolutionId : null;
+  if (agResolutionId && body.confirmerDoublon !== true) {
+    const { count, error: doublonError } = await admin
+      .from('appels_de_fonds')
+      .select('id', { count: 'exact', head: true })
+      .eq('copropriete_id', coproprieteId)
+      .eq('ag_resolution_id', agResolutionId)
+      .neq('statut', 'annulee');
+    if (doublonError) return fail('La vérification des appels existants a échoué. Réessayez.', 500);
+    if (count) {
+      return NextResponse.json(
+        { message: 'Des appels existent déjà pour ce vote : cochez la confirmation pour en créer d’autres.', code: 'APPELS_EXISTANTS' },
+        { status: 409 },
+      );
+    }
+  }
+
   const today = getParisDateInputValue(new Date().toISOString());
   const importPast = body.importPastAsPaid === true;
   const lots = hasGroupScope || importPast ? await fetchRepartitionLots(admin, coproprieteId) : [];
@@ -127,7 +144,7 @@ export async function POST(request: NextRequest) {
       montant_fonds_travaux: fondsTravaux,
       date_echeance: date,
       description: JSON.stringify(rows),
-      ag_resolution_id: typeof body.agResolutionId === 'string' && body.agResolutionId ? body.agResolutionId : null,
+      ag_resolution_id: agResolutionId,
       type_appel: type,
       // Transmis seulement s'il diffère (colonne ajoutée par la migration 20270111).
       ...(exercice !== null && exercice !== Number(date.slice(0, 4)) ? { exercice } : {}),

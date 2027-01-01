@@ -31,7 +31,8 @@ interface Props {
   isCloture: boolean;
   isSyndic: boolean;
   canWrite: boolean;
-  currentCoproprietaireId?: string | null;
+  /** Fiches du copropriétaire connecté (plusieurs s'il en a plusieurs dans la copropriété). */
+  currentCoproprietaireIds?: string[];
 }
 
 type Mode = 'en_attente' | 'imputation' | 'remboursement';
@@ -159,12 +160,12 @@ function ModeBadge({ mode }: { mode: Mode }) {
 }
 
 // ── Composant principal ───────────────────────────────────────────────────────
-export default function RegularisationTable({ lignes, isCloture, isSyndic, canWrite, currentCoproprietaireId }: Props) {
+export default function RegularisationTable({ lignes, isCloture, isSyndic, canWrite, currentCoproprietaireIds = [] }: Props) {
   const canEdit = isSyndic && canWrite && !isCloture;
 
-  // Copropriétaires ne voient que leur propre ligne
-  const displayedLignes = (!isSyndic && currentCoproprietaireId)
-    ? lignes.filter((l) => l.coproprietaire_id === currentCoproprietaireId)
+  // Copropriétaires ne voient que leurs propres lignes
+  const displayedLignes = (!isSyndic && currentCoproprietaireIds.length > 0)
+    ? lignes.filter((l) => currentCoproprietaireIds.includes(l.coproprietaire_id))
     : lignes;
 
   // Saisies locales en attente du serveur ; abandonnées dès que les lignes sont rechargées.
@@ -219,9 +220,17 @@ export default function RegularisationTable({ lignes, isCloture, isSyndic, canWr
     return state.mode === 'remboursement' && sensDuSolde(state.balance) === 'avoir';
   });
 
-  // Carte personnalisée pour le copropriétaire
-  const myLigne = (!isSyndic && currentCoproprietaireId) ? (displayedLignes[0] ?? null) : null;
-  const myState = myLigne ? stateOf(myLigne) : null;
+  // Carte personnalisée pour le copropriétaire : total de ses fiches
+  const mesLignes = (!isSyndic && currentCoproprietaireIds.length > 0) ? displayedLignes : [];
+  const myLigne = mesLignes.length > 0 ? {
+    montant_appele: mesLignes.reduce((s, l) => s + l.montant_appele, 0),
+    montant_reel: mesLignes.reduce((s, l) => s + l.montant_reel, 0),
+  } : null;
+  const myState = mesLignes.length > 0 ? {
+    soldeReprise: mesLignes.reduce((s, l) => s + stateOf(l).soldeReprise, 0),
+    balance: mesLignes.reduce((s, l) => s + stateOf(l).balance, 0),
+    mode: mesLignes.some((l) => stateOf(l).mode === 'remboursement') ? 'remboursement' : stateOf(mesLignes[0]).mode,
+  } : null;
   const mySens = myState ? sensDuSolde(myState.balance) : null;
 
   return (
@@ -242,7 +251,7 @@ export default function RegularisationTable({ lignes, isCloture, isSyndic, canWr
                   ? 'Ce complément est ajouté à votre compte et figurera sur le prochain appel de fonds.'
                   : mySens === 'avoir'
                   ? myState.mode === 'remboursement'
-                    ? 'Ce trop-perçu vous est remboursé directement par le syndic.'
+                    ? 'Ce trop-perçu vous est remboursé par le syndic, déduction faite des sommes que vous devez encore.'
                     : 'Cet avoir sera déduit de votre prochain appel de fonds.'
                   : 'Vos provisions correspondaient exactement aux dépenses réelles.'}
               </p>
@@ -266,7 +275,7 @@ export default function RegularisationTable({ lignes, isCloture, isSyndic, canWr
           </div>
         </Card>
       )}
-      {!isSyndic && currentCoproprietaireId && myLigne === null && (
+      {!isSyndic && currentCoproprietaireIds.length > 0 && myLigne === null && (
         <Card>
           <p className="text-sm text-gray-500 text-center py-2 italic">
             Votre fiche copropriétaire n’est pas rattachée à cet exercice. Contactez votre syndic.
@@ -293,7 +302,7 @@ export default function RegularisationTable({ lignes, isCloture, isSyndic, canWr
 
       {canEdit && hasRemboursement && (
         <p className="text-sm text-gray-600">
-          « Remboursement direct » : à la clôture, l&apos;avoir est enregistré comme remboursé. Effectuez le virement correspondant.
+          « Remboursement direct » : à la clôture, le trop-perçu compense d&apos;abord ce que le copropriétaire doit encore. Seul le reste est enregistré comme remboursé : effectuez ce virement.
         </p>
       )}
 

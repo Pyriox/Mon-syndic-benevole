@@ -14,11 +14,18 @@ describe('buildDashboardUnpaidSnapshot', () => {
         { id: 'l-6', coproprietaire_id: 'cp-5', montant_du: 50, paye: false, date_echeance: '2026-04-04', appel_statut: 'confirme' },
         { id: 'l-7', coproprietaire_id: 'cp-6', montant_du: 999, paye: false, date_echeance: '2026-04-05', appel_statut: 'brouillon' },
       ],
-      today: '2026-04-11',
+      today: '2026-04-20',
     });
 
     expect(snapshot.totalMontantImpaye).toBe(380.55);
     expect(snapshot.nbImpayes).toBe(3);
     expect(snapshot.nbLignesImpayees).toBe(3);
+  });
+
+  it('laisse 15 jours de grâce après l’échéance, comme la page des appels', () => {
+    const ligne = { id: 'l-1', coproprietaire_id: 'cp-1', montant_du: 100, paye: false, date_echeance: '2026-04-01' };
+
+    expect(buildDashboardUnpaidSnapshot({ lignes: [ligne], today: '2026-04-16' }).nbLignesImpayees).toBe(0);
+    expect(buildDashboardUnpaidSnapshot({ lignes: [ligne], today: '2026-04-17' }).nbLignesImpayees).toBe(1);
   });
 });

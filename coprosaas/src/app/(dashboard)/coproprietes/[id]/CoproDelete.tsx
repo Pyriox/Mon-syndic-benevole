@@ -66,12 +66,11 @@ export default function CoproDelete({ coproprieteId, coproprieteNom }: CoproDele
   return (
     <>
       <button
+        type="button"
+        className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg border border-red-200 bg-white px-4 py-2 text-sm font-medium text-red-600 transition-colors hover:border-red-300 hover:bg-red-50 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2 sm:w-56"
         onClick={() => { setIsOpen(true); setConfirmName(''); setPassword(''); setError(''); setMustCancel(false); }}
-        className="flex items-center gap-2 px-3 py-2 text-sm font-medium rounded-lg
-                   text-red-600 hover:bg-red-50 border border-red-200 hover:border-red-300
-                   transition-all duration-150"
       >
-        <Trash2 size={15} />
+        <Trash2 size={14} />
         Supprimer la copropriété
       </button>
 

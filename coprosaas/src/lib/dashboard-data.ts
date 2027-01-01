@@ -1,3 +1,5 @@
+import { estEnRetard } from '@/lib/appel-repartition';
+
 type DashboardUnpaidLineRow = {
   id: string;
   coproprietaire_id: string | null;
@@ -9,8 +11,14 @@ type DashboardUnpaidLineRow = {
 
 const DASHBOARD_UNPAID_ACTIVE_STATUSES = new Set(['publie', 'confirme']);
 
-function isDashboardUnpaidActiveStatus(statut: string | null | undefined) {
-  return statut == null || DASHBOARD_UNPAID_ACTIVE_STATUSES.has(statut);
+/** Même règle que la page des appels : ligne due, non payée, au-delà du délai de grâce. */
+export function estLigneImpayee(
+  ligne: Pick<DashboardUnpaidLineRow, 'montant_du' | 'paye' | 'date_echeance' | 'appel_statut'>,
+  today: string,
+) {
+  if (ligne.appel_statut != null && !DASHBOARD_UNPAID_ACTIVE_STATUSES.has(ligne.appel_statut)) return false;
+  if (ligne.paye || (ligne.montant_du ?? 0) <= 0 || !ligne.date_echeance) return false;
+  return estEnRetard(ligne.date_echeance, today);
 }
 
 export function buildDashboardUnpaidSnapshot({
@@ -20,13 +28,7 @@ export function buildDashboardUnpaidSnapshot({
   lignes: DashboardUnpaidLineRow[] | null | undefined;
   today?: string;
 }) {
-  const overdueLines = (lignes ?? []).filter((ligne) => {
-    if (!isDashboardUnpaidActiveStatus(ligne.appel_statut)) return false;
-    if (ligne.paye) return false;
-    if ((ligne.montant_du ?? 0) <= 0) return false;
-    if (!ligne.date_echeance) return false;
-    return ligne.date_echeance < today;
-  });
+  const overdueLines = (lignes ?? []).filter((ligne) => estLigneImpayee(ligne, today));
 
   const totalMontantImpaye = Math.round(overdueLines.reduce((sum, ligne) => sum + (ligne.montant_du ?? 0), 0) * 100) / 100;
   const nbImpayes = new Set(

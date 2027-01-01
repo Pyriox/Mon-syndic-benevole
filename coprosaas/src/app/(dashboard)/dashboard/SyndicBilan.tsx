@@ -1,5 +1,5 @@
 // Vue d'un exercice sur le tableau de bord : un résumé en une phrase, une carte par budget,
-// les paiements, puis le détail chiffré à la demande.
+// les appels de fonds, puis le détail chiffré à la demande.
 import Link from 'next/link';
 import {
   AlertTriangle, CalendarClock, CheckCircle2, HandCoins, HardHat, PiggyBank, Receipt, Wallet,
@@ -45,68 +45,73 @@ function resumeExercice(bilan: BilanExercice, cloture: boolean): { ton: Ton; ico
   const { total } = syntheseBilan(bilan);
 
   if (cloture) {
-    return { ton: 'vert', icone: CheckCircle2, titre: `L’année ${annee} est clôturée`, texte: 'Les comptes sont arrêtés.' };
+    return { ton: 'vert', icone: CheckCircle2, titre: `Exercice ${annee} clôturé`, texte: 'Les comptes sont arrêtés.' };
   }
 
   if (statut === 'previsionnel') {
     return total.vote === null
-      ? { ton: 'violet', icone: CalendarClock, titre: `Le budget ${annee} n’est pas encore voté`, texte: 'Préparez l’assemblée générale pour le faire approuver.' }
+      ? { ton: 'violet', icone: CalendarClock, titre: `Budget ${annee} non voté`, texte: 'À inscrire à l’ordre du jour de la prochaine assemblée générale.' }
       : { ton: 'violet', icone: CalendarClock, titre: `Budget ${annee} voté : ${formatEuros(total.vote)}`, texte: 'Les appels de fonds peuvent être préparés.' };
   }
 
   if (statut === 'passe') {
     if (!avecMouvements(bilan)) {
-      return { ton: 'gris', icone: CalendarClock, titre: `Rien d’enregistré en ${annee}`, texte: 'Aucun appel de fonds ni dépense pour cette année.' };
+      return { ton: 'gris', icone: CalendarClock, titre: `Aucun mouvement sur l’exercice ${annee}`, texte: 'Ni appel de fonds ni dépense enregistrés.' };
     }
-    const suite = 'La régularisation permet de solder l’année.';
-    if (ecart > 0) return { ton: 'orange', icone: HandCoins, titre: `${formatEuros(ecart)} à rendre aux copropriétaires`, texte: `Il leur a été demandé plus que ce qui a été dépensé. ${suite}` };
-    if (ecart < 0) return { ton: 'rouge', icone: AlertTriangle, titre: `${formatEuros(-ecart)} à réclamer aux copropriétaires`, texte: `Les dépenses dépassent les sommes demandées. ${suite}` };
-    return { ton: 'vert', icone: CheckCircle2, titre: `Les comptes ${annee} sont à l’équilibre`, texte: `Les sommes demandées pour les charges et travaux ont été dépensées. ${suite}` };
+    const suite = 'La régularisation permet de solder l’exercice.';
+    if (ecart > 0) return { ton: 'orange', icone: HandCoins, titre: `Trop-perçu de ${formatEuros(ecart)} à régulariser`, texte: `Les appels de fonds dépassent les dépenses. ${suite}` };
+    if (ecart < 0) return { ton: 'rouge', icone: AlertTriangle, titre: `Insuffisance de ${formatEuros(-ecart)} à régulariser`, texte: `Les dépenses dépassent les appels de fonds. ${suite}` };
+    return { ton: 'vert', icone: CheckCircle2, titre: `Exercice ${annee} à l’équilibre`, texte: `Les dépenses correspondent aux appels de fonds. ${suite}` };
   }
 
   const prevu = (budget.charges ?? 0) + budget.travaux;
   if (prevu <= 0) {
-    return { ton: 'bleu', icone: Wallet, titre: `${formatEuros(depense.total)} dépensés en ${annee}`, texte: 'Aucun budget voté trouvé pour comparer.' };
+    return { ton: 'bleu', icone: Wallet, titre: `Dépenses ${annee} : ${formatEuros(depense.total)}`, texte: 'Aucun budget voté à rapprocher.' };
   }
-  const detail = `${formatEuros(depense.total)} dépensés sur ${formatEuros(prevu)} prévus, hors fonds de travaux.`;
+  const detail = `Dépenses : ${formatEuros(depense.total)} sur ${formatEuros(prevu)} votés (${pourcentage(depense.total, prevu)} %), hors fonds de travaux.`;
   return depense.total > prevu
     ? { ton: 'rouge', icone: AlertTriangle, titre: `Budget ${annee} dépassé de ${formatEuros(depense.total - prevu)}`, texte: detail }
-    : { ton: 'bleu', icone: Wallet, titre: `Il reste ${formatEuros(prevu - depense.total)} de budget pour ${annee}`, texte: detail };
+    : { ton: 'bleu', icone: Wallet, titre: `Budget ${annee} disponible : ${formatEuros(prevu - depense.total)}`, texte: detail };
 }
 
+const pourcentage = (valeur: number, base: number) => (base > 0 ? Math.round((valeur / base) * 100) : 0);
+
 function Barre({ libelle: nom, valeur, base, ton }: { libelle: string; valeur: number; base: number; ton: Ton }) {
-  const part = base > 0 ? Math.max(0, Math.min(100, Math.round((valeur / base) * 100))) : 0;
+  const part = pourcentage(valeur, base);
   return (
     <div>
       <div className="flex justify-between gap-2 text-sm">
         <span className="text-gray-600">{nom}</span>
-        <span className="whitespace-nowrap font-semibold text-gray-900">{formatEuros(valeur)}</span>
+        <span className="whitespace-nowrap">
+          <span className="font-semibold text-gray-900">{formatEuros(valeur)}</span>
+          {base > 0 && <span className="text-xs text-gray-500"> · {part} %</span>}
+        </span>
       </div>
       <div aria-hidden="true" className={`mt-1 h-2 rounded-full ${TONS[ton].piste}`}>
-        <div className={`h-full rounded-full ${TONS[ton].barre}`} style={{ width: `${part}%` }} />
+        <div className={`h-full rounded-full ${TONS[ton].barre}`} style={{ width: `${Math.max(0, Math.min(100, part))}%` }} />
       </div>
     </div>
   );
 }
 
 const STYLE_BUDGET: Record<string, { ton: Ton; icone: LucideIcon; aide: string }> = {
-  'Charges courantes': { ton: 'bleu', icone: Receipt, aide: 'Les dépenses de tous les jours' },
-  Travaux: { ton: 'orange', icone: HardHat, aide: 'Les travaux votés en AG' },
-  'Fonds de travaux': { ton: 'violet', icone: PiggyBank, aide: 'L’épargne pour les futurs travaux' },
+  'Charges courantes': { ton: 'bleu', icone: Receipt, aide: 'Budget prévisionnel' },
+  Travaux: { ton: 'orange', icone: HardHat, aide: 'Travaux votés en AG' },
+  'Fonds de travaux': { ton: 'violet', icone: PiggyBank, aide: 'Cotisation légale (loi ALUR)' },
 };
 
 /** Ce qu'il faut retenir d'un budget, sous ses barres. */
 function constat(ligne: LigneSynthese, base: number, statut: BilanExercice['statut']) {
   if (ligne.depense === null) {
-    return { texte: 'Mis en réserve, ce n’est pas une dépense', classe: 'text-violet-700' };
+    return { texte: 'Conservé en réserve, hors dépenses', classe: 'text-violet-700' };
   }
   const reste = Math.round((base - ligne.depense) * 100) / 100;
   if (reste < 0) return { texte: `Dépassement de ${formatEuros(-reste)}`, classe: 'text-red-700' };
-  if (statut === 'previsionnel') return { texte: 'Prévu pour l’année', classe: 'text-gray-600' };
-  if (reste === 0) return { texte: 'Budget utilisé en totalité', classe: 'text-emerald-700' };
+  if (statut === 'previsionnel') return { texte: 'Budget de l’exercice à venir', classe: 'text-gray-600' };
+  if (reste === 0) return { texte: 'Budget consommé en totalité', classe: 'text-emerald-700' };
   return statut === 'passe'
-    ? { texte: `${formatEuros(reste)} de moins que prévu`, classe: 'text-emerald-700' }
-    : { texte: `Reste ${formatEuros(reste)} à dépenser`, classe: 'text-gray-700' };
+    ? { texte: `Économie de ${formatEuros(reste)} sur le budget`, classe: 'text-emerald-700' }
+    : { texte: `Disponible : ${formatEuros(reste)}`, classe: 'text-gray-700' };
 }
 
 function CarteBudget({ ligne, statut }: { ligne: LigneSynthese; statut: BilanExercice['statut'] }) {
@@ -124,9 +129,9 @@ function CarteBudget({ ligne, statut }: { ligne: LigneSynthese; statut: BilanExe
         </div>
       </div>
       <p className="mt-3 text-2xl font-bold text-gray-900">{formatEuros(base)}</p>
-      <p className="text-xs text-gray-600">{ligne.vote === null ? 'demandés, sans vote enregistré' : 'votés en AG'}</p>
+      <p className="text-xs text-gray-600">{ligne.vote === null ? 'Appelé, sans budget voté enregistré' : 'Budget voté'}</p>
       <div className="mt-3 space-y-2">
-        <Barre libelle="Demandé" valeur={ligne.appele} base={base} ton={ton} />
+        <Barre libelle="Appelé" valeur={ligne.appele} base={base} ton={ton} />
         {ligne.depense !== null && <Barre libelle="Dépensé" valeur={ligne.depense} base={base} ton={ton} />}
       </div>
       <p className={`mt-auto pt-3 text-xs font-semibold ${classe}`}>{texte}</p>
@@ -134,60 +139,81 @@ function CarteBudget({ ligne, statut }: { ligne: LigneSynthese; statut: BilanExe
   );
 }
 
-function Paiements({ bilan }: { bilan: BilanExercice }) {
-  const { appele, encaisse, resteAEncaisser: reste } = bilan;
-  if (appele.nbAppels === 0 && appele.nbBrouillons === 0) return null;
+const ETATS_ECHEANCE = {
+  a_creer: { texte: 'À créer', classe: 'bg-red-100 text-red-800', action: 'Créer l’appel' },
+  brouillon: { texte: 'Brouillon', classe: 'bg-yellow-100 text-yellow-800', action: 'Voir' },
+  publie: { texte: 'Publié', classe: 'bg-green-100 text-green-800', action: 'Voir' },
+};
+
+function LigneEcheance({ echeance, annee }: { echeance: EcheanceVotee; annee: number }) {
+  const etat = ETATS_ECHEANCE[echeance.statut];
+  return (
+    <li className="grid grid-cols-[1fr_auto_5.5rem] items-center gap-x-3 py-1.5 sm:grid-cols-[1fr_auto_5.5rem_6rem]">
+      <p className="text-sm text-gray-800">Échéance du {formatDate(echeance.date)}</p>
+      <p className="text-right text-sm font-semibold text-gray-900">
+        {echeance.montant === null ? '—' : formatEuros(echeance.montant)}
+      </p>
+      <span className={`justify-self-start rounded-full px-2 py-0.5 text-xs font-semibold ${etat.classe}`}>{etat.texte}</span>
+      <Link
+        href={`/appels-de-fonds?annee=${annee}${echeance.statut === 'a_creer' ? '&new=1' : ''}`}
+        className={`${LIEN} col-span-3 justify-self-end sm:col-span-1`}
+      >
+        {etat.action}
+      </Link>
+    </li>
+  );
+}
+
+/** Encaissements et échéancier voté, réunis pour ne montrer chaque montant qu'une fois. */
+function AppelsDeFonds({ bilan }: { bilan: BilanExercice }) {
+  const { annee, appele, encaisse, resteAEncaisser: reste, echeances } = bilan;
+  if (appele.nbAppels === 0 && appele.nbBrouillons === 0 && echeances.length === 0) return null;
   const paye = appele.nbAppels > 0 && reste <= 0;
   const ton: Ton = paye ? 'vert' : 'bleu';
+  // Brouillons absents de l'échéancier ci-dessous.
+  const autresBrouillons = Math.round((appele.montantBrouillons
+    - echeances.reduce((s, e) => s + (e.statut === 'brouillon' ? e.montant ?? 0 : 0), 0)) * 100) / 100;
 
   return (
     <Card padding="sm">
-      <div className="flex items-center gap-3">
+      <div className="flex items-start gap-3">
         <span className={`rounded-lg p-2 text-white ${TONS[ton].pastille}`}>
           {paye ? <CheckCircle2 size={18} /> : <HandCoins size={18} />}
         </span>
         <div className="min-w-0 flex-1">
-          <h4 className="text-sm font-semibold text-gray-900">Paiements des copropriétaires</h4>
-          {appele.nbAppels > 0 && (
-            <p className="text-sm text-gray-600">
-              {paye ? 'Tous les appels sont payés' : `${formatEuros(encaisse)} reçus, ${formatEuros(reste)} à recevoir`}
-            </p>
-          )}
-          {appele.nbAppels > 0 && (
-            <div aria-hidden="true" className={`mt-1.5 h-2 rounded-full ${TONS[ton].piste}`}>
-              <div
-                className={`h-full rounded-full ${TONS[ton].barre}`}
-                style={{ width: `${paye ? 100 : Math.round((encaisse / (encaisse + reste)) * 100)}%` }}
-              />
-            </div>
-          )}
-          {appele.nbBrouillons > 0 && (
-            <p className="mt-1 text-xs text-gray-500">
-              {formatEuros(appele.montantBrouillons)} d’appels en brouillon, pas encore demandés.
-            </p>
+          <h4 className="text-sm font-semibold text-gray-900">Appels de fonds et encaissements</h4>
+          {appele.nbAppels > 0 ? (
+            <>
+              <p className="text-sm text-gray-600">
+                {paye
+                  ? 'Tous les appels publiés sont réglés'
+                  : `Encaissé : ${formatEuros(encaisse)} · Reste à encaisser : ${formatEuros(reste)}`}
+              </p>
+              <div aria-hidden="true" className={`mt-1.5 h-2 rounded-full ${TONS[ton].piste}`}>
+                <div
+                  className={`h-full rounded-full ${TONS[ton].barre}`}
+                  style={{ width: `${paye ? 100 : pourcentage(encaisse, encaisse + reste)}%` }}
+                />
+              </div>
+            </>
+          ) : (
+            <p className="text-sm text-gray-600">Aucun appel publié pour le moment.</p>
           )}
         </div>
       </div>
+      {echeances.length > 0 && (
+        <ul className="mt-3 divide-y divide-gray-100 border-t border-gray-100">
+          {echeances.map((echeance) => (
+            <LigneEcheance key={echeance.date} echeance={echeance} annee={annee} />
+          ))}
+        </ul>
+      )}
+      {autresBrouillons > 0 && (
+        <p className="mt-2 text-xs text-gray-500">
+          {echeances.length > 0 ? 'Autres appels' : 'Appels'} en brouillon, non publiés : {formatEuros(autresBrouillons)}.
+        </p>
+      )}
     </Card>
-  );
-}
-
-function LigneEcheance({ echeance, annee }: { echeance: EcheanceVotee; annee: number }) {
-  const etats = {
-    a_creer: { texte: 'À créer', classe: 'bg-red-100 text-red-800', action: 'Créer l’appel' },
-    brouillon: { texte: 'Brouillon', classe: 'bg-yellow-100 text-yellow-800', action: 'Voir' },
-    publie: { texte: 'Publié', classe: 'bg-green-100 text-green-800', action: 'Voir' },
-  }[echeance.statut];
-  return (
-    <li className="flex flex-wrap items-center justify-between gap-2 py-1.5">
-      <p className="text-sm font-medium text-gray-800">{formatDate(echeance.date)}</p>
-      <div className="flex items-center gap-3">
-        <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${etats.classe}`}>{etats.texte}</span>
-        <Link href={`/appels-de-fonds?annee=${annee}${echeance.statut === 'a_creer' ? '&new=1' : ''}`} className={LIEN}>
-          {etats.action}
-        </Link>
-      </div>
-    </li>
   );
 }
 
@@ -296,7 +322,7 @@ function Detail({ bilan, fondsTravauxCumule }: { bilan: BilanExercice; fondsTrav
 
       {fondsTravauxCumule > 0 && (
         <p className="text-xs text-gray-500">
-          Fonds de travaux appelé depuis l’origine : {formatEuros(fondsTravauxCumule)}.
+          Cumul du fonds de travaux appelé : {formatEuros(fondsTravauxCumule)}.
         </p>
       )}
 
@@ -357,21 +383,10 @@ export async function SyndicBilanExercice({
         </div>
       )}
 
-      <Paiements bilan={bilan} />
-
-      {bilan.echeances.some((e) => e.statut !== 'publie') && (
-        <Card padding="sm">
-          <h4 className="text-sm font-semibold text-gray-900">Calendrier d’appels voté</h4>
-          <ul className="divide-y divide-gray-100">
-            {bilan.echeances.map((echeance) => (
-              <LigneEcheance key={echeance.date} echeance={echeance} annee={annee} />
-            ))}
-          </ul>
-        </Card>
-      )}
+      <AppelsDeFonds bilan={bilan} />
 
       <details className="rounded-xl border border-gray-200 bg-white px-4 py-1">
-        <summary className="cursor-pointer py-2 text-sm font-medium text-blue-600">Voir le détail des chiffres</summary>
+        <summary className="cursor-pointer py-2 text-sm font-medium text-blue-600">Détail de l’exercice</summary>
         <div className="pb-3">
           <Detail bilan={bilan} fondsTravauxCumule={fondsTravauxCumule} />
         </div>

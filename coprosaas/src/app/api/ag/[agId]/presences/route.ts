@@ -3,7 +3,7 @@
 // Enregistre la feuille de présence ; « lancer » démarre l'assemblée.
 // ============================================================
 import { NextRequest, NextResponse } from 'next/server';
-import { agRpcError, requireAgSyndic, syndicCoproprietaireId } from '@/lib/ag-server';
+import { agRpcError, requireAgSyndic, syndicCoproprietaireIds } from '@/lib/ag-server';
 import { isVotant, verifierPouvoirs, type PresenceLike } from '@/lib/ag-votes';
 import { logEventForEmail } from '@/lib/user-event-log';
 
@@ -33,8 +33,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     };
   });
 
-  const syndicId = await syndicCoproprietaireId(admin, context.ag.copropriete_id, user.id);
-  const erreur = verifierPouvoirs(presences, context.voting, syndicId);
+  const syndicIds = await syndicCoproprietaireIds(admin, context.ag.copropriete_id, user.id);
+  const erreur = verifierPouvoirs(presences, context.voting, syndicIds);
   if (erreur) return NextResponse.json({ message: erreur }, { status: 422 });
 
   const lancer = body?.lancer === true;

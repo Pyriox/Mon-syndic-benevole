@@ -94,7 +94,7 @@ describe('notification hierarchy', () => {
         {
           id: 'ligne-1',
           montant_du: 205.6,
-          appel: { id: 'appel-1', titre: 'T2 2026', date_echeance: '2026-04-10' },
+          appel: { id: 'appel-1', titre: 'T2 2026', date_echeance: '2026-04-01' },
         },
       ],
       prochaineAG: { id: 'ag-1', titre: 'AGO 2026', date_ag: '2026-04-25T10:00:00.000Z', statut: 'planifiee' },
@@ -126,6 +126,8 @@ describe('notification hierarchy', () => {
     expect(notifications[0]?.category).toBe('urgent');
     expect(notifications[3]?.category).toBe('info');
     expect(notifications[0]?.title).toMatch(/échéances dépassées/i);
+    // Le lien ouvre l'exercice de l'impayé, pas l'année en cours.
+    expect(notifications[0]?.href).toBe('/appels-de-fonds?annee=2026');
   });
 
   it('corrige le sens du solde copropriétaire et expose un crédit en info', () => {

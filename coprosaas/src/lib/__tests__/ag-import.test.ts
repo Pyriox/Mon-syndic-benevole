@@ -47,4 +47,12 @@ describe('import des résolutions d’AG', () => {
     expect(budgetVotePourExercice(ags, votees, 2027)).toMatchObject({ budget: 1330, fondsTravaux: 200 });
     expect(budgetVotePourExercice(ags, votees, 2026)).toBeNull();
   });
+
+  it('rattache une révision sans année au budget de l’année de l’AG', () => {
+    const revision = { ...resolution('revision_budget', { titre: "Révision du budget de l'exercice en cours", budget_postes: [{ libelle: 'Assurance', montant: 1500 }] }), ag_id: 'ag' };
+    const ags = [{ id: 'ag', date_ag: '2027-06-10' }];
+
+    expect(budgetVotePourExercice(ags, [revision], 2027)).toMatchObject({ budget: 1500 });
+    expect(budgetVotePourExercice(ags, [revision], 2028)).toBeNull();
+  });
 });

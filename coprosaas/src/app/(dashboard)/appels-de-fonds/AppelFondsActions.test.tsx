@@ -10,6 +10,7 @@ let mockLotsError: string | null = null;
 let mockFailOnEmbeddedLotsSelect = false;
 let mockAGRows: Row[] = [];
 let mockResolutionRows: Row[] = [];
+let mockAppelRows: Row[] = [];
 
 class MockQuery {
   private rows: Row[];
@@ -28,6 +29,11 @@ class MockQuery {
 
   eq(column: string, value: unknown) {
     this.rows = this.rows.filter((row) => row[column] === value);
+    return this;
+  }
+
+  neq(column: string, value: unknown) {
+    this.rows = this.rows.filter((row) => row[column] !== value);
     return this;
   }
 
@@ -86,6 +92,10 @@ vi.mock('@/lib/supabase/client', () => ({
         return new MockQuery(mockResolutionRows);
       }
 
+      if (table === 'appels_de_fonds') {
+        return new MockQuery(mockAppelRows);
+      }
+
       return new MockQuery([]);
     },
   }),
@@ -110,6 +120,34 @@ describe('AppelFondsActions', () => {
     mockFailOnEmbeddedLotsSelect = false;
     mockAGRows = [];
     mockResolutionRows = [];
+    mockAppelRows = [];
+  });
+
+  it('demande une confirmation avant d’appeler une seconde fois un budget déjà appelé', async () => {
+    mockAGRows = [{ id: 'ag-1', copropriete_id: 'copro-1', statut: 'terminee', titre: 'AG 2026', date_ag: '2026-12-01' }];
+    mockResolutionRows = [
+      { id: 'r-1', ag_id: 'ag-1', statut: 'approuvee', titre: 'Budget 2027', type_resolution: 'budget_previsionnel', budget_postes: [{ libelle: 'Assurance', montant: 1000 }] },
+    ];
+    mockAppelRows = [{ ag_resolution_id: 'r-1', statut: 'publie', montant_total: 250 }];
+    const fetchMock = vi.fn(async () => new Response('{}', { status: 201 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { default: AppelFondsActions } = await import('./AppelFondsActions');
+    render(<AppelFondsActions coproprietes={[{ id: 'copro-1', nom: 'Copro test' }]} showLabel />);
+    fireEvent.click(screen.getByRole('button', { name: /Créer un appel de fonds/i }));
+    await screen.findByText(/Déjà appelé pour ce vote/);
+
+    const submit = screen.getByRole('button', { name: /Enregistrer 4 appels/ });
+    fireEvent.click(submit);
+    await screen.findByText(/cochez la confirmation/);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /Déjà appelé pour ce vote/ }));
+    fireEvent.click(submit);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    const body = JSON.parse((fetchMock.mock.calls[0] as unknown as [string, { body: string }])[1].body);
+    expect(body.confirmerDoublon).toBe(true);
+    vi.unstubAllGlobals();
   });
 
   it('compte le fonds travaux dans le total du budget importé, y compris après modification', async () => {

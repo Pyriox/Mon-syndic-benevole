@@ -5,6 +5,7 @@ import {
   aujourdhuiParis,
   exerciceAppel,
   exerciceResolution,
+  exerciceTravaux,
   statutExercice,
   type StatutExercice,
 } from '@/lib/exercice';
@@ -74,6 +75,8 @@ export interface EcheanceVotee {
   statut: 'a_creer' | 'brouillon' | 'publie';
   appelId: string | null;
   titre: string | null;
+  /** Montant de l'appel qui couvre l'échéance. */
+  montant: number | null;
 }
 
 export interface BilanExercice {
@@ -134,7 +137,7 @@ function partFondsTravaux(appel: AppelBrut): number {
 
 /** Résolutions approuvées, de l'AG la plus récente à la plus ancienne. */
 function resolutionsApprouvees({ ags, resolutions }: Pick<DonneesExercice, 'ags' | 'resolutions'>) {
-  const parId = new Map(ags.map((ag) => [ag.id, ag]));
+  const parId = new Map(ags.filter((ag) => ag.statut === 'terminee').map((ag) => [ag.id, ag]));
   return resolutions
     .filter((resolution) => resolution.statut === 'approuvee' && parId.has(resolution.ag_id))
     .map((resolution) => ({ ...resolution, ag: parId.get(resolution.ag_id)! }))
@@ -143,7 +146,7 @@ function resolutionsApprouvees({ ags, resolutions }: Pick<DonneesExercice, 'ags'
 
 export function budgetVote(donnees: Pick<DonneesExercice, 'ags' | 'resolutions'>, annee: number) {
   const approuvees = resolutionsApprouvees(donnees);
-  const pourAnnee = approuvees.filter((r) => exerciceResolution(r.titre, r.ag.date_ag) === annee);
+  const pourAnnee = approuvees.filter((r) => exerciceResolution(r.titre, r.ag.date_ag, r.type_resolution) === annee);
 
   // La résolution la plus récente remplace les précédentes (révision du budget).
   const budget = pourAnnee.find(
@@ -155,12 +158,7 @@ export function budgetVote(donnees: Pick<DonneesExercice, 'ags' | 'resolutions'>
       && (r.fonds_travaux_montant ?? 0) > 0,
   );
   const calendrier = pourAnnee.find((r) => r.type_resolution === 'calendrier_financement');
-  // Des travaux sans année dans le titre se rapportent à l'année de l'AG qui les vote.
-  const travaux = approuvees.filter((r) => {
-    if (r.type_resolution !== 'travaux') return false;
-    const titre = r.titre.match(/\b(20\d{2})\b/);
-    return (titre ? Number(titre[1]) : Number(r.ag.date_ag.slice(0, 4))) === annee;
-  });
+  const travaux = approuvees.filter((r) => r.type_resolution === 'travaux' && exerciceTravaux(r.titre, r.ag.date_ag) === annee);
 
   const source = budget ?? fonds ?? calendrier;
   const postes = (budget?.budget_postes ?? []).filter((p) => p.montant > 0);
@@ -184,10 +182,10 @@ function rapprocherEcheances(dates: string[], appels: AppelBrut[]): EcheanceVote
       .map((appel, index) => ({ appel, index, ecart: Math.abs(joursEntre(date, appel.date_echeance!)) }))
       .filter((c) => c.ecart <= TOLERANCE_ECHEANCE_JOURS)
       .sort((a, b) => a.ecart - b.ecart);
-    if (candidats.length === 0) return { date, statut: 'a_creer', appelId: null, titre: null };
+    if (candidats.length === 0) return { date, statut: 'a_creer', appelId: null, titre: null, montant: null };
     const { appel, index } = candidats[0];
     disponibles.splice(index, 1);
-    return { date, statut: estAppelEmis(appel) ? 'publie' : 'brouillon', appelId: appel.id, titre: appel.titre };
+    return { date, statut: estAppelEmis(appel) ? 'publie' : 'brouillon', appelId: appel.id, titre: appel.titre, montant: appel.montant_total ?? null };
   });
 }
 

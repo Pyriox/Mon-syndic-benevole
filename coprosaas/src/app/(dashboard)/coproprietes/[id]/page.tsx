@@ -19,8 +19,6 @@ import OnboardingWizard from '@/components/ui/OnboardingWizard';
 import {
   Building2,
   CalendarDays,
-  ChevronRight,
-  Hash,
   Layers,
   MapPin,
   Settings2,
@@ -102,37 +100,36 @@ export default async function CopropriétéDetailPage({ params, searchParams }: 
     <div className="space-y-6">
       {!canWrite && <ReadOnlyBanner freemium trialUsed={trialUsed} />}
       {sp?.onboarding === '1' && <OnboardingWizard step={2} nextHref="/coproprietaires?onboarding=1" />}
-      <nav aria-label="fil d'Ariane" className="flex items-center gap-1.5 text-sm text-gray-500 flex-wrap">
-        <Link href="/coproprietes" className="hover:text-gray-700 transition-colors">Mes copropriétés</Link>
-        <ChevronRight size={14} className="shrink-0 text-gray-400" />
-        <span className="text-gray-900 font-medium truncate max-w-xs">{copro.nom}</span>
-      </nav>
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
           <h2 className="text-2xl font-bold text-gray-900">Lots & bâtiment</h2>
-          <p className="mt-1 text-sm font-medium text-gray-600">{copro.nom}</p>
-          <div className="mt-1 flex flex-wrap items-center gap-3 text-sm text-gray-500">
+          <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-gray-500">
             <span className="flex items-center gap-1">
-              <MapPin size={14} /> {copro.adresse}, {copro.code_postal} {copro.ville}
+              <MapPin size={14} className="shrink-0" /> {copro.adresse}, {copro.code_postal} {copro.ville}
             </span>
             <span className="flex items-center gap-1">
-              <Hash size={14} /> {lotCount} lots
-            </span>
-            <span className="flex items-center gap-1">
-              <CalendarDays size={14} /> Créée le {formatDate(copro.created_at)}
+              <CalendarDays size={14} className="shrink-0" /> Créée le {formatDate(copro.created_at)}
             </span>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex shrink-0 flex-wrap items-center gap-3">
           <Link href={`/coproprietes/${copro.id}/parametrage`}>
             <Button variant="secondary">
               <Settings2 size={14} /> Paramétrage
             </Button>
           </Link>
-          <TransfertSyndic coproprieteId={copro.id} coproprieteNom={copro.nom} />
-          <CoproDelete coproprieteId={copro.id} coproprieteNom={copro.nom} />
+          <LotActions
+            coproprieteId={copro.id}
+            showLabel
+            canAdd={canAddLot}
+            lotLimit={lotLimit === Infinity ? undefined : lotLimit}
+          />
         </div>
       </div>
+
+      <PageHelp helpHref="/aide#tantiemes-repartition">
+        Créez, identifiez et réordonnez vos lots ici. Les tantièmes généraux et les clés spéciales se règlent ensuite dans le Paramétrage.
+      </PageHelp>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Card padding="sm" className="flex items-center gap-3">
@@ -168,46 +165,55 @@ export default async function CopropriétéDetailPage({ params, searchParams }: 
         </Card>
       </div>
 
-      <div className="space-y-3">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <h3 className="text-lg font-bold text-gray-900">Lots de la copropriété</h3>
-          <LotActions
-            coproprieteId={copro.id}
-            showLabel
-            canAdd={canAddLot}
-            lotLimit={lotLimit === Infinity ? undefined : lotLimit}
-          />
-        </div>
-
-        <PageHelp>
-          Créez, identifiez et réordonnez vos lots ici. Les tantièmes généraux et les clés spéciales se règlent ensuite dans le Paramétrage.
-        </PageHelp>
-
-        {lotCount > 0 ? (
-          <Card>
-            <LotsTable initialLots={lots ?? []} coproMap={coproMap} coproprieteId={id} currentUserId={user.id} />
-          </Card>
-        ) : (
-          <Card>
-            <div className="space-y-3 text-sm text-gray-600">
-              <p>Aucun lot n&apos;est encore enregistré pour cette copropriété.</p>
-              <div className="flex flex-wrap gap-2">
-                <LotActions
-                  coproprieteId={copro.id}
-                  showLabel
-                  canAdd={canAddLot}
-                  lotLimit={lotLimit === Infinity ? undefined : lotLimit}
-                />
-                <Link href={`/coproprietes/${copro.id}/parametrage`}>
-                  <Button variant="secondary">
-                    <Settings2 size={14} /> Ouvrir le paramétrage
-                  </Button>
-                </Link>
-              </div>
+      {lotCount > 0 ? (
+        <Card>
+          <LotsTable initialLots={lots ?? []} coproMap={coproMap} coproprieteId={id} currentUserId={user.id} />
+        </Card>
+      ) : (
+        <Card>
+          <div className="space-y-3 text-sm text-gray-600">
+            <p>Aucun lot n&apos;est encore enregistré pour cette copropriété.</p>
+            <div className="flex flex-wrap gap-2">
+              <LotActions
+                coproprieteId={copro.id}
+                showLabel
+                canAdd={canAddLot}
+                lotLimit={lotLimit === Infinity ? undefined : lotLimit}
+              />
+              <Link href={`/coproprietes/${copro.id}/parametrage`}>
+                <Button variant="secondary">
+                  <Settings2 size={14} /> Ouvrir le paramétrage
+                </Button>
+              </Link>
             </div>
-          </Card>
-        )}
-      </div>
+          </div>
+        </Card>
+      )}
+
+      <Card>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-semibold text-gray-900">Gestion de la copropriété</h3>
+          <Link href="/coproprietes" className="inline-flex min-h-8 items-center text-sm font-medium text-blue-600 hover:underline">
+            Toutes mes copropriétés →
+          </Link>
+        </div>
+        <div className="mt-2 divide-y divide-gray-100">
+          <div className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-sm font-medium text-gray-900">Transférer la gestion</p>
+              <p className="text-sm text-gray-500">Confier cette copropriété au compte d’un autre syndic.</p>
+            </div>
+            <TransfertSyndic coproprieteId={copro.id} coproprieteNom={copro.nom} />
+          </div>
+          <div className="flex flex-col gap-3 pt-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-sm font-medium text-gray-900">Supprimer la copropriété</p>
+              <p className="text-sm text-gray-500">Suppression définitive de toutes ses données et de ses documents.</p>
+            </div>
+            <CoproDelete coproprieteId={copro.id} coproprieteNom={copro.nom} />
+          </div>
+        </div>
+      </Card>
     </div>
   );
 }

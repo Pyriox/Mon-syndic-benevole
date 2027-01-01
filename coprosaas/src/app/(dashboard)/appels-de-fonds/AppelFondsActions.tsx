@@ -5,7 +5,7 @@
 // ============================================================
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/lazy-client';
 import Button from '@/components/ui/Button';
@@ -22,7 +22,7 @@ import {
   repartitionParPostes,
 } from '@/lib/utils';
 import { grouperResolutionsAg, postesTravaux, type BudgetResolution, type EntreeImport } from '@/lib/ag-import';
-import { anneeCourante, exerciceResolution } from '@/lib/exercice';
+import { anneeCourante, exerciceResolution, exerciceTravaux } from '@/lib/exercice';
 import { repartirVersements } from '@/lib/appel-repartition';
 import { Plus, Trash2, AlertTriangle, CheckCircle, ChevronDown, ChevronUp, Calendar } from 'lucide-react';
 
@@ -114,6 +114,36 @@ export default function AppelFondsActions({ coproprietes, showLabel, label, spec
 
   const [agsDisponibles, setAgsDisponibles] = useState<AGWithBudgets[]>([]);
   const [loadingAGs, setLoadingAGs] = useState(false);
+  const [appelsExistants, setAppelsExistants] = useState<{ ag_resolution_id: string | null; montant_total: number }[]>([]);
+  const [confirmerDoublon, setConfirmerDoublon] = useState(false);
+  const [doublonServeur, setDoublonServeur] = useState(false);
+  const anneesCloturees = useRef(new Set<number>());
+
+  // « new=1 » n'ouvre la fenêtre qu'une fois : sinon elle se rouvre après la création.
+  useEffect(() => {
+    if (!autoOpen) return;
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has('new')) return;
+    url.searchParams.delete('new');
+    window.history.replaceState(null, '', url);
+  }, [autoOpen]);
+
+  const appelsDe = (entree: AGWithBudgets) => {
+    const ids = new Set(entree.resolutions.map((r) => r.id));
+    // Une révision complète un budget déjà appelé : compter aussi les appels du même exercice.
+    const revision = entree.resolutions.find((r) => r.type_resolution === 'revision_budget');
+    if (revision) {
+      const annee = exerciceResolution(revision.titre, entree.ag_date, revision.type_resolution);
+      for (const autre of agsDisponibles) {
+        const memeExercice = autre.resolutions.some(
+          (r) => (r.type_resolution === 'budget_previsionnel' || r.type_resolution === 'revision_budget')
+            && exerciceResolution(r.titre, autre.ag_date, r.type_resolution) === annee,
+        );
+        if (memeExercice) autre.resolutions.forEach((r) => ids.add(r.id));
+      }
+    }
+    return appelsExistants.filter((appel) => appel.ag_resolution_id && ids.has(appel.ag_resolution_id));
+  };
 
   // Copropriété courante
   const coproprieteId = coproprietes[0]?.id ?? '';
@@ -209,6 +239,8 @@ export default function AppelFondsActions({ coproprietes, showLabel, label, spec
   function selectAG(ag: AGWithBudgets) {
     setAgImportee(ag);
     setIsExceptionnel(false);
+    setConfirmerDoublon(false);
+    setDoublonServeur(false);
 
     const agDateISO = ag.ag_date.slice(0, 10); // toujours YYYY-MM-DD
     const agYear = new Date(agDateISO + 'T00:00:00').getFullYear();
@@ -249,9 +281,17 @@ export default function AppelFondsActions({ coproprietes, showLabel, label, spec
     // Exercice du budget : l'année citée dans son titre, sinon l'année suivant l'AG.
     const budgetRes = ag.resolutions.find((r) => r.type_resolution === 'budget_previsionnel' || r.type_resolution === 'revision_budget')
       ?? ag.resolutions.find((r) => r.type_resolution === 'fonds_travaux' || r.type_resolution === 'revision_fonds_travaux');
-    const budgetYear = budgetRes ? exerciceResolution(budgetRes.titre, agDateISO) : nextYear;
+    const budgetYear = budgetRes ? exerciceResolution(budgetRes.titre, agDateISO, budgetRes.type_resolution) : nextYear;
     const hasTravaux = ag.resolutions.some((r) => r.type_resolution === 'travaux');
-    setExercice(budgetRes ? String(budgetYear) : '');
+    const travauxRes = budgetRes ? undefined : ag.resolutions.find((r) => r.type_resolution === 'travaux');
+    // Des travaux appelés après la clôture de leur année passent sur l'exercice en cours.
+    const anneeTravaux = travauxRes ? exerciceTravaux(travauxRes.titre, agDateISO) : null;
+    setExercice(budgetRes
+      ? String(budgetYear)
+      : anneeTravaux ? String(anneesCloturees.current.has(anneeTravaux) ? anneeCourante() : anneeTravaux) : '');
+    // Le calendrier voté vise le budget suivant : une révision porte sur l'exercice en cours.
+    const estRevision = budgetRes?.type_resolution?.startsWith('revision_') ?? false;
+    const datesVotees = estRevision ? ag.votedDates.filter((d) => d.startsWith(`${budgetYear}-`)) : ag.votedDates;
     if (hasBudgetPrev) {
       setTitre(`Calendrier de financement du budget prévisionnel et du fonds travaux ${budgetYear}`);
     } else if (hasTravaux && ag.resolutions.length === 1) {
@@ -268,22 +308,25 @@ export default function AppelFondsActions({ coproprietes, showLabel, label, spec
     const localTotalAvecFT = localMontantTotal + fondsTravauxTotal;
 
     // Échéancier voté en AG
-    if (ag.votedDates.length >= 2) {
+    if (datesVotees.length >= 2) {
       const montants = localTotalAvecFT > 0
-        ? repartirVersements(localTotalAvecFT, ag.votedDates.length)
-        : ag.votedDates.map(() => 0);
-      setEditableVersements(ag.votedDates.map((d, i) => ({ date: d, montant: String(montants[i]) })));
+        ? repartirVersements(localTotalAvecFT, datesVotees.length)
+        : datesVotees.map(() => 0);
+      setEditableVersements(datesVotees.map((d, i) => ({ date: d, montant: String(montants[i]) })));
       setFromAGDates(true);
       setUseEcheancier(true);
-      setDateSingle(ag.votedDates[0]);
-      setGenDateDebut(ag.votedDates[0]);
-      setGenPeriodicite(detectPeriodicite(ag.votedDates));
-    } else if (ag.votedDates.length === 1) {
+      setDateSingle(datesVotees[0]);
+      setGenDateDebut(datesVotees[0]);
+      setGenPeriodicite(detectPeriodicite(datesVotees));
+    } else if (datesVotees.length === 1 || estRevision) {
+      // Révision : un seul versement, pour le complément à appeler.
+      const aujourdhui = getParisDateInputValue(new Date().toISOString());
+      const date = datesVotees[0] ?? (aujourdhui.startsWith(`${budgetYear}-`) ? aujourdhui : `${budgetYear}-01-01`);
       setEditableVersements([]);
       setFromAGDates(false);
       setUseEcheancier(false);
-      setDateSingle(ag.votedDates[0]);
-      setGenDateDebut(ag.votedDates[0]);
+      setDateSingle(date);
+      setGenDateDebut(date);
     } else {
       // Pas de calendrier_financement voté : génération automatique d'un échéancier trimestriel
       const yearStart = `${budgetYear}-01-01`;
@@ -342,6 +385,23 @@ export default function AppelFondsActions({ coproprietes, showLabel, label, spec
       );
 
       setAgsDisponibles(grouped);
+
+      const { data: clos } = await supabase
+        .from('exercices')
+        .select('annee')
+        .eq('copropriete_id', coproprieteId)
+        .eq('statut', 'cloture');
+      anneesCloturees.current = new Set((clos ?? []).map((exercice) => exercice.annee));
+
+      const ids = grouped.flatMap((entree) => entree.resolutions.map((r) => r.id));
+      const { data: existants } = ids.length
+        ? await supabase
+            .from('appels_de_fonds')
+            .select('ag_resolution_id, montant_total')
+            .in('ag_resolution_id', ids)
+            .neq('statut', 'annulee')
+        : { data: [] };
+      setAppelsExistants(existants ?? []);
       setLoadingAGs(false);
 
       const voulu = budgetResolutionIds
@@ -373,6 +433,8 @@ export default function AppelFondsActions({ coproprietes, showLabel, label, spec
     setExercice('');
     setPostesExpanded(false);
     setImportPastAsPaid(false);
+    setConfirmerDoublon(false);
+    setDoublonServeur(false);
   };
 
   const startExceptionnel = () => {
@@ -499,6 +561,9 @@ export default function AppelFondsActions({ coproprietes, showLabel, label, spec
   const anneeEcheance = Number(dates[0]?.slice(0, 4)) || anneeCourante();
   const exerciceOptions = [...new Set([anneeEcheance - 1, anneeEcheance, anneeEcheance + 1, ...(exercice ? [Number(exercice)] : [])])].sort();
   const lotsSansProprietaire = lots.filter((lot) => !lot.coproprietaire_id).length;
+  const dejaAppeles = agImportee ? appelsDe(agImportee) : [];
+  const montantDejaAppele = roundToCents(dejaAppeles.reduce((s, appel) => s + appel.montant_total, 0));
+  const doublonPossible = dejaAppeles.length > 0 || doublonServeur;
   const hasLockedSpecialScopes = !specialChargesEnabled && postesPourRepartition.some((poste) => poste.repartition_type === 'groupe');
 
   // -- Soumission ----------------------------------------------
@@ -568,6 +633,12 @@ export default function AppelFondsActions({ coproprietes, showLabel, label, spec
       return;
     }
 
+    if (doublonPossible && !confirmerDoublon) {
+      setError('Des appels existent déjà pour ce vote : cochez la confirmation pour en créer d’autres.');
+      setLoading(false);
+      return;
+    }
+
     // Création côté serveur, en une seule transaction : tout est créé ou rien.
     try {
       const res = await fetch('/api/appels-de-fonds', {
@@ -581,11 +652,13 @@ export default function AppelFondsActions({ coproprietes, showLabel, label, spec
           postes: postesValides,
           versements: finalVersements.map((v) => ({ date: v.date, montant: parseFloat(v.montant) || 0 })),
           importPastAsPaid,
+          confirmerDoublon,
           ...(exercice ? { exercice: Number(exercice) } : {}),
         }),
       });
       if (!res.ok) {
-        const payload = await res.json().catch(() => ({})) as { message?: string };
+        const payload = await res.json().catch(() => ({})) as { message?: string; code?: string };
+        if (payload.code === 'APPELS_EXISTANTS') setDoublonServeur(true);
         setError(payload.message ?? 'La création a échoué.');
         setLoading(false);
         return;
@@ -647,7 +720,7 @@ export default function AppelFondsActions({ coproprietes, showLabel, label, spec
                     const total = ag.resolutions.reduce((s, r) =>
                       s + (r.montant_travaux ?? r.fonds_travaux_montant ?? (r.budget_postes ?? []).reduce((x, p) => x + p.montant, 0)), 0);
                     const agDate = new Date(ag.ag_date.slice(0, 10) + 'T00:00:00');
-                    const isFirst = i === 0 || ag.ag_id !== agsDisponibles[i - 1]?.ag_id;
+                    const isFirst = i === 0;
                     return (
                       <button key={`${ag.ag_id}-${ag.resolutions[0]?.id}`} type="button" onClick={() => selectAG(ag)}
                         className="w-full flex items-center justify-between gap-3 bg-white hover:bg-blue-50 border border-gray-200 hover:border-blue-300 rounded-xl px-4 py-3 text-left transition-colors">
@@ -667,6 +740,11 @@ export default function AppelFondsActions({ coproprietes, showLabel, label, spec
                           {ag.budgetLabel && (
                             <span className="inline-block mt-1 text-xs bg-violet-100 text-violet-700 px-2 py-0.5 rounded-full font-semibold">
                               {ag.budgetLabel}
+                            </span>
+                          )}
+                          {appelsDe(ag).length > 0 && (
+                            <span className="inline-block mt-1 ml-1 text-xs bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full font-semibold">
+                              Déjà appelé
                             </span>
                           )}
                         </div>
@@ -1074,6 +1152,22 @@ export default function AppelFondsActions({ coproprietes, showLabel, label, spec
                     </div>
                   )}
                 </div>
+              )}
+
+              {doublonPossible && (
+                <label className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                  <input type="checkbox" className="mt-1" checked={confirmerDoublon} onChange={(e) => setConfirmerDoublon(e.target.checked)} />
+                  <span>
+                    <strong className="block">
+                      {dejaAppeles.length > 0
+                        ? `Déjà appelé pour ce vote : ${formatEuros(montantDejaAppele)} (${dejaAppeles.length} appel${dejaAppeles.length > 1 ? 's' : ''}).`
+                        : 'Des appels existent déjà pour ce vote.'}
+                    </strong>
+                    Ce formulaire s’y ajoutera : les copropriétaires pourraient être facturés deux fois.
+                    {agImportee?.resolutions.some((r) => r.type_resolution === 'revision_budget') && ' Pour une révision, ne créez que le complément.'}
+                    {' '}Cochez pour confirmer.
+                  </span>
+                </label>
               )}
 
               {error && <p className="text-sm text-red-600">{error}</p>}

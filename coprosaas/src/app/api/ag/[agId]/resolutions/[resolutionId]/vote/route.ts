@@ -4,7 +4,7 @@
 // puis figé avec les noms des votants pour le procès-verbal.
 // ============================================================
 import { NextRequest, NextResponse } from 'next/server';
-import { agRpcError, requireAgSyndic, syndicCoproprietaireId } from '@/lib/ag-server';
+import { agRpcError, requireAgSyndic, syndicCoproprietaireIds } from '@/lib/ag-server';
 import {
   assimilerDefaillants, decider, estAmendee, figerResultat, isVotant, MAJORITE_LABELS, toMajorite,
   type ProjetResolution, type VoteValue,
@@ -78,9 +78,9 @@ export async function POST(
     const ids = Array.isArray(body.designations) ? [...new Set(body.designations.filter((id): id is string => typeof id === 'string'))] : [];
     if (ids.length === 0 || (!type.multiple && ids.length > 1)) return fail('Sélectionnez la personne désignée.', 422);
     const isSyndicElection = resolution.type_resolution === 'designation_syndic';
-    const syndicId = resolution.type_resolution === 'president_seance'
-      ? await syndicCoproprietaireId(admin, context.ag.copropriete_id, user.id)
-      : null;
+    const syndicIds = resolution.type_resolution === 'president_seance'
+      ? await syndicCoproprietaireIds(admin, context.ag.copropriete_id, user.id)
+      : [];
 
     const designations = [];
     for (const id of ids) {
@@ -92,7 +92,7 @@ export async function POST(
       }
       const membre = context.membres.find((m) => m.id === id);
       if (!membre || !votants.has(id)) return fail('La personne désignée doit participer à la réunion.', 422);
-      if (id === syndicId) return fail('Le syndic ne peut pas présider la séance (article 22).', 422);
+      if (syndicIds.includes(id)) return fail('Le syndic ne peut pas présider la séance (article 22).', 422);
       designations.push({ id, nom: membre.nom, prenom: '' });
     }
     champs.designation_resultats = designations;

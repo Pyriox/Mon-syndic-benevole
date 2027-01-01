@@ -117,15 +117,14 @@ export async function loadAgContext(admin: Admin, agId: string): Promise<AgConte
   };
 }
 
-export async function syndicCoproprietaireId(admin: Admin, coproprieteId: string, userId: string): Promise<string | null> {
+/** Fiches du syndic lui-même : aucune ne peut recevoir de pouvoir. */
+export async function syndicCoproprietaireIds(admin: Admin, coproprieteId: string, userId: string): Promise<string[]> {
   const { data } = await admin
     .from('coproprietaires')
     .select('id')
     .eq('copropriete_id', coproprieteId)
-    .eq('user_id', userId)
-    .limit(1)
-    .maybeSingle();
-  return data?.id ?? null;
+    .eq('user_id', userId);
+  return (data ?? []).map((fiche) => fiche.id);
 }
 
 /** Vérifie la session, la propriété de la copropriété et, sauf exception, l'abonnement. */

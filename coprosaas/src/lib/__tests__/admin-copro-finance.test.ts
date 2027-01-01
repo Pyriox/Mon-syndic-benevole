@@ -15,7 +15,7 @@ describe('buildAdminCoproFinancialView', () => {
         { id: 'l-2', coproprietaire_id: 'cp-3', montant_du: 999, paye: false, date_echeance: '2026-05-20', appel_statut: 'publie' },
         { id: 'l-3', coproprietaire_id: 'cp-3', montant_du: 111, paye: false, date_echeance: '2026-03-01', appel_statut: 'brouillon' },
       ],
-      today: '2026-04-11',
+      today: '2026-04-20',
       balanceEvents: [
         {
           id: 'evt-older',

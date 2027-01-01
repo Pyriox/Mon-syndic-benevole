@@ -204,7 +204,7 @@ export const normaliserNom = (nom: string) => nom.trim().replace(/\s+/g, ' ').to
 export function verifierPouvoirs(
   presences: PresenceLike[],
   context: VotingContext,
-  syndicCoproprietaireId: string | null,
+  syndicIds: string[],
 ): string | null {
   const statutById = new Map(presences.map((p) => [p.coproprietaire_id, p.statut]));
   const mandants = new Map<string, { nb: number; voix: number; mandataireId: string | null }>();
@@ -216,7 +216,7 @@ export function verifierPouvoirs(
     if (!mandataireId && !externe) return 'Indiquez le mandataire de chaque copropriétaire représenté.';
     if (mandataireId) {
       if (mandataireId === presence.coproprietaire_id) return 'Un copropriétaire ne peut pas être son propre mandataire.';
-      if (mandataireId === syndicCoproprietaireId) return 'Le syndic ne peut pas recevoir de pouvoir (article 22).';
+      if (syndicIds.includes(mandataireId)) return 'Le syndic ne peut pas recevoir de pouvoir (article 22).';
       if (statutById.get(mandataireId) !== 'present') return 'Un mandataire copropriétaire doit être présent.';
     }
     const key = mandataireId ?? `externe:${externe}`;

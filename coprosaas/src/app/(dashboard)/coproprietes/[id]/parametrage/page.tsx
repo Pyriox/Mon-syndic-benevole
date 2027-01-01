@@ -1,8 +1,8 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ChevronRight } from 'lucide-react';
 import { createClient, getAuthUser } from '@/lib/supabase/server';
 import { redirect, notFound } from 'next/navigation';
+import PageHelp from '@/components/ui/PageHelp';
 import { hasChargesSpecialesAddon } from '@/lib/subscription';
 import CoproSettingsPanel from '../CoproSettingsPanel';
 
@@ -71,44 +71,35 @@ export default async function CoproprieteParametragePage({ params }: Props) {
 
   return (
     <div className="space-y-6">
-      <nav aria-label="fil d'Ariane" className="flex items-center gap-1.5 text-sm text-gray-500 flex-wrap">
-        <Link href="/coproprietes" className="hover:text-gray-700 transition-colors">Mes copropriétés</Link>
-        <ChevronRight size={14} className="shrink-0 text-gray-400" />
-        <Link href={`/coproprietes/${copro.id}`} className="hover:text-gray-700 transition-colors truncate max-w-xs">{copro.nom}</Link>
-        <ChevronRight size={14} className="shrink-0 text-gray-400" />
-        <span className="text-gray-900 font-medium">Paramétrage</span>
-      </nav>
       <div>
         <h2 className="text-2xl font-bold text-gray-900">Paramétrage</h2>
-        <p className="mt-1 text-sm font-medium text-gray-600">{copro.nom}</p>
-        <p className="mt-1 text-sm text-gray-600">
-          <strong>Paramétrez ici les bases de répartition de la copropriété.</strong>
+        <p className="mt-1 text-sm text-gray-500">
+          {lotCount} lot{lotCount > 1 ? 's' : ''} · {specialKeyCount} clé{specialKeyCount > 1 ? 's' : ''} spéciale{specialKeyCount > 1 ? 's' : ''}
+          {specialKeyCount > 0 && ` · ${assignedLotsCount} lot${assignedLotsCount > 1 ? 's' : ''} concerné${assignedLotsCount > 1 ? 's' : ''}`}
         </p>
-        <p className="mt-2 text-sm text-gray-600">
-          Les tantièmes généraux, les éventuelles clés spéciales et les informations de la copropriété définis sur cette page seront utilisés dans les dépenses, les appels de fonds et la régularisation.
-        </p>
-        <div className="mt-3 flex flex-wrap gap-2 text-xs">
-          <span className="rounded-full bg-slate-100 px-3 py-1 text-slate-700">{lotCount} lots</span>
-          <span className="rounded-full bg-blue-50 px-3 py-1 text-blue-700">{assignedLotsCount} lots avec clé spéciale</span>
-          <span className="rounded-full bg-amber-50 px-3 py-1 text-amber-700">{specialKeyCount} clés spéciales</span>
-        </div>
-        {!specialChargesEnabled && (
-          <div className="mt-3 flex flex-col sm:flex-row sm:items-center gap-3 rounded-xl bg-gradient-to-r from-orange-500 to-rose-500 px-5 py-4 text-white shadow-md">
-            <div className="flex-1 min-w-0">
-              <p className="font-bold text-sm leading-snug">Option Charges spéciales non activée.</p>
-              <p className="text-sm opacity-90 mt-0.5">
-                Les clés de répartition spéciales font partie de l&apos;option payante <strong>Charges spéciales</strong>.
-              </p>
-            </div>
-            <Link
-              href="/abonnement"
-              className="shrink-0 inline-flex items-center gap-1.5 rounded-lg bg-white px-4 py-2 text-sm font-bold text-orange-600 hover:bg-orange-50 transition-colors shadow-sm whitespace-nowrap"
-            >
-              L&apos;activer depuis l&apos;abonnement
-            </Link>
-          </div>
-        )}
       </div>
+
+      <PageHelp helpHref="/aide#tantiemes-repartition">
+        Définissez ici les bases de répartition (tantièmes généraux, clés spéciales) et les informations de la copropriété.
+        Elles s’appliquent aux dépenses, aux appels de fonds et à la régularisation.
+      </PageHelp>
+
+      {!specialChargesEnabled && (
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 rounded-xl bg-gradient-to-r from-orange-500 to-rose-500 px-5 py-4 text-white shadow-md">
+          <div className="flex-1 min-w-0">
+            <p className="font-bold text-sm leading-snug">Option Charges spéciales non activée.</p>
+            <p className="text-sm opacity-90 mt-0.5">
+              Les clés de répartition spéciales font partie de l&apos;option payante <strong>Charges spéciales</strong>.
+            </p>
+          </div>
+          <Link
+            href="/abonnement"
+            className="shrink-0 inline-flex items-center gap-1.5 rounded-lg bg-white px-4 py-2 text-sm font-bold text-orange-600 hover:bg-orange-50 transition-colors shadow-sm whitespace-nowrap"
+          >
+            L&apos;activer depuis l&apos;abonnement
+          </Link>
+        </div>
+      )}
 
       <CoproSettingsPanel
         key={`${copro.id}:${JSON.stringify(lots ?? [])}:${copro.nom}:${copro.adresse}:${copro.code_postal}:${copro.ville}`}

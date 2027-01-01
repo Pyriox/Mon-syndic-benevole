@@ -41,8 +41,8 @@ export default function CloturerButton({ exerciceId, disabled }: { exerciceId: s
                 des copropriétaires et l&apos;exercice ne pourra plus être modifié.
               </p>
               <p className="text-sm text-gray-500 mt-2">
-                Les trop-perçus en « Remboursement direct » sont enregistrés comme remboursés :
-                pensez à effectuer les virements.
+                En « Remboursement direct », le trop-perçu compense d&apos;abord ce que le copropriétaire doit encore.
+                Virez seulement le reste : il apparaît dans l&apos;historique de son compte.
               </p>
               <p className="text-sm text-gray-500 mt-2">
                 Assurez-vous que les comptes ont été approuvés en Assemblée Générale

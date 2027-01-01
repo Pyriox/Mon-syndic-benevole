@@ -569,8 +569,8 @@ export async function SyndicNextAction({ coproId }: { coproId: string }) {
         <CarteAction
           ton="indigo"
           icone={FileText}
-          titre={`Prochain appel de fonds dans J−${jours}`}
-          texte={`${titre} · échéance le ${jourMois(date)}`}
+          titre={jours === 0 ? 'Échéance d’appel de fonds aujourd’hui' : `Prochaine échéance dans ${jours} jour${pluriel(jours)}`}
+          texte={`${titre} · ${jourMois(date)}`}
           href={`/appels-de-fonds?annee=${exercice ?? date.slice(0, 4)}`}
           action="Voir l’appel →"
         />
@@ -587,8 +587,8 @@ export async function SyndicNextAction({ coproId }: { coproId: string }) {
         <CheckCircle2 size={18} className="text-green-600" />
       </div>
       <div>
-        <p className="text-sm font-semibold text-green-800">Tout est à jour</p>
-        <p className="text-xs text-green-700 mt-0.5">Aucun impayé ni action urgente détectés.</p>
+        <p className="text-sm font-semibold text-green-800">Aucune action en attente</p>
+        <p className="text-xs text-green-700 mt-0.5">Aucun impayé ni échéance à traiter.</p>
       </div>
     </div>
   );
@@ -598,33 +598,46 @@ export async function SyndicSituation({ coproId }: { coproId: string }) {
   const data = await getSyndicDashboardSnapshotCached(coproId);
   const retard = data.totalMontantImpaye > 0;
   const incidents = data.nbIncidentsOuverts;
+  const ag = data.prochaineAG;
+  const autresAG = data.assemblees.length - 1;
   const cartes = [
     {
-      titre: 'À encaisser des copropriétaires',
+      titre: 'Sommes dues par les copropriétaires',
       valeur: formatEuros(data.soldesDus),
       detail: retard
         ? `dont ${formatEuros(data.totalMontantImpaye)} en retard`
-        : data.soldesDus > 0 ? 'Aucun retard de paiement' : 'Tout le monde est à jour',
+        : data.soldesDus > 0 ? 'Aucun impayé' : 'Tous les comptes sont soldés',
       href: retard ? lienImpayes(data) : '/coproprietaires',
       icone: Wallet,
       fond: retard ? 'bg-red-600' : data.soldesDus > 0 ? 'bg-amber-500' : 'bg-emerald-600',
       couleur: retard ? 'text-red-600' : 'text-gray-900',
     },
     {
-      titre: 'Incidents en cours',
+      titre: 'Incidents ouverts',
       valeur: String(incidents),
-      detail: incidents === 0 ? 'Aucun incident ouvert' : 'Hors travaux planifiés',
+      detail: incidents === 0 ? 'Aucun incident à traiter' : 'Hors travaux planifiés',
       href: '/incidents',
       icone: incidents === 0 ? CheckCircle2 : AlertTriangle,
       fond: incidents === 0 ? 'bg-emerald-600' : 'bg-orange-500',
       couleur: 'text-gray-900',
     },
+    {
+      titre: 'Prochaine assemblée générale',
+      valeur: ag ? formatDate(ag.date_ag) : 'Non planifiée',
+      detail: ag
+        ? `${ag.titre}${autresAG > 0 ? ` (+ ${autresAG} autre${pluriel(autresAG)})` : ''}`
+        : 'Préparer une assemblée →',
+      href: ag ? `/assemblees/${ag.id}` : '/assemblees',
+      icone: CalendarDays,
+      fond: 'bg-indigo-600',
+      couleur: 'text-gray-900',
+    },
   ];
 
   return (
-    <section aria-label="Situation actuelle" className="space-y-3">
-      <h3 className="text-lg font-semibold text-gray-900">Aujourd’hui</h3>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+    <section aria-label="Situation à ce jour" className="space-y-3">
+      <h3 className="text-lg font-semibold text-gray-900">Situation à ce jour</h3>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
         {cartes.map((carte) => (
           <Link key={carte.titre} href={carte.href} className="rounded-xl focus-visible:outline-2 focus-visible:outline-blue-600">
             <Card padding="sm" className="flex h-full items-center gap-3 hover:border-blue-300">
@@ -632,7 +645,7 @@ export async function SyndicSituation({ coproId }: { coproId: string }) {
               <div className="min-w-0">
                 <p className="text-xs font-medium text-gray-500">{carte.titre}</p>
                 <p className={`text-xl font-bold ${carte.couleur}`}>{carte.valeur}</p>
-                <p className="text-xs text-gray-600">{carte.detail}</p>
+                <p className="line-clamp-2 text-xs text-gray-600">{carte.detail}</p>
               </div>
             </Card>
           </Link>
@@ -668,56 +681,6 @@ export async function SyndicDashboardTasks({ coproId }: { coproId: string }) {
         <Link href="/incidents" className="inline-flex min-h-8 items-center text-xs text-blue-600 hover:underline font-medium shrink-0">
           Voir &rarr;
         </Link>
-      </div>
-    </Card>
-  );
-}
-
-export async function SyndicDashboardAssemblies({ coproId }: { coproId: string }) {
-  const data = await getSyndicDashboardSnapshotCached(coproId);
-
-  if (data.assemblees.length === 0) {
-    return (
-      <Card>
-        <h3 className="font-semibold text-gray-900 mb-3">
-          <CalendarDays size={18} className="inline mr-2 text-purple-600" />
-          Assemblées générales à venir
-        </h3>
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 bg-gray-50 rounded-xl border border-dashed border-gray-200">
-          <p className="text-sm text-gray-500">Aucune AG planifiée pour le moment.</p>
-          <Link
-            href="/assemblees"
-            className="shrink-0 inline-flex min-h-9 items-center text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 px-3 rounded-lg transition-colors"
-          >
-            Créer une AG →
-          </Link>
-        </div>
-      </Card>
-    );
-  }
-
-  return (
-    <Card>
-      <div className="flex items-center justify-between mb-4">
-        <h3 className="font-semibold text-gray-900">
-          <CalendarDays size={18} className="inline mr-2 text-purple-600" />
-          Assemblées générales à venir
-        </h3>
-        <Link href="/assemblees" className="inline-flex min-h-8 items-center gap-1 text-sm text-blue-600 hover:underline">
-          Voir tout <ArrowRight size={14} />
-        </Link>
-      </div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        {data.assemblees.map((ag) => (
-          <Link
-            key={ag.id}
-            href={`/assemblees/${ag.id}`}
-            className="p-4 rounded-xl border border-gray-200 hover:border-blue-300 hover:bg-blue-50 transition-colors"
-          >
-            <p className="font-medium text-gray-800 text-sm">{ag.titre}</p>
-            <p className="text-xs text-gray-500 mt-1">{formatDate(ag.date_ag)}</p>
-          </Link>
-        ))}
       </div>
     </Card>
   );

@@ -89,16 +89,15 @@ export default async function RegularisationPage({
         ? 'Le calcul n’a pas pu être vérifié. Rechargez la page.'
         : undefined;
 
-  // Pour les copropriétaires : trouver leur fiche pour n'afficher que leur ligne
-  let currentCoproprietaireId: string | null = null;
+  // Pour les copropriétaires : trouver leurs fiches pour n'afficher que leurs lignes
+  let mesFicheIds: string[] = [];
   if (!isSyndic && exercice) {
-    const { data: myFiche } = await supabase
+    const { data: mesFiches } = await supabase
       .from('coproprietaires')
       .select('id')
       .eq('copropriete_id', scopeId)
-      .eq('user_id', user.id)
-      .maybeSingle();
-    currentCoproprietaireId = myFiche?.id ?? null;
+      .eq('user_id', user.id);
+    mesFicheIds = (mesFiches ?? []).map((fiche) => fiche.id);
   }
 
   // Stats globales (calculées côté serveur pour éviter l'hydratation)
@@ -267,7 +266,7 @@ export default async function RegularisationPage({
               isCloture={isCloture}
               isSyndic={isSyndic}
               canWrite={canWrite}
-              currentCoproprietaireId={currentCoproprietaireId}
+              currentCoproprietaireIds={mesFicheIds}
             />
           )}
 

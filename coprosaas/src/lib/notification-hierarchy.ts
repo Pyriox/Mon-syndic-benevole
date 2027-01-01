@@ -1,6 +1,7 @@
 import type { AppNotification, AppNotificationCategory } from '@/types';
 import { formatEuros } from '@/lib/utils';
-import { aujourdhuiParis } from '@/lib/exercice';
+import { aujourdhuiParis, exerciceAppel } from '@/lib/exercice';
+import { estEnRetard } from '@/lib/appel-repartition';
 
 export const NOTIFICATION_CATEGORY_META: Record<AppNotificationCategory, {
   title: string;
@@ -69,6 +70,10 @@ export function sortNotificationsByPriority(a: AppNotification, b: AppNotificati
   return 0;
 }
 
+// La page des appels est classée par exercice : le lien doit ouvrir celui concerné.
+const lienAppels = (annee: number | null | undefined) =>
+  annee ? `/appels-de-fonds?annee=${annee}` : '/appels-de-fonds';
+
 export interface SyndicBellSnapshot {
   totalMontantImpaye: number;
   nbImpayes: number;
@@ -82,6 +87,7 @@ export interface SyndicBellSnapshot {
   prochaineAG: { id: string; titre: string; date_ag: string; statut: string } | null;
   joursAvantAG: number | null;
   echeancesACreer?: Array<{ date: string; annee: number; jours: number }>;
+  premiereAnneeImpayee?: number | null;
 }
 
 export interface CoproBellSnapshot {
@@ -89,7 +95,7 @@ export interface CoproBellSnapshot {
   chargesImpayees: Array<{
     id: string;
     montant_du: number;
-    appel: { id: string; titre: string; date_echeance: string | null } | null;
+    appel: { id: string; titre: string; date_echeance: string | null; exercice?: number | null } | null;
   }>;
   prochaineAG: { id: string; titre: string; date_ag: string; statut: string } | null;
   joursAvantAG: number | null;
@@ -134,7 +140,7 @@ export function buildSyndicBellNotifications(snapshot: SyndicBellSnapshot, now =
       type: 'impaye',
       title: `${formatEuros(snapshot.totalMontantImpaye)} d'impayés à régulariser`,
       body: `${snapshot.nbImpayes} copropriétaire${snapshot.nbImpayes > 1 ? 's' : ''} concerné${snapshot.nbImpayes > 1 ? 's' : ''} — relancez-les ou enregistrez les paiements.`,
-      href: '/appels-de-fonds',
+      href: lienAppels(snapshot.premiereAnneeImpayee),
       severity: 'danger',
       category: 'urgent',
       priorityRank: 10,
@@ -254,10 +260,10 @@ export function buildCoproBellNotifications(snapshot: CoproBellSnapshot, now = n
   const notifications: AppNotification[] = [];
   const aujourdhui = aujourdhuiParis(now);
 
-  // Une échéance du jour n'est pas encore dépassée.
+  // Même délai de grâce que la page des appels.
   const overdueCharges = snapshot.chargesImpayees.filter((ligne) => {
     if (!ligne.appel?.date_echeance) return false;
-    return ligne.appel.date_echeance < aujourdhui;
+    return estEnRetard(ligne.appel.date_echeance, aujourdhui);
   });
   const overdueTotal = overdueCharges.reduce((sum, ligne) => sum + ligne.montant_du, 0);
 
@@ -275,7 +281,7 @@ export function buildCoproBellNotifications(snapshot: CoproBellSnapshot, now = n
       type: 'appel_fonds',
       title: `${formatEuros(overdueTotal)} d'échéances dépassées`,
       body: `${overdueCharges.length} appel${overdueCharges.length > 1 ? 's' : ''} de fonds en retard${oldestOverdue?.appel?.date_echeance ? ` depuis le ${new Date(`${oldestOverdue.appel.date_echeance}T00:00:00`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}` : ''}.`,
-      href: '/appels-de-fonds',
+      href: lienAppels(oldestOverdue?.appel && exerciceAppel(oldestOverdue.appel)),
       severity: 'danger',
       category: 'urgent',
       priorityRank: 10,
@@ -294,9 +300,9 @@ export function buildCoproBellNotifications(snapshot: CoproBellSnapshot, now = n
       type: 'impaye',
       title: `${formatEuros(Math.max(snapshot.solde, 0))} à régler`,
       body: snapshot.chargesImpayees.length > 0
-        ? `${snapshot.chargesImpayees.length} charge${snapshot.chargesImpayees.length > 1 ? 's' : ''} en attente${nextCharge?.appel?.date_echeance ? ` · prochaine échéance le ${new Date(`${nextCharge.appel.date_echeance}T00:00:00`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}` : ''}.`
+        ? `${snapshot.chargesImpayees.length} charge${snapshot.chargesImpayees.length > 1 ? 's' : ''} en attente${nextCharge?.appel?.date_echeance ? ` · ${nextCharge.appel.date_echeance < aujourdhui ? 'échéance du' : 'prochaine échéance le'} ${new Date(`${nextCharge.appel.date_echeance}T00:00:00`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}` : ''}.`
         : 'Votre solde reste débiteur sur cette copropriété.',
-      href: '/appels-de-fonds',
+      href: lienAppels(nextCharge?.appel && exerciceAppel(nextCharge.appel)),
       severity: 'warning',
       category: 'action',
       priorityRank: 20,

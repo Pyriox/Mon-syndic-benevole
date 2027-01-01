@@ -36,7 +36,7 @@ export function budgetVotePourExercice(
 ): BudgetVote | null {
   const recentes = [...ags].sort((a, b) => b.date_ag.localeCompare(a.date_ag));
   for (const ag of recentes) {
-    const votees = resolutions.filter((r) => r.ag_id === ag.id && exerciceResolution(r.titre, ag.date_ag) === annee);
+    const votees = resolutions.filter((r) => r.ag_id === ag.id && exerciceResolution(r.titre, ag.date_ag, r.type_resolution) === annee);
     const budgets = votees.filter((r) => r.type_resolution === 'budget_previsionnel' || r.type_resolution === 'revision_budget');
     if (budgets.length === 0) continue;
     const fonds = votees.filter((r) => r.type_resolution === 'fonds_travaux' || r.type_resolution === 'revision_fonds_travaux');

@@ -23,7 +23,6 @@ import {
   CoproDashboardHistoryAndAssemblies,
   CoproDashboardKpis,
   SyndicDashboardAlert,
-  SyndicDashboardAssemblies,
   SyndicDashboardHeader,
   SyndicDashboardTasks,
   SyndicNextAction,
@@ -165,6 +164,10 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
 
       {copropriete && userRole !== 'copropriétaire' && (
         <>
+          <PageHelp helpHref="/aide">
+            Suivez l’exercice sélectionné (budget voté, appels de fonds, dépenses) et la situation de la copropriété à ce jour.
+          </PageHelp>
+
           <Suspense fallback={null}>
             <SectionErrorBoundary>
               <OnboardingChecklist coproId={scopeId} />
@@ -200,17 +203,6 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
               <SyndicDashboardTasks coproId={scopeId} />
             </SectionErrorBoundary>
           </Suspense>
-
-          <Suspense fallback={<DashboardPanelSkeleton />}>
-            <SectionErrorBoundary>
-              <SyndicDashboardAssemblies coproId={scopeId} />
-            </SectionErrorBoundary>
-          </Suspense>
-
-          <PageHelp tone="blue">
-            Ce tableau de bord présente l’exercice choisi et la situation du jour.
-            Changez d’année avec les flèches en haut de page.
-          </PageHelp>
         </>
       )}
     </div>

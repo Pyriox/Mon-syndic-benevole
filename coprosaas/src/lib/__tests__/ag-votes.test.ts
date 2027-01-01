@@ -62,8 +62,8 @@ describe('majorités d’assemblée générale', () => {
       { coproprietaire_id: 'c1', statut: 'present' },
       ...['c2', 'c3', 'c4', 'c5'].map((id) => ({ coproprietaire_id: id, statut: 'represente', represente_par_id: 'c1' })),
     ];
-    expect(verifierPouvoirs(presences, grand, null)).toContain('10');
-    expect(verifierPouvoirs(presences.slice(0, 4), grand, null)).toBeNull();
-    expect(verifierPouvoirs(presences.slice(0, 2), grand, 'c1')).toMatch(/syndic/i);
+    expect(verifierPouvoirs(presences, grand, [])).toContain('10');
+    expect(verifierPouvoirs(presences.slice(0, 4), grand, [])).toBeNull();
+    expect(verifierPouvoirs(presences.slice(0, 2), grand, ['c9', 'c1'])).toMatch(/syndic/i);
   });
 });

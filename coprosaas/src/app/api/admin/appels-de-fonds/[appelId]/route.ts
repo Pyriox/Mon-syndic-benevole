@@ -16,6 +16,7 @@ const errorMessages: Record<string, [string, number]> = {
   APPEL_MISSING_LINES: ['Cet appel publié ne comporte aucune ligne : vérifiez ses écritures avant toute intervention.', 409],
   APPEL_MISSING_OWNER: ['Une ligne impayée ne possède pas de copropriétaire : vérifiez les écritures avant toute intervention.', 409],
   WORK_FUND_TOTAL: ['Un appel de fonds de travaux doit contenir uniquement des postes de fonds de travaux.', 400],
+  APPEL_EXERCICE_CLOTURE: ['Opération impossible : l’exercice de cet appel est clôturé.', 409],
 };
 
 type Poste = { libelle: string; categorie: string | null; montant: number; repartition_type: 'generale' | 'groupe'; repartition_cible: string | null };

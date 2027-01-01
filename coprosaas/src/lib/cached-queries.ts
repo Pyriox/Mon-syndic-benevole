@@ -17,7 +17,7 @@
 import { cache } from 'react';
 import { unstable_cache, revalidateTag } from 'next/cache';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { buildDashboardUnpaidSnapshot } from '@/lib/dashboard-data';
+import { buildDashboardUnpaidSnapshot, estLigneImpayee } from '@/lib/dashboard-data';
 import { buildCoproBellNotifications, buildSyndicBellNotifications } from '@/lib/notification-hierarchy';
 import {
   arrondi,
@@ -238,11 +238,8 @@ export async function getSyndicDashboardSnapshot(coproId: string) {
     };
   });
   const impayes = buildDashboardUnpaidSnapshot({ lignes, today: aujourdhui });
-  const nbAppelsImpayes = new Set(
-    lignes
-      .filter((l) => !l.paye && (l.montant_du ?? 0) > 0 && l.date_echeance && l.date_echeance < aujourdhui)
-      .map((l) => l.appelId),
-  ).size;
+  const lignesImpayees = lignes.filter((ligne) => estLigneImpayee(ligne, aujourdhui));
+  const nbAppelsImpayes = new Set(lignesImpayees.map((l) => l.appelId)).size;
 
   const incidents = donnees.incidents.filter((incident) => incident.nature !== 'travaux');
   const ilYASeptJours = new Date(nowTs - 7 * jour);
@@ -271,8 +268,7 @@ export async function getSyndicDashboardSnapshot(coproId: string) {
     soldesDus: arrondi(donnees.coproprietaires.reduce((total, c) => total + Math.max(c.solde ?? 0, 0), 0)),
     ...impayes,
     nbAppelsImpayes,
-    premiereAnneeImpayee: lignes
-      .filter((l) => !l.paye && (l.montant_du ?? 0) > 0 && l.date_echeance && l.date_echeance < aujourdhui)
+    premiereAnneeImpayee: lignesImpayees
       .reduce<number | null>((min, l) => Math.min(min ?? 9999, l.exercice ?? 9999), null),
     nbIncidentsOuverts: incidents.length,
     incidentsAnciens: incidents.filter(
@@ -356,7 +352,7 @@ export const getCoproprietaireDashboardSnapshot = cache(async (userId: string, c
     ? await toutesLesLignes<LigneImpayee>('dashboard copro charges impayees', (debut, fin) =>
         admin
           .from('lignes_appels_de_fonds')
-          .select('id, montant_du, appels_de_fonds!inner(id, titre, date_echeance, statut)')
+          .select('id, montant_du, appels_de_fonds!inner(id, titre, date_echeance, statut, exercice)')
           .in('coproprietaire_id', ficheIds)
           .eq('paye', false)
           .gt('montant_du', 0)
@@ -370,7 +366,7 @@ export const getCoproprietaireDashboardSnapshot = cache(async (userId: string, c
     .map((ligne) => ({
       id: ligne.id,
       montant_du: ligne.montant_du,
-      appel: (ligne.appels_de_fonds ?? null) as { id: string; titre: string; date_echeance: string | null } | null,
+      appel: (ligne.appels_de_fonds ?? null) as { id: string; titre: string; date_echeance: string | null; exercice?: number | null } | null,
     }))
     .sort((a, b) => (a.appel?.date_echeance ?? '').localeCompare(b.appel?.date_echeance ?? ''));
 

@@ -64,14 +64,10 @@ export default function TransfertSyndic({ coproprieteId, coproprieteNom }: Trans
 
   return (
     <>
-      <button
-        type="button"
-        onClick={() => setIsOpen(true)}
-        className="inline-flex items-center gap-1.5 text-sm text-amber-600 hover:text-amber-700 font-medium border border-amber-300 hover:border-amber-400 bg-amber-50 hover:bg-amber-100 rounded-lg px-3 py-1.5 transition-colors"
-      >
+      <Button variant="secondary" className="shrink-0 justify-center sm:w-56" onClick={() => setIsOpen(true)}>
         <ArrowRightLeft size={14} />
         Transférer la gestion
-      </button>
+      </Button>
 
       <Modal isOpen={isOpen} onClose={handleClose} title="Transférer la gestion du syndicat">
         <form onSubmit={handleSubmit} className="space-y-4">
