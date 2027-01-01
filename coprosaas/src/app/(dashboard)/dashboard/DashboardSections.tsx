@@ -513,7 +513,7 @@ export async function SyndicNextAction({ coproId }: { coproId: string }) {
         icone={FileText}
         titre={`${n} appel${pluriel(n)} de fonds en brouillon`}
         texte={`Publiez-${n > 1 ? 'les' : 'le'} pour que les copropriétaires reçoivent leur avis de paiement.`}
-        href="/appels-de-fonds"
+        href={data.anneeBrouillon ? `/appels-de-fonds?annee=${data.anneeBrouillon}` : '/appels-de-fonds'}
         action="Publier →"
       />
     );
@@ -597,18 +597,13 @@ export async function SyndicSituation({ coproId }: { coproId: string }) {
   const data = await getSyndicDashboardSnapshotCached(coproId);
   const cartes = [
     {
-      titre: 'Impayés échus',
-      valeur: formatEuros(data.totalMontantImpaye),
-      detail: data.nbImpayes > 0 ? `${data.nbImpayes} copropriétaire${pluriel(data.nbImpayes)}` : 'Aucun impayé',
-      href: lienImpayes(data),
-      alerte: data.totalMontantImpaye > 0,
-    },
-    {
-      titre: 'Soldes dus (tous comptes)',
+      titre: 'À encaisser des copropriétaires',
       valeur: formatEuros(data.soldesDus),
-      detail: 'Reprises et régularisations comprises',
-      href: '/coproprietaires',
-      alerte: false,
+      detail: data.totalMontantImpaye > 0
+        ? `dont ${formatEuros(data.totalMontantImpaye)} en retard`
+        : 'Aucun retard',
+      href: data.totalMontantImpaye > 0 ? lienImpayes(data) : '/coproprietaires',
+      alerte: data.totalMontantImpaye > 0,
     },
     {
       titre: 'Incidents en cours',
@@ -621,8 +616,8 @@ export async function SyndicSituation({ coproId }: { coproId: string }) {
 
   return (
     <section aria-label="Situation actuelle" className="space-y-3">
-      <h3 className="text-xs font-semibold uppercase tracking-widest text-gray-500">Situation actuelle</h3>
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <h3 className="text-xs font-semibold uppercase tracking-widest text-gray-500">Aujourd’hui</h3>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         {cartes.map((carte) => (
           <Link key={carte.titre} href={carte.href} className="rounded-xl focus-visible:outline-2 focus-visible:outline-blue-600">
             <Card padding="sm" className="h-full hover:border-blue-300">

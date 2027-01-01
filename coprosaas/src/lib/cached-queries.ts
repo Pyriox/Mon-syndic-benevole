@@ -21,6 +21,7 @@ import { buildDashboardUnpaidSnapshot } from '@/lib/dashboard-data';
 import { buildCoproBellNotifications, buildSyndicBellNotifications } from '@/lib/notification-hierarchy';
 import {
   arrondi,
+  brouillonsAPublier,
   construireBilan,
   echeancesACreer,
   estAppelEmis,
@@ -263,6 +264,7 @@ export async function getSyndicDashboardSnapshot(coproId: string) {
   const parEcheance = (a: AppelBrut, b: AppelBrut) => (a.date_echeance ?? '').localeCompare(b.date_echeance ?? '');
   const publies = donnees.appels.filter((appel) => appel.statut === 'publie').sort(parEcheance);
   const prochainAppel = publies.find((a) => a.emailed_at && a.date_echeance && a.date_echeance >= aujourdhui);
+  const brouillons = brouillonsAPublier(donnees.appels, maintenant);
 
   return {
     nbLots: donnees.nbLots,
@@ -277,7 +279,8 @@ export async function getSyndicDashboardSnapshot(coproId: string) {
     incidentsAnciens: incidents.filter(
       (incident) => incident.statut === 'ouvert' && new Date(incident.date_declaration) < ilYASeptJours,
     ),
-    nbAppelsBrouillon: donnees.appels.filter((appel) => appel.statut === 'brouillon').length,
+    nbAppelsBrouillon: brouillons.length,
+    anneeBrouillon: brouillons[0] ? exerciceAppel(brouillons[0]) : null,
     appelsSansEmail: publies
       .filter((appel) => !appel.emailed_at)
       .slice(0, 5)

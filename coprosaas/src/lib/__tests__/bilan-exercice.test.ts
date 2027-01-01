@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { construireBilan, echeancesACreer, type DonneesExercice } from '../bilan-exercice';
+import { brouillonsAPublier, construireBilan, echeancesACreer, syntheseBilan, type DonneesExercice } from '../bilan-exercice';
 
 const resolution = (id: string, type: string, titre: string, extra: Record<string, unknown> = {}) => ({
   id, ag_id: 'ag-2026', titre, statut: 'approuvee', type_resolution: type,
@@ -63,6 +63,22 @@ describe('construireBilan', () => {
       ],
     };
     expect(construireBilan(revise, 2027, maintenant).budget.charges).toBe(1500);
+  });
+
+  it('ne signale un brouillon qu’à 30 jours de son échéance', () => {
+    const brouillon = (date_echeance: string) => [{ ...donnees.appels[2], date_echeance }];
+    expect(brouillonsAPublier(brouillon('2027-05-04'), maintenant)).toEqual([]);
+    expect(brouillonsAPublier(brouillon('2027-01-31'), maintenant)).toHaveLength(1);
+    expect(brouillonsAPublier(brouillon('2026-12-01'), maintenant)).toHaveLength(1);
+  });
+
+  it('présente le fonds de travaux à part, sans le compter dans les dépenses', () => {
+    const { lignes, total } = syntheseBilan(construireBilan(donnees, 2026, maintenant));
+    expect(lignes).toEqual([
+      { libelle: 'Charges courantes', vote: null, appele: 900, depense: 500 },
+      { libelle: 'Fonds de travaux', vote: null, appele: 100, depense: null },
+    ]);
+    expect(total).toMatchObject({ appele: 1000, depense: 500 });
   });
 
   it('signale une échéance votée proche sans appel', () => {

@@ -206,7 +206,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           </Suspense>
 
           <PageHelp tone="blue">
-            Ce tableau de bord présente l’exercice choisi (budget voté, appelé, encaissé, dépensé) et la situation du moment.
+            Ce tableau de bord présente l’exercice choisi et la situation du jour.
             Changez d’année avec les flèches en haut de page.
           </PageHelp>
         </>

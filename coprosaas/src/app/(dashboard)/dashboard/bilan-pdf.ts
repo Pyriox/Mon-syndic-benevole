@@ -2,13 +2,13 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { formatPdfEuros } from '@/lib/pdf';
 import { formatDate, LABELS_CATEGORIE } from '@/lib/utils';
-import type { BilanExercice } from '@/lib/bilan-exercice';
+import { syntheseBilan, type BilanExercice } from '@/lib/bilan-exercice';
 
 const STATUTS = { passe: 'Exercice passé', en_cours: 'Exercice en cours', previsionnel: 'Prévisionnel' };
 const libelle = (categorie: string) => LABELS_CATEGORIE[categorie] ?? categorie;
-const montant = (valeur: number | null) => (valeur === null ? 'Non voté' : formatPdfEuros(valeur));
 
 export function telechargerBilanPdf(bilan: BilanExercice, coproprieteNom: string) {
+  const synthese = syntheseBilan(bilan);
   const doc = new jsPDF();
   doc.setFontSize(15);
   doc.text(`Bilan de l'exercice ${bilan.annee}`, 14, 18);
@@ -17,17 +17,21 @@ export function telechargerBilanPdf(bilan: BilanExercice, coproprieteNom: string
 
   autoTable(doc, {
     startY: 32,
-    head: [['Synthèse', 'Montant']],
+    head: [['', 'Voté', 'Appelé', 'Dépensé']],
+    body: [...synthese.lignes, synthese.total].map((l) => [
+      l.libelle,
+      l.vote === null ? '—' : formatPdfEuros(l.vote),
+      formatPdfEuros(l.appele),
+      l.depense === null ? 'En réserve' : formatPdfEuros(l.depense),
+    ]),
+    columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' } },
+  });
+
+  autoTable(doc, {
+    head: [['Paiements', 'Montant']],
     body: [
-      ['Budget voté (charges courantes)', montant(bilan.budget.charges)],
-      ['Fonds de travaux voté', montant(bilan.budget.fondsTravaux)],
-      ['Travaux votés', formatPdfEuros(bilan.budget.travaux)],
-      ['Appelé', formatPdfEuros(bilan.appele.total)],
-      ['dont fonds de travaux', formatPdfEuros(bilan.appele.fondsTravaux)],
       ['Encaissé', formatPdfEuros(bilan.encaisse)],
       ['Reste à encaisser', formatPdfEuros(bilan.resteAEncaisser)],
-      ['Dépensé', formatPdfEuros(bilan.depense.total)],
-      ['Appelé (hors fonds de travaux) moins dépensé', formatPdfEuros(bilan.ecartAppelDepense)],
     ],
     columnStyles: { 1: { halign: 'right' } },
   });

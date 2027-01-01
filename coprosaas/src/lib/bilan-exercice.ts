@@ -294,6 +294,41 @@ export function echeancesACreer(donnees: DonneesExercice, maintenant: Date = new
   );
 }
 
+export interface LigneSynthese {
+  libelle: string;
+  vote: number | null;
+  appele: number;
+  /** null : le fonds de travaux n'est pas une dépense, il est mis en réserve. */
+  depense: number | null;
+}
+
+/** Tableau « voté / appelé / dépensé » : chaque colonne s'additionne jusqu'au total. */
+export function syntheseBilan({ budget, appele, depense }: BilanExercice): { lignes: LigneSynthese[]; total: LigneSynthese } {
+  const lignes: LigneSynthese[] = [
+    { libelle: 'Charges courantes', vote: budget.charges, appele: appele.charges, depense: depense.courantes },
+    { libelle: 'Travaux', vote: budget.travaux || null, appele: appele.travaux, depense: depense.travaux },
+    { libelle: 'Fonds de travaux', vote: budget.fondsTravaux, appele: appele.fondsTravaux, depense: null },
+  ].filter((l, index) => index === 0 || Boolean(l.vote || l.appele || l.depense));
+  const votes = lignes.map((l) => l.vote).filter((v): v is number => v !== null);
+  return {
+    lignes,
+    total: {
+      libelle: 'Total',
+      vote: votes.length > 0 ? arrondi(votes.reduce((s, v) => s + v, 0)) : null,
+      appele: appele.total,
+      depense: depense.total,
+    },
+  };
+}
+
+/** Brouillons à signaler : échéance dans les 30 jours, dépassée, ou non renseignée. */
+export function brouillonsAPublier(appels: AppelBrut[], maintenant: Date = new Date()): AppelBrut[] {
+  const jour = aujourdhuiParis(maintenant);
+  return appels
+    .filter((a) => a.statut === 'brouillon' && (!a.date_echeance || joursEntre(jour, a.date_echeance) <= 30))
+    .sort((a, b) => (a.date_echeance ?? '').localeCompare(b.date_echeance ?? ''));
+}
+
 /** Première année disposant de données, pour borner le sélecteur d'exercice. */
 export function premiereAnneeDisponible(donnees: DonneesExercice, maintenant: Date = new Date()): number {
   const annees = [
