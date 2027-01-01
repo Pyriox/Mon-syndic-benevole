@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import Modal from '@/components/ui/Modal';
 import Badge from '@/components/ui/Badge';
 import { formatEuros } from '@/lib/utils';
+import { libelleSolde, sensDuSolde } from '@/lib/balance';
 import type { CoproprietaireBalanceSourceType } from '@/lib/coproprietaire-balance';
 import { History, Loader2 } from 'lucide-react';
 
@@ -73,27 +74,10 @@ function balanceVariant(value: number): 'default' | 'success' | 'danger' {
 }
 
 function getDisplayedBalance(value: number) {
-  if (value > 0) {
-    return {
-      amount: -Math.abs(value),
-      tone: 'text-red-600',
-      helper: 'Charges à régler',
-    };
-  }
-
-  if (value < 0) {
-    return {
-      amount: Math.abs(value),
-      tone: 'text-green-700',
-      helper: 'Avance de trésorerie',
-    };
-  }
-
-  return {
-    amount: 0,
-    tone: 'text-gray-900',
-    helper: 'Solde à jour',
-  };
+  const sens = sensDuSolde(value);
+  if (sens === 'du') return { tone: 'text-red-600', helper: 'Charges à régler' };
+  if (sens === 'avoir') return { tone: 'text-green-700', helper: 'Avance de trésorerie' };
+  return { tone: 'text-gray-900', helper: 'Solde à jour' };
 }
 
 export default function CoproprietaireBalanceHistory({
@@ -115,12 +99,14 @@ export default function CoproprietaireBalanceHistory({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [events, setEvents] = useState<BalanceEventRow[]>(sortBalanceEvents(initialEvents ?? []));
+  const [seenInitialEvents, setSeenInitialEvents] = useState(initialEvents);
   const shouldShowSummary = showSummary ?? mode === 'modal';
   const displayedBalance = getDisplayedBalance(currentBalance);
 
-  useEffect(() => {
+  if (seenInitialEvents !== initialEvents) {
+    setSeenInitialEvents(initialEvents);
     setEvents(sortBalanceEvents(initialEvents ?? []));
-  }, [initialEvents]);
+  }
 
   const loadEvents = async () => {
     setLoading(true);
@@ -161,7 +147,7 @@ export default function CoproprietaireBalanceHistory({
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Solde actuel</p>
             <p className={`text-2xl font-bold ${displayedBalance.tone}`}>
-              {displayedBalance.amount > 0 ? '+' : ''}{formatEuros(displayedBalance.amount)}
+              {libelleSolde(currentBalance)}
             </p>
             <p className="text-xs text-slate-500 mt-0.5">{displayedBalance.helper}</p>
           </div>
@@ -185,7 +171,7 @@ export default function CoproprietaireBalanceHistory({
               <tr>
                 <th className="px-4 py-3 text-left font-medium">Date</th>
                 <th className="px-4 py-3 text-left font-medium">Libellé</th>
-                <th className="px-4 py-3 text-right font-medium">Variation</th>
+                <th className="px-4 py-3 text-right font-medium">Variation du dû</th>
                 <th className="px-4 py-3 text-right font-medium">Solde après</th>
               </tr>
             </thead>
@@ -216,7 +202,7 @@ export default function CoproprietaireBalanceHistory({
                     {event.amount > 0 ? '+' : ''}{formatEuros(event.amount)}
                   </td>
                   <td className="px-4 py-3 align-top text-right">
-                    <Badge variant={balanceVariant(event.balance_after)}>{formatEuros(event.balance_after)}</Badge>
+                    <Badge variant={balanceVariant(event.balance_after)}>{libelleSolde(event.balance_after)}</Badge>
                   </td>
                 </tr>
               ))}
@@ -236,10 +222,11 @@ export default function CoproprietaireBalanceHistory({
       <button
         type="button"
         onClick={() => void openModal()}
-        className="p-1.5 rounded-lg text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 transition-colors"
+        className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 transition-colors"
         title="Historique financier"
+        aria-label={`Historique financier de ${displayName}`}
       >
-        <History size={15} />
+        <History size={16} />
       </button>
 
       <Modal isOpen={isOpen} onClose={() => setIsOpen(false)} title={`Historique financier — ${displayName}`} size="xl">

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import {
   DndContext,
   closestCenter,
@@ -23,6 +23,7 @@ import {
   Building2, Car, Archive, ShoppingBag, Briefcase, LayoutGrid,
 } from 'lucide-react';
 import { getLotRepartitionGroups, sanitizeTantiemesGroupesMap } from '@/lib/utils';
+import { toast } from 'sonner';
 
 // ── Config par type ───────────────────────────────────────────────────────────
 const LOT_TYPE_CONFIG: Record<string, {
@@ -150,12 +151,12 @@ function SortableLotRow({
       className={`border-b border-gray-100 last:border-0 transition-colors ${isDragging ? 'bg-blue-50' : isMyLot ? 'bg-blue-50 hover:bg-blue-100' : 'hover:bg-gray-50'}`}
     >
       {/* Grip */}
-      <td className="py-3.5 px-2 w-7">
+      <td className="py-3.5 px-1 w-8">
         <button
           {...attributes}
           {...listeners}
-          className="cursor-grab active:cursor-grabbing text-gray-500 hover:text-gray-700 focus:outline-none touch-none"
-          aria-label="Réordonner"
+          className="inline-flex h-8 w-8 items-center justify-center rounded-lg cursor-grab active:cursor-grabbing text-gray-500 hover:text-gray-700 focus-visible:ring-2 focus-visible:ring-blue-500 focus:outline-none touch-none"
+          aria-label={`Réordonner le lot ${lot.numero}`}
         >
           <GripVertical size={16} />
         </button>
@@ -261,8 +262,8 @@ function SortableLotCard({
         <button
           {...attributes}
           {...listeners}
-          className="cursor-grab active:cursor-grabbing text-gray-500 hover:text-gray-700 focus:outline-none touch-none mt-0.5"
-          aria-label="Réordonner"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg cursor-grab active:cursor-grabbing text-gray-500 hover:text-gray-700 focus-visible:ring-2 focus-visible:ring-blue-500 focus:outline-none touch-none"
+          aria-label={`Réordonner le lot ${lot.numero}`}
         >
           <GripVertical size={16} />
         </button>
@@ -273,7 +274,7 @@ function SortableLotCard({
         <div className="flex-1 min-w-0">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <p className="font-semibold text-gray-900 truncate">Lot {lot.numero}</p>
+              <p className="font-semibold text-gray-900 break-words">Lot {lot.numero}</p>
               <LotScopeBadges lot={lot} />
             </div>
             <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium shrink-0 ${cfg.badgeBg} ${cfg.badgeText}`}>
@@ -296,7 +297,7 @@ function SortableLotCard({
               {ownerName ? (
                 <div className="flex items-center gap-1.5">
                   <OwnerAvatar name={ownerName} isMe={isMyLot} />
-                  <span className="text-sm text-gray-700 truncate">{ownerName}</span>
+                  <span className="text-sm text-gray-700 break-words min-w-0">{ownerName}</span>
                 </div>
               ) : (
                 <span className="text-xs text-orange-700 italic font-medium">Non assigné</span>
@@ -327,12 +328,14 @@ function SortableLotCard({
 // ── Composant principal ───────────────────────────────────────────────────────
 export default function LotsTable({ initialLots, coproMap, coproprieteId, currentUserId }: LotsTableProps) {
   const [lots, setLots] = useState<LotRow[]>(initialLots);
+  const [serverLots, setServerLots] = useState(initialLots);
   const supabase = createClient();
 
   // Sync avec les données serveur après router.refresh()
-  useEffect(() => {
+  if (serverLots !== initialLots) {
+    setServerLots(initialLots);
     setLots(initialLots);
-  }, [initialLots]);
+  }
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } })
@@ -347,11 +350,15 @@ export default function LotsTable({ initialLots, coproMap, coproprieteId, curren
     const newIndex = lots.findIndex((l) => l.id === over.id);
     const reordered = arrayMove(lots, oldIndex, newIndex);
     setLots(reordered);
-    await Promise.all(
+    const results = await Promise.all(
       reordered.map((lot, idx) =>
         supabase.from('lots').update({ position: idx + 1 } as never).eq('id', lot.id)
       )
     );
+    if (results.some((result) => result.error)) {
+      setLots(lots);
+      toast.error('Le nouvel ordre n’a pas été enregistré.');
+    }
   };
 
   return (

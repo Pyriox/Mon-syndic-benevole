@@ -34,6 +34,8 @@ const Input = forwardRef<HTMLInputElement, InputProps>(
           <input
             ref={ref}
             id={inputId}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={(error || hint) && inputId ? `${inputId}-aide` : undefined}
             type={isPassword ? (showPassword ? 'text' : 'password') : type}
             className={cn(
               'w-full rounded-xl border px-3.5 py-2.5 text-sm text-gray-900',
@@ -64,14 +66,14 @@ const Input = forwardRef<HTMLInputElement, InputProps>(
 
         {/* Message d'erreur */}
         {error && (
-          <p className="text-xs text-red-600 flex items-center gap-1.5">
+          <p id={inputId ? `${inputId}-aide` : undefined} className="text-xs text-red-600 flex items-center gap-1.5">
             <AlertCircle size={12} className="shrink-0" /> {error}
           </p>
         )}
 
         {/* Texte d'aide */}
         {hint && !error && (
-          <p className="text-xs text-gray-500">{hint}</p>
+          <p id={inputId ? `${inputId}-aide` : undefined} className="text-xs text-gray-500">{hint}</p>
         )}
       </div>
     );

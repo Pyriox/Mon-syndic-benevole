@@ -4,6 +4,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { extractStripeSubscriptionSnapshot, mapStripeSubscriptionStatus, stripe, type StripeSubscriptionSnapshot } from '@/lib/stripe';
 import { syncCoproAddonsFromSnapshot } from '@/lib/stripe-addon-management';
+import { isEndedSubscription, retrieveSubscription } from '@/lib/stripe-subscriptions';
 import { createAdminClient } from '@/lib/supabase/admin';
 import Stripe from 'stripe';
 import { Resend } from 'resend';
@@ -150,7 +151,10 @@ export const runtime = 'nodejs';
 
 type StripeWebhookStatus = 'processing' | 'processed' | 'failed';
 
-async function reserveStripeWebhookEvent(event: Stripe.Event): Promise<'reserved' | 'duplicate'> {
+// Au-delà, un traitement encore « en cours » est considéré comme interrompu (fonction tuée).
+const STALE_PROCESSING_MS = 5 * 60_000;
+
+async function reserveStripeWebhookEvent(event: Stripe.Event): Promise<'reserved' | 'duplicate' | 'in_progress'> {
   const supabase = createAdminClient();
   const { error } = await supabase.from('stripe_webhook_events').insert({
     stripe_event_id: event.id,
@@ -159,9 +163,29 @@ async function reserveStripeWebhookEvent(event: Stripe.Event): Promise<'reserved
   });
 
   if (!error) return 'reserved';
-  if (error.code === '23505') return 'duplicate';
+  if (error.code !== '23505') throw new Error(`[stripe_webhook_events] ${error.message}`);
 
-  throw new Error(`[stripe_webhook_events] ${error.message}`);
+  const { data: row, error: readError } = await supabase
+    .from('stripe_webhook_events')
+    .select('status, received_at')
+    .eq('stripe_event_id', event.id)
+    .maybeSingle();
+  if (readError || !row) throw new Error(`[stripe_webhook_events] ${readError?.message ?? 'événement introuvable'}`);
+  if (row.status === 'processed') return 'duplicate';
+
+  const stale = Date.now() - Date.parse(row.received_at) > STALE_PROCESSING_MS;
+  if (row.status === 'processing' && !stale) return 'in_progress';
+
+  // Reprise d'un échec : une seule des relances simultanées l'emporte
+  const { data: claimed, error: claimError } = await supabase
+    .from('stripe_webhook_events')
+    .update({ status: 'processing', received_at: new Date().toISOString(), processed_at: null, failure_reason: null })
+    .eq('stripe_event_id', event.id)
+    .eq('status', row.status)
+    .eq('received_at', row.received_at)
+    .select('stripe_event_id');
+  if (claimError) throw new Error(`[stripe_webhook_events] ${claimError.message}`);
+  return claimed?.length ? 'reserved' : 'in_progress';
 }
 
 async function markStripeWebhookEvent(
@@ -179,10 +203,30 @@ async function markStripeWebhookEvent(
     updates.failure_reason = failureReason.slice(0, 1000);
   }
 
-  await supabase
+  const { error } = await supabase
     .from('stripe_webhook_events')
     .update(updates)
     .eq('stripe_event_id', eventId);
+  if (error) console.error('[Stripe webhook] Statut de l’événement non enregistré:', eventId, error.message);
+}
+
+type PlanState = 'actif' | 'inactif' | 'passe_du' | 'essai' | 'resilie';
+
+type CoproRow = {
+  id: string;
+  plan_id: string | null;
+  stripe_customer_id: string | null;
+  stripe_subscription_id: string | null;
+};
+
+/** Copropriété visée : métadonnée de l'objet Stripe, sinon client Stripe. */
+async function findCopro(coproId: string | null | undefined, customerId: string | null | undefined): Promise<CoproRow | null> {
+  if (!coproId && !customerId) return null;
+  const supabase = createAdminClient();
+  const query = supabase.from('coproprietes').select('id, plan_id, stripe_customer_id, stripe_subscription_id');
+  const { data, error } = await (coproId ? query.eq('id', coproId) : query.eq('stripe_customer_id', customerId as string)).maybeSingle();
+  if (error) throw new Error(`[coproprietes] ${error.message}`);
+  return data as CoproRow | null;
 }
 
 /** Met à jour les champs d'abonnement sur la table coproprietes. */
@@ -190,7 +234,7 @@ async function updateCoproSubscription(coproId: string, data: {
   stripe_customer_id?: string | null;
   stripe_subscription_id?: string | null;
   plan_id?: string | null;
-  plan?: 'actif' | 'inactif' | 'passe_du' | 'essai' | 'resilie';
+  plan?: PlanState;
   plan_period_end?: string | null;
   plan_cancel_at_period_end?: boolean;
   trial_used?: boolean;
@@ -208,14 +252,78 @@ async function updateCoproSubscription(coproId: string, data: {
   if (data.stripe_customer_id !== undefined) {
     update.stripe_customer_id = data.stripe_customer_id;
   }
-  await supabase
+  const { error } = await supabase
     .from('coproprietes')
     .update(update)
     .eq('id', coproId);
+  if (error) throw new Error(`[coproprietes] ${error.message}`);
 }
 
 async function syncCoproAddons(coproId: string, snapshot: StripeSubscriptionSnapshot | null) {
   await syncCoproAddonsFromSnapshot(coproId, snapshot);
+}
+
+/**
+ * Applique l'état ACTUEL d'un abonnement, relu chez Stripe : l'ordre de livraison des
+ * événements n'a ainsi pas d'effet. Retourne `null` si l'événement concerne un
+ * abonnement qui n'est plus celui de la copropriété.
+ */
+async function applySubscription(
+  copro: CoproRow,
+  subscriptionId: string,
+  options: { trialUsed?: boolean; skipEnded?: boolean } = {},
+) {
+  const subscription = await retrieveSubscription(subscriptionId);
+  const attached = copro.stripe_subscription_id;
+  const ended = !subscription || isEndedSubscription(subscription.status);
+
+  if (ended) {
+    // Aussi après un transfert : la copropriété détachée n'est jamais rattachée à l'ancien client.
+    if (attached !== subscriptionId || options.skipEnded) return null;
+    const plan: PlanState = subscription?.status === 'incomplete_expired' ? 'inactif' : 'resilie';
+    // Les options d'abord : en cas d'échec, la relance retrouve encore l'abonnement rattaché.
+    await syncCoproAddons(copro.id, null);
+    await updateCoproSubscription(copro.id, {
+      stripe_subscription_id: null,
+      plan_id: null,
+      plan,
+      plan_period_end: null,
+      plan_cancel_at_period_end: false,
+    });
+    return { plan, snapshot: extractStripeSubscriptionSnapshot(subscription ?? { id: subscriptionId, status: 'canceled' }) };
+  }
+
+  if (attached && attached !== subscriptionId) {
+    const current = await retrieveSubscription(attached);
+    if (current && !isEndedSubscription(current.status)) {
+      console.error('[Stripe webhook] Deux abonnements actifs pour la copropriété', copro.id, attached, subscriptionId);
+      if (current.created > subscription.created) return null;
+    }
+  }
+
+  const snapshot = extractStripeSubscriptionSnapshot(subscription);
+  const plan = mapStripeSubscriptionStatus(snapshot.status, snapshot.currentPeriodEnd) as PlanState;
+  await updateCoproSubscription(copro.id, {
+    stripe_customer_id: snapshot.customerId ?? undefined,
+    stripe_subscription_id: snapshot.subscriptionId,
+    plan_id: snapshot.planId,
+    plan,
+    plan_period_end: snapshot.currentPeriodEnd,
+    plan_cancel_at_period_end: snapshot.cancelAtPeriodEnd,
+    trial_used: options.trialUsed || snapshot.status === 'trialing',
+  });
+  await syncCoproAddons(copro.id, snapshot);
+  return { plan, snapshot };
+}
+
+/** Abonnement d'une facture, selon la version d'API Stripe. */
+function getInvoiceSubscriptionId(invoice: Stripe.Invoice): string | null {
+  const raw = invoice as unknown as {
+    subscription?: string | { id: string } | null;
+    parent?: { subscription_details?: { subscription?: string | { id: string } | null } | null } | null;
+  };
+  const value = raw.parent?.subscription_details?.subscription ?? raw.subscription;
+  return typeof value === 'string' ? value : value?.id ?? null;
 }
 
 export async function POST(req: NextRequest) {
@@ -240,6 +348,10 @@ export async function POST(req: NextRequest) {
     if (reservation === 'duplicate') {
       return NextResponse.json({ received: true, duplicate: true });
     }
+    if (reservation === 'in_progress') {
+      // Pas de 2xx : si le traitement en cours échoue, Stripe doit pouvoir le relancer.
+      return NextResponse.json({ error: 'Événement en cours de traitement.' }, { status: 409 });
+    }
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Erreur idempotence';
     console.error('[Stripe webhook] Erreur reserve event:', message);
@@ -256,30 +368,17 @@ export async function POST(req: NextRequest) {
       case 'checkout.session.completed': {
         const session = event.data.object as Stripe.Checkout.Session;
         const coproId = session.metadata?.copropriete_id;
-        if (!coproId) break;
+        if (!coproId || !session.subscription) break;
+        const copro = await findCopro(coproId, null);
+        if (!copro) break;
 
-        let periodEnd: string | null = null;
-        let subId: string | undefined;
-        let subPlan: 'actif' | 'essai' = 'actif';
-        let subscriptionSnapshot: StripeSubscriptionSnapshot | null = null;
-        if (session.subscription) {
-          const sub = await stripe.subscriptions.retrieve(session.subscription as string);
-          subscriptionSnapshot = extractStripeSubscriptionSnapshot(sub);
-          subId = subscriptionSnapshot.subscriptionId ?? undefined;
-          periodEnd = subscriptionSnapshot.currentPeriodEnd;
-          subPlan = mapStripeSubscriptionStatus(subscriptionSnapshot.status) === 'essai' ? 'essai' : 'actif';
-        }
-
-        await updateCoproSubscription(coproId, {
-          stripe_customer_id: session.customer as string,
-          stripe_subscription_id: subId,
-          plan_id: subscriptionSnapshot?.planId ?? session.metadata?.plan_id ?? null,
-          plan: subPlan,
-          plan_period_end: periodEnd,
-          trial_used: true,
-        });
-        await syncCoproAddons(coproId, subscriptionSnapshot);
-
+        const subId = session.subscription as string;
+        const applied = await applySubscription(copro, subId, { trialUsed: true });
+        // Abonnement déjà remplacé ou terminé (événement tardif) : ni activation ni e-mail.
+        if (!applied || (applied.plan !== 'actif' && applied.plan !== 'essai')) break;
+        const subscriptionSnapshot = applied.snapshot;
+        const periodEnd = subscriptionSnapshot.currentPeriodEnd;
+        const subPlan = applied.plan;
         // GA4 purchase event (Measurement Protocol, best-effort)
         // client_id : GA4 cookie id passé depuis le browser via metadata Stripe.
         // Fallback sur supabase_user_id pour garantir l'attribution même sans cookie.
@@ -354,34 +453,17 @@ export async function POST(req: NextRequest) {
       case 'customer.subscription.updated': {
         const sub = event.data.object as unknown as Record<string, unknown>;
         const subMeta = (sub['metadata'] as Record<string, string>) ?? {};
-        let coproId = subMeta?.copropriete_id;
+        const copro = await findCopro(subMeta.copropriete_id, sub['customer'] as string | undefined);
+        if (!copro) break;
 
-        // Fallback : retrouver la copropriété via stripe_customer_id
-        if (!coproId && sub['customer']) {
-          const supabase = createAdminClient();
-          const { data } = await supabase
-            .from('coproprietes')
-            .select('id')
-            .eq('stripe_customer_id', sub['customer'] as string)
-            .maybeSingle();
-          if (data) coproId = data.id;
-        }
-        if (!coproId) break;
-
-        const subStatus = sub['status'] as string;
-        const subscriptionSnapshot = extractStripeSubscriptionSnapshot(sub);
-        const plan = mapStripeSubscriptionStatus(subStatus, subscriptionSnapshot.currentPeriodEnd);
+        // La fin d'abonnement (journal, e-mail) est traitée par `customer.subscription.deleted`.
+        const applied = await applySubscription(copro, sub['id'] as string, { skipEnded: true });
+        if (!applied) break;
+        const coproId = copro.id;
+        const subscriptionSnapshot = applied.snapshot;
+        const subStatus = subscriptionSnapshot.status;
+        const plan = applied.plan;
         const periodEnd = subscriptionSnapshot.currentPeriodEnd;
-
-        await updateCoproSubscription(coproId, {
-          stripe_customer_id: sub['customer'] as string,
-          stripe_subscription_id: sub['id'] as string,
-          plan_id: subscriptionSnapshot.planId ?? subMeta?.plan_id ?? null,
-          plan: plan as 'actif' | 'inactif' | 'passe_du' | 'essai' | 'resilie',
-          plan_period_end: periodEnd,
-          plan_cancel_at_period_end: subscriptionSnapshot.cancelAtPeriodEnd,
-        });
-        await syncCoproAddons(coproId, subscriptionSnapshot);
 
         // Email : essai → payant ou renouvellement
         const prev = (event.data.previous_attributes ?? {}) as Record<string, unknown>;
@@ -450,30 +532,12 @@ export async function POST(req: NextRequest) {
         const sub = event.data.object as unknown as {
           id: string; customer: string; metadata: Record<string, string>;
         };
-        let coproId = sub.metadata?.copropriete_id;
-
-        // Fallback : retrouver la copropriété via stripe_customer_id
-        // (abonnements sans copropriete_id dans les métadonnées)
-        if (!coproId && sub.customer) {
-          const supabase = createAdminClient();
-          const { data } = await supabase
-            .from('coproprietes')
-            .select('id')
-            .eq('stripe_customer_id', sub.customer)
-            .maybeSingle();
-          if (data) coproId = data.id;
-        }
-        if (!coproId) break;
-
-        await updateCoproSubscription(coproId, {
-          stripe_customer_id: sub.customer as string,
-          stripe_subscription_id: null,
-          plan_id: null,
-          plan: 'resilie',
-          plan_period_end: null,
-          plan_cancel_at_period_end: false,
-        });
-        await syncCoproAddons(coproId, null);
+        // Fallback sur le client Stripe : abonnements sans copropriete_id dans les métadonnées
+        const copro = await findCopro(sub.metadata?.copropriete_id, sub.customer);
+        if (!copro) break;
+        const applied = await applySubscription(copro, sub.id);
+        if (!applied || (applied.plan !== 'resilie' && applied.plan !== 'inactif')) break;
+        const coproId = copro.id;
 
         // Email : abonnement résilié
         try {
@@ -526,14 +590,10 @@ export async function POST(req: NextRequest) {
       // ── Client Stripe supprimé manuellement ──────────────────────────────
       case 'customer.deleted': {
         const customer = event.data.object as Stripe.Customer;
-        const supabase = createAdminClient();
-        const { data: copro } = await supabase
-          .from('coproprietes')
-          .select('id')
-          .eq('stripe_customer_id', customer.id)
-          .maybeSingle();
+        const copro = await findCopro(null, customer.id);
         if (!copro) break;
 
+        await syncCoproAddons(copro.id, null);
         // stripe_customer_id: null → updateCoproSubscription le persiste (undefined = ignorer)
         await updateCoproSubscription(copro.id, {
           stripe_customer_id: null,
@@ -542,20 +602,15 @@ export async function POST(req: NextRequest) {
           plan: 'inactif',
           plan_period_end: null,
         });
-        await syncCoproAddons(copro.id, null);
         break;
       }
 
-      // ── Paiement échoué ───────────────────────────────────────────────────
+      // ── Paiement réussi ───────────────────────────────────────────────────
       case 'invoice.payment_succeeded': {
         const invoice = event.data.object as Stripe.Invoice;
         const customerId = invoice.customer as string;
         const adminClient = createAdminClient();
-        const { data: copro } = await adminClient
-          .from('coproprietes')
-          .select('id')
-          .eq('stripe_customer_id', customerId)
-          .maybeSingle();
+        const copro = await findCopro(null, customerId);
         if (!copro) break;
 
         try {
@@ -574,13 +629,22 @@ export async function POST(req: NextRequest) {
         const invoice = event.data.object as Stripe.Invoice;
         const customerId = invoice.customer as string;
         const adminClient = createAdminClient();
-        const { data: copro } = await adminClient
-          .from('coproprietes')
-          .select('id, plan_id')
-          .eq('stripe_customer_id', customerId)
-          .maybeSingle();
+        const copro = await findCopro(null, customerId);
         if (!copro) break;
-        await updateCoproSubscription(copro.id, { plan: 'passe_du' });
+
+        const subscriptionId = getInvoiceSubscriptionId(invoice) ?? copro.stripe_subscription_id;
+        if (subscriptionId) {
+          if (copro.stripe_subscription_id && copro.stripe_subscription_id !== subscriptionId) break;
+          // Événement tardif : le paiement a pu être régularisé, ou l'abonnement terminé, depuis.
+          const subscription = await retrieveSubscription(subscriptionId);
+          if (!subscription || isEndedSubscription(subscription.status)
+            || subscription.status === 'active' || subscription.status === 'trialing') break;
+        }
+        const { error: pastDueError } = await adminClient
+          .from('coproprietes')
+          .update({ plan: 'passe_du' })
+          .eq('id', copro.id);
+        if (pastDueError) throw new Error(`[coproprietes] ${pastDueError.message}`);
 
         // Email : paiement échoué
         try {
@@ -590,7 +654,7 @@ export async function POST(req: NextRequest) {
             const emailParams: SubscriptionEmailParams = {
               prenom,
               coproprieteNom: coproNom,
-              planLabel: getPlanLabel((copro as { id: string; plan_id: string | null }).plan_id),
+              planLabel: getPlanLabel(copro.plan_id),
               periodEnd: null,
               dashboardUrl: `${SITE_URL}/abonnement`,
             };

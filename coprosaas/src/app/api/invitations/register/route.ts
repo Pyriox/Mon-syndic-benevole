@@ -8,6 +8,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getClientIp, rateLimit } from '@/lib/rate-limit';
 import { getPasswordPolicyError } from '@/lib/password-policy';
+import { checkInvitation, linkFiches } from '@/lib/invitations-server';
 
 export async function POST(request: NextRequest) {
   const ip = getClientIp(request);
@@ -37,21 +38,18 @@ export async function POST(request: NextRequest) {
 
   const admin = createAdminClient();
 
-  // Valider le token
-  const { data: invitation, error: invErr } = await admin
-    .from('invitations')
-    .select('email, copropriete_id, lot_id, statut, expires_at')
-    .eq('token', token)
-    .single();
-
-  if (invErr || !invitation) {
-    return NextResponse.json({ error: "Lien d'invitation introuvable ou invalide" }, { status: 404 });
+  // Valider le token (en attente, non expiré, fiche toujours à cette adresse)
+  const check = await checkInvitation(admin, token);
+  if (!check.ok) {
+    return NextResponse.json({ error: check.error }, { status: check.status });
   }
-  if (invitation.statut === 'acceptee') {
-    return NextResponse.json({ error: 'Ce lien a déjà été utilisé' }, { status: 410 });
-  }
-  if (new Date(invitation.expires_at) < new Date()) {
-    return NextResponse.json({ error: 'Ce lien est invalide ou a expiré.' }, { status: 410 });
+  const { invitation, fiches } = check;
+  if (fiches.every((fiche) => fiche.user_id)) {
+    return NextResponse.json({
+      error: 'Cette fiche est déjà rattachée à un compte. Connectez-vous pour accéder à la copropriété.',
+      requiresLogin: true,
+      email: invitation.email,
+    }, { status: 409 });
   }
 
   // Réserver l'invitation de façon atomique : deux requêtes simultanées ne peuvent pas la consommer toutes les deux
@@ -59,12 +57,12 @@ export async function POST(request: NextRequest) {
     .from('invitations')
     .update({ statut: 'acceptee' })
     .eq('token', token)
-    .neq('statut', 'acceptee')
+    .eq('statut', 'en_attente')
     .select('token');
   if (!claimed?.length) {
     return NextResponse.json({ error: 'Ce lien a déjà été utilisé' }, { status: 410 });
   }
-  const releaseInvitation = () => admin.from('invitations').update({ statut: invitation.statut }).eq('token', token);
+  const releaseInvitation = () => admin.from('invitations').update({ statut: 'en_attente' }).eq('token', token);
 
   const fullName = `${prenom ?? ''} ${nom ?? ''}`.trim();
 
@@ -98,30 +96,17 @@ export async function POST(request: NextRequest) {
 
   const userId = created.user.id;
 
-  // Lier le compte à la fiche copropriétaire existante
-  const { data: fiche } = await admin
-    .from('coproprietaires')
-    .select('id')
-    .eq('email', invitation.email)
-    .eq('copropriete_id', invitation.copropriete_id)
-    .is('user_id', null)
-    .maybeSingle();
-
-  if (fiche) {
-    await admin.from('coproprietaires').update({ user_id: userId }).eq('id', fiche.id);
-  } else {
-    // Aucune fiche manuelle — créer automatiquement
-    const prenomVal = prenom?.trim() || fullName.split(' ')[0] || '';
-    const nomVal = nom?.trim() || fullName.split(' ').slice(1).join(' ') || prenomVal;
-    await admin.from('coproprietaires').insert({
-      copropriete_id: invitation.copropriete_id,
-      lot_id: invitation.lot_id ?? null,
-      email: invitation.email,
-      prenom: prenomVal,
-      nom: nomVal,
-      user_id: userId,
-      solde: 0,
-    });
+  // Lier le compte à la fiche copropriétaire existante ; sans rattachement, le compte est annulé
+  let linked = 0;
+  try {
+    linked = await linkFiches(admin, invitation, userId);
+  } catch (err) {
+    console.error('[invitations/register] Rattachement impossible:', err instanceof Error ? err.message : err);
+  }
+  if (linked === 0) {
+    await admin.auth.admin.deleteUser(userId);
+    await releaseInvitation();
+    return NextResponse.json({ error: 'Le rattachement à la copropriété a échoué. Réessayez dans quelques instants.' }, { status: 500 });
   }
 
   await Promise.all([

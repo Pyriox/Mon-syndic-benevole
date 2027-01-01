@@ -6,8 +6,9 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { createClient } from '@/lib/supabase/lazy-client';
+import { toast } from 'sonner';
 import { buildCoproStorageDownloadHref } from '@/lib/storage-path';
+import { INCIDENT_PHOTO_MAX_BYTES } from '@/lib/incident-rules';
 import Badge from '@/components/ui/Badge';
 import Button from '@/components/ui/Button';
 import Input from '@/components/ui/Input';
@@ -227,7 +228,6 @@ export interface IncidentCardProps {
 
 export default function IncidentCard({ incident, isSyndic, canWrite }: IncidentCardProps) {
   const router  = useRouter();
-  const supabase = createClient();
 
   const [expanded,     setExpanded]     = useState(false);
   const [loading,      setLoading]      = useState(false);
@@ -250,26 +250,28 @@ export default function IncidentCard({ incident, isSyndic, canWrite }: IncidentC
   });
 
   // ---- Helpers ----
+  /** Écriture via le serveur (abonnement vérifié) ; tout échec est signalé. */
+  async function patch(body: Record<string, unknown>): Promise<boolean> {
+    const res = await fetch(`/api/incidents/${incident.id}/statut`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }).catch(() => null);
+    if (res?.ok) return true;
+    await showError(res, 'Enregistrement impossible. Réessayez.');
+    return false;
+  }
+
+  async function showError(res: Response | null, fallback: string) {
+    const json = await res?.json().catch(() => null) as { error?: string } | null | undefined;
+    toast.error(json?.error ?? fallback);
+  }
+
   async function transition(newStatut: StatutIncident, extra?: Record<string, unknown>) {
     setLoading(true);
-    // For 'resolu', use the server API route so an email is sent to the declarant.
-    if (newStatut === 'resolu') {
-      const res = await fetch(`/api/incidents/${incident.id}/statut`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ statut: newStatut, ...extra }),
-      });
-      setLoading(false);
-      if (res.ok) router.refresh();
-      return;
-    }
-
-    const payload: Record<string, unknown> = { statut: newStatut, ...extra };
-    if (newStatut === 'ouvert') payload.date_resolution = null;
-
-    const { error } = await supabase.from('incidents').update(payload).eq('id', incident.id);
+    const ok = await patch({ statut: newStatut, ...extra });
     setLoading(false);
-    if (!error) router.refresh();
+    if (ok) router.refresh();
   }
 
   async function handleAddNote(e: React.FormEvent) {
@@ -277,12 +279,9 @@ export default function IncidentCard({ incident, isSyndic, canWrite }: IncidentC
     if (!noteText.trim()) return;
     setLoading(true);
     const updated = [...notes, { date: new Date().toISOString(), texte: noteText.trim() }];
-    const { error } = await supabase
-      .from('incidents')
-      .update({ notes_internes: JSON.stringify(updated) })
-      .eq('id', incident.id);
+    const ok = await patch({ notes_internes: JSON.stringify(updated) });
     setLoading(false);
-    if (!error) {
+    if (ok) {
       setNotes(updated);
       setNoteText('');
       setShowNoteForm(false);
@@ -294,21 +293,30 @@ export default function IncidentCard({ incident, isSyndic, canWrite }: IncidentC
     const res = await fetch(`/api/incidents/${incident.id}`, { method: 'DELETE' }).catch(() => null);
     setLoading(false);
     if (res?.ok) setDeleted(true);
+    else await showError(res, 'Suppression impossible. Réessayez.');
   }
 
   async function handlePhotoUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
+    const input = e.target;
+    const file = input.files?.[0];
     if (!file) return;
+    if (file.size > INCIDENT_PHOTO_MAX_BYTES) {
+      toast.error('Image trop volumineuse (max 4 Mo).');
+      input.value = '';
+      return;
+    }
     setPhotoLoading(true);
     const form = new FormData();
     form.append('file', file);
-    const res = await fetch(`/api/incidents/${incident.id}/photo`, { method: 'POST', body: form });
-    if (res.ok) {
+    const res = await fetch(`/api/incidents/${incident.id}/photo`, { method: 'POST', body: form }).catch(() => null);
+    if (res?.ok) {
       const data = await res.json();
       setPhotoUrl(data.url);
+    } else {
+      await showError(res, 'Envoi de la photo impossible. Réessayez.');
     }
     setPhotoLoading(false);
-    e.target.value = '';
+    input.value = '';
   }
 
   // Pre-fill params for "Créer une dépense"
@@ -392,10 +400,11 @@ export default function IncidentCard({ incident, isSyndic, canWrite }: IncidentC
             {/* Expand / collapse */}
             <button
               onClick={() => setExpanded(v => !v)}
-              className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-400 flex-shrink-0 mt-0.5"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-lg hover:bg-gray-100 text-gray-400 flex-shrink-0"
               aria-label={expanded ? 'Réduire' : 'Développer'}
+              aria-expanded={expanded}
             >
-              {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+              {expanded ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
             </button>
           </div>
         </div>
@@ -505,7 +514,7 @@ export default function IncidentCard({ incident, isSyndic, canWrite }: IncidentC
           )}
 
           {/* Bottom action row */}
-          <div className="flex items-center gap-3 flex-wrap pt-1">
+          <div className="flex items-center gap-x-4 gap-y-1 flex-wrap pt-1 [&>*]:min-h-9">
             {isSyndic && canWrite && !showNoteForm && (
               <button
                 onClick={() => setShowNoteForm(true)}

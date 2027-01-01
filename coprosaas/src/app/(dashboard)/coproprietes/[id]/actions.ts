@@ -6,6 +6,7 @@ import { redirect } from 'next/navigation';
 import { invalidateLayoutCache, invalidateLotsCache } from '@/lib/cached-queries';
 import { logCurrentUserEvent } from '@/lib/actions/log-user-event';
 import { sanitizeTantiemesGroupesMap } from '@/lib/utils';
+import { getLotLimit, hasChargesSpecialesAddon } from '@/lib/subscription';
 
 function buildLotSettingsPayload(data: {
   numero: string;
@@ -34,6 +35,26 @@ function buildLotSettingsPayload(data: {
   };
 }
 
+function invalidTantiemes(lot: { tantiemes?: number; tantiemesGroupes?: Record<string, number> }): boolean {
+  return [lot.tantiemes ?? 0, ...Object.values(lot.tantiemesGroupes ?? {})]
+    .some((value) => !Number.isFinite(value) || value < 0);
+}
+
+const NEGATIVE_TANTIEMES = 'Les tantièmes doivent être des nombres positifs ou nuls.';
+const SPECIAL_KEYS_REQUIRED = 'L’option Charges spéciales est requise pour utiliser des clés de répartition.';
+
+function lotLimitError(limit: number) {
+  return `Limite de ${limit} lots atteinte pour votre offre. Passez à l’offre supérieure depuis Abonnement.`;
+}
+
+async function hasSpecialCharges(supabase: Awaited<ReturnType<typeof createClient>>, coproprieteId: string) {
+  const { data } = await supabase
+    .from('copro_addons')
+    .select('addon_key, status, current_period_end, cancel_at_period_end')
+    .eq('copropriete_id', coproprieteId);
+  return hasChargesSpecialesAddon(data ?? []);
+}
+
 // ---- Ajouter ou modifier un lot ----
 export async function saveLot(data: {
   coproprieteId: string;
@@ -52,17 +73,20 @@ export async function saveLot(data: {
   // Vérifie que l'utilisateur est bien le syndic de cette copropriété
   const { data: copro } = await supabase
     .from('coproprietes')
-    .select('id')
+    .select('id, plan, plan_id')
     .eq('id', data.coproprieteId)
     .eq('syndic_id', user.id)
     .maybeSingle();
   if (!copro) return { error: 'Accès non autorisé' };
+  if (!data.numero?.trim()) return { error: 'Le numéro du lot est requis.' };
+  if (invalidTantiemes(data)) return { error: NEGATIVE_TANTIEMES };
 
   if (data.lotId) {
     const { data: previousLot } = await supabase
       .from('lots')
       .select('id, numero, type, tantiemes, batiment, groupes_repartition, tantiemes_groupes')
       .eq('id', data.lotId)
+      .eq('copropriete_id', data.coproprieteId)
       .maybeSingle();
 
     const { error } = await supabase
@@ -71,7 +95,8 @@ export async function saveLot(data: {
         numero: data.numero.trim(),
         type: data.type,
       })
-      .eq('id', data.lotId);
+      .eq('id', data.lotId)
+      .eq('copropriete_id', data.coproprieteId);
     if (error) return { error: error.message };
 
     await logCurrentUserEvent({
@@ -94,6 +119,19 @@ export async function saveLot(data: {
       tantiemes: data.tantiemes ?? 0,
     });
 
+    const lotLimit = getLotLimit(copro.plan, copro.plan_id);
+    const { count, error: countError } = await supabase
+      .from('lots')
+      .select('id', { count: 'exact', head: true })
+      .eq('copropriete_id', data.coproprieteId);
+    if (countError) return { error: countError.message };
+    if ((count ?? 0) >= lotLimit) return { error: lotLimitError(lotLimit) };
+
+    const usesSpecialKeys = payload.groupes_repartition.length > 0 || Object.keys(payload.tantiemes_groupes).length > 0;
+    if (usesSpecialKeys && !await hasSpecialCharges(supabase, data.coproprieteId)) {
+      return { error: SPECIAL_KEYS_REQUIRED };
+    }
+
     const { data: createdLot, error } = await supabase
       .from('lots')
       .insert({
@@ -102,7 +140,7 @@ export async function saveLot(data: {
       })
       .select('id, numero, type, tantiemes, batiment, groupes_repartition, tantiemes_groupes')
       .single();
-    if (error) return { error: error.message };
+    if (error) return { error: error.message.includes('LIMITE_LOTS') ? lotLimitError(lotLimit) : error.message };
 
     await logCurrentUserEvent({
       eventType: 'lot_added',
@@ -142,10 +180,13 @@ export async function deleteLot(lotId: string, coproprieteId: string): Promise<{
     .from('lots')
     .select('id, numero, type, tantiemes, batiment, groupes_repartition, tantiemes_groupes')
     .eq('id', lotId)
+    .eq('copropriete_id', coproprieteId)
     .maybeSingle();
 
-  const { error } = await supabase.from('lots').delete().eq('id', lotId);
-  if (error) return { error: error.message };
+  const { error } = await supabase.from('lots').delete().eq('id', lotId).eq('copropriete_id', coproprieteId);
+  if (error) {
+    return { error: error.code === '23503' ? 'Ce lot figure dans des appels de fonds ou des répartitions : il ne peut pas être supprimé.' : error.message };
+  }
 
   await logCurrentUserEvent({
     eventType: 'lot_deleted',
@@ -193,6 +234,10 @@ export async function saveCoproprieteSettings(data: {
     .eq('syndic_id', user.id)
     .maybeSingle();
   if (!copro) return { error: 'Accès non autorisé' };
+  if (data.lots.some(invalidTantiemes)) return { error: NEGATIVE_TANTIEMES };
+
+  // Sans l'option, les clés existantes sont conservées telles quelles
+  const specialKeys = await hasSpecialCharges(supabase, data.coproprieteId);
 
   const { error: coproError } = await supabase
     .from('coproprietes')
@@ -208,10 +253,10 @@ export async function saveCoproprieteSettings(data: {
   if (coproError) return { error: coproError.message };
 
   for (const lot of data.lots) {
-    const payload = buildLotSettingsPayload(lot);
+    const { groupes_repartition, tantiemes_groupes, ...base } = buildLotSettingsPayload(lot);
     const { error: lotError } = await supabase
       .from('lots')
-      .update(payload)
+      .update(specialKeys ? { ...base, groupes_repartition, tantiemes_groupes } : base)
       .eq('id', lot.id)
       .eq('copropriete_id', data.coproprieteId);
 

@@ -13,6 +13,7 @@ import { after } from 'next/server';
 import Link from 'next/link';
 import { extractStripeSubscriptionSnapshot, mapStripeSubscriptionStatus, STRIPE_ADDON_PRICES, stripe } from '@/lib/stripe';
 import { syncCoproAddonsFromSnapshot } from '@/lib/stripe-addon-management';
+import { FOREIGN_CUSTOMER_ERROR, findCoproCustomerId, isForeignCustomer } from '@/lib/stripe-subscriptions';
 import { hasChargesSpecialesAddon, type CoproAddon } from '@/lib/subscription';
 import CheckoutButton from './CheckoutButton';
 import PlansGridSection from './PlansGridSection';
@@ -112,7 +113,7 @@ async function getChargesSpecialesPricing(): Promise<AddonPricingDetails> {
 }
 
 // ── Synchronise les données Stripe vers la table coproprietes ─────────────
-async function doStripeSync(coproId: string): Promise<boolean> {
+async function doStripeSync(coproId: string, userId: string): Promise<boolean> {
   const { getStripe } = await import('@/lib/stripe');
   const stripeClient = getStripe();
   const admin = createAdminClient();
@@ -126,21 +127,9 @@ async function doStripeSync(coproId: string): Promise<boolean> {
 
   if (coproErr) console.error('[doStripeSync] Erreur lecture copropriété');
 
-  let customerId: string | undefined = coproRow?.stripe_customer_id ?? undefined;
-  let customerFoundViaStripe = false;
-
   // Fallback : chercher dans Stripe par métadonnée si absent de la DB
-  if (!customerId) {
-    const existing = await stripeClient.customers.search({
-      query: `metadata['copropriete_id']:'${coproId}'`,
-      limit: 1,
-    });
-    if (existing.data.length === 0) {
-      return false;
-    }
-    customerId = existing.data[0].id;
-    customerFoundViaStripe = true;
-  }
+  const customerId = coproRow?.stripe_customer_id ?? await findCoproCustomerId(coproId, userId);
+  if (!customerId) return false;
 
   const subs = await stripeClient.subscriptions.list({
     customer: customerId,
@@ -179,7 +168,6 @@ async function doStripeSync(coproId: string): Promise<boolean> {
 
   await syncCoproAddonsFromSnapshot(coproId, subscriptionSnapshot);
 
-  void customerFoundViaStripe; // stripe_customer_id persisté en DB si trouvé via Stripe search
   return true;
 }
 
@@ -202,8 +190,16 @@ export default async function AbonnementPage({
 
   // Sync immédiate au retour du checkout Stripe
   if (success === '1' && synced !== '1' && coproId) {
-    try { await doStripeSync(coproId); } catch { /* non bloquant */ }
-    return redirect(`/abonnement?success=1&synced=1&coproId=${coproId}`);
+    // L'identifiant vient de l'URL : on ne synchronise qu'une copropriété de ce syndic
+    const { data: ownCopro } = await createAdminClient()
+      .from('coproprietes')
+      .select('id')
+      .eq('id', coproId)
+      .eq('syndic_id', user.id)
+      .maybeSingle();
+    if (!ownCopro) return redirect('/abonnement');
+    try { await doStripeSync(ownCopro.id, user.id); } catch { /* non bloquant */ }
+    return redirect(`/abonnement?success=1&synced=1&coproId=${ownCopro.id}`);
   }
 
   // Lecture via adminClient pour avoir les données fraîches après sync
@@ -231,7 +227,7 @@ export default async function AbonnementPage({
     const coproIdToSync = selectedCopropriete.id;
     after(async () => {
       try {
-        await doStripeSync(coproIdToSync);
+        await doStripeSync(coproIdToSync, user.id);
       } catch {
         // Non bloquant : on garde les données locales si Stripe n'est pas joignable.
       }
@@ -283,29 +279,40 @@ export default async function AbonnementPage({
       .eq('syndic_id', u.id)
       .single();
     if (!copro?.stripe_customer_id) redirect('/abonnement?error=no_customer');
-    let portalUrl: string;
+    const customerId = copro!.stripe_customer_id!;
+    let portalUrl: string | null = null;
+    let failure: 'portal' | 'foreign_customer' | 'no_customer' = 'portal';
     try {
-      const session = await stripe.billingPortal.sessions.create({
-        customer: copro!.stripe_customer_id!,
-        return_url: `${process.env.NEXT_PUBLIC_SITE_URL ?? 'https://www.mon-syndic-benevole.fr'}/abonnement`,
-      });
-      portalUrl = session.url;
-    } catch (err: unknown) {
-      // Si le customer Stripe n'existe plus → réinitialiser la DB et afficher le bon message
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.toLowerCase().includes('no such customer') || msg.toLowerCase().includes('customer')) {
-        await adminSupa.from('coproprietes').update({
-          stripe_customer_id: null,
-          stripe_subscription_id: null,
-          plan: 'inactif',
-          plan_id: null,
-          plan_period_end: null,
-        }).eq('id', id).eq('syndic_id', u!.id);
-        redirect('/abonnement?error=no_customer');
+      const customer = await stripe.customers.retrieve(customerId);
+      if ((customer as { deleted?: boolean }).deleted) {
+        failure = 'no_customer';
+      } else if (isForeignCustomer(customer, u.id)) {
+        failure = 'foreign_customer';
+      } else {
+        const session = await stripe.billingPortal.sessions.create({
+          customer: customerId,
+          return_url: `${process.env.NEXT_PUBLIC_SITE_URL ?? 'https://www.mon-syndic-benevole.fr'}/abonnement`,
+        });
+        portalUrl = session.url;
       }
-      redirect('/abonnement?error=portal');
+    } catch (err: unknown) {
+      // Seul un client réellement introuvable justifie de réinitialiser l'abonnement :
+      // les autres erreurs Stripe (portail non configuré, réseau…) ne doivent rien effacer.
+      const { code, param } = (err ?? {}) as { code?: string; param?: string };
+      if (code === 'resource_missing' && (param === 'customer' || param === 'id')) failure = 'no_customer';
+      else console.error('[abonnement] Portail Stripe indisponible', err instanceof Error ? err.message : err);
     }
-    redirect(portalUrl!);
+    if (portalUrl) redirect(portalUrl);
+    if (failure === 'no_customer') {
+      await adminSupa.from('coproprietes').update({
+        stripe_customer_id: null,
+        stripe_subscription_id: null,
+        plan: 'inactif',
+        plan_id: null,
+        plan_period_end: null,
+      }).eq('id', id).eq('syndic_id', u!.id);
+    }
+    redirect(`/abonnement?error=${failure}`);
   }
 
   const syncedCopro = coproId
@@ -379,6 +386,13 @@ export default async function AbonnementPage({
             <p className="text-sm text-red-700">
               Impossible d&apos;ouvrir le portail Stripe. Vérifiez que le portail client est activé dans votre dashboard Stripe (Paramètres → Facturation → Portail client).
             </p>
+          </div>
+        )}
+
+        {pageError === 'foreign_customer' && (
+          <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 flex items-center gap-3">
+            <AlertCircle size={16} className="text-amber-700 shrink-0" />
+            <p className="text-sm text-amber-700">{FOREIGN_CUSTOMER_ERROR}</p>
           </div>
         )}
 

@@ -12,8 +12,10 @@ import Button from '@/components/ui/Button';
 import { Save, SkipForward, Plus, Trash2, CheckCircle2, Pencil, Users, AlertTriangle } from 'lucide-react';
 import { formatEuros, TYPES_RESOLUTION } from '@/lib/utils';
 import {
-  buildVotingContext, decompter, evaluerTour, toMajorite, MAJORITE_LABELS, type ResultatVote,
+  assimilerDefaillants, buildVotingContext, decompter, estAmendee, evaluerTour, toMajorite, MAJORITE_LABELS,
+  type ProjetResolution, type ResultatVote,
 } from '@/lib/ag-votes';
+import CategorieSelect from '../CategorieSelect';
 
 type Vote = 'pour' | 'contre' | 'abstention';
 
@@ -39,6 +41,7 @@ interface VoteParCoproProps {
   initialBudgetPostes?: {
     libelle: string;
     montant: number;
+    categorie?: string | null;
     repartition_type?: 'generale' | 'groupe' | null;
     repartition_cible?: string | null;
   }[] | null;
@@ -85,9 +88,12 @@ export default function VoteParCopro({
     const source = initialResultat && initialResultat.tours.length > 1
       ? initialResultat.tours[0].votants.map((v) => ({ coproprietaire_id: v.id, vote: v.vote }))
       : initialVotes;
+    // Les correspondants écartés après un amendement avaient voté « pour ».
+    const assimiles = new Set((initialResultat?.assimiles ?? []).map((v) => v.id));
     return Object.fromEntries(presences.map((p) => [
       p.coproprietaire_id,
-      source.find((v) => v.coproprietaire_id === p.coproprietaire_id)?.vote ?? null,
+      source.find((v) => v.coproprietaire_id === p.coproprietaire_id)?.vote
+        ?? (assimiles.has(p.coproprietaire_id) ? 'pour' : null),
     ]));
   });
   const [secondVotes, setSecondVotes] = useState<Record<string, Vote | null>>(() =>
@@ -106,12 +112,14 @@ export default function VoteParCopro({
   const [budgetPostes, setBudgetPostes] = useState<{
     libelle: string;
     montant: string;
+    categorie: string;
     repartition_type: 'generale' | 'groupe';
     repartition_cible: string;
   }[]>(() =>
     (initialBudgetPostes ?? []).map((p) => ({
       libelle: p.libelle,
       montant: String(p.montant),
+      categorie: p.categorie ?? 'autre',
       repartition_type: p.repartition_type === 'groupe' ? 'groupe' : 'generale',
       repartition_cible: p.repartition_cible ?? '',
     }))
@@ -165,11 +173,30 @@ export default function VoteParCopro({
   const complet = (v: Record<string, Vote | null>) => presences.every((p) => v[p.coproprietaire_id]);
   const majoriteResolution = toMajorite(majorite);
   const allVoted = complet(votes);
-  const premierTour = evaluerTour(majoriteResolution, decompter(saisis(votes), voting), voting);
+
+  // Projet convoqué (mémorisé s'il a déjà été amendé) comparé à la saisie en séance.
+  const projet: ProjetResolution = initialResultat?.projet ?? {
+    budget_postes: initialBudgetPostes ?? null,
+    fonds_travaux_montant: initialFondsTravaux ?? null,
+  };
+  const amendee = estAmendee(projet, {
+    budget_postes: isCalendrier
+      ? echeancierDates.filter((d) => d.trim()).map((libelle) => ({ libelle, montant: 0 }))
+      : hasBudget
+        ? budgetPostes.filter((p) => p.libelle.trim()).map((p) => ({ ...p, montant: parseFloat(p.montant) || 0 }))
+        : initialBudgetPostes ?? null,
+    fonds_travaux_montant: hasFondsTravaux
+      ? (fondsTravaux === '' ? null : Number(fondsTravaux))
+      : initialFondsTravaux ?? null,
+  });
+  const comptes = (v: Record<string, Vote | null>) => (amendee ? assimilerDefaillants(saisis(v), presences).votes : saisis(v));
+  const correspondantsEcartes = amendee ? assimilerDefaillants(saisis(votes), presences).assimiles : [];
+
+  const premierTour = evaluerTour(majoriteResolution, decompter(comptes(votes), voting), voting);
   const secondRequis = allVoted ? premierTour.secondVote : null;
   const pret = allVoted && (!secondRequis || complet(secondVotes));
   const adoptePrevu = !pret ? null
-    : secondRequis ? evaluerTour(secondRequis, decompter(saisis(secondVotes), voting), voting).adopte : premierTour.adopte;
+    : secondRequis ? evaluerTour(secondRequis, decompter(comptes(secondVotes), voting), voting).adopte : premierTour.adopte;
 
   // -- Helpers --
   const getName = (id: string) => {
@@ -194,7 +221,7 @@ export default function VoteParCopro({
     setSaved(false);
   };
 
-  const calcTantiemes = (voteFilter: Vote) => decompter(saisis(votes), voting)[voteFilter];
+  const calcTantiemes = (voteFilter: Vote) => decompter(comptes(votes), voting)[voteFilter];
 
   // -- Enregistrement --
   const envoyer = async (body: Record<string, unknown>) => {
@@ -263,7 +290,7 @@ export default function VoteParCopro({
                     setDirty(true);
                     setSaved(false);
                   }}
-                  className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border transition-colors ${
+                  className={`px-2 py-1.5 text-[11px] font-semibold rounded border transition-colors ${
                     secondVotes[p.coproprietaire_id] === opt.value ? opt.activeClass : 'bg-white border-gray-200 text-gray-400 hover:border-gray-300'
                   }`}>
                   {opt.label}
@@ -363,6 +390,11 @@ export default function VoteParCopro({
               <span className="text-red-500 font-medium">Contre : {dernierTour?.decompte.contre ?? calcTantiemes('contre')} tant.</span>
               <span>Abst. : {dernierTour?.decompte.abstention ?? calcTantiemes('abstention')} tant.</span>
             </div>
+          )}
+          {!isReported && (effectiveResultat?.assimiles?.length ?? 0) > 0 && (
+            <p className="text-xs text-amber-800 mt-1">
+              Résolution amendée : vote « pour » par correspondance non compté pour {effectiveResultat!.assimiles!.map((v) => v.nom).join(', ')}.
+            </p>
           )}
           {!isReported && dernierTour && (effectiveResultat?.tours.length ?? 0) > 1 && (
             <p className="text-xs text-gray-500 mt-1">Second vote immédiat : {MAJORITE_LABELS[dernierTour.majorite]}</p>
@@ -503,7 +535,7 @@ export default function VoteParCopro({
                     {VOTE_OPTIONS.map((opt) => (
                       <button key={opt.value} type="button" disabled={!canEdit}
                         onClick={() => handleVote(p.coproprietaire_id, opt.value)}
-                        className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border transition-colors ${
+                        className={`px-2 py-1.5 text-[11px] font-semibold rounded border transition-colors ${
                           current === opt.value ? opt.activeClass : 'bg-white border-gray-200 text-gray-400 hover:border-gray-300'
                         } ${canEdit ? 'cursor-pointer' : 'cursor-default'}`}>
                         {opt.label}
@@ -633,6 +665,7 @@ export default function VoteParCopro({
                 setBudgetPostes((p) => [...p, {
                   libelle: '',
                   montant: '',
+                  categorie: 'autre',
                   repartition_type: 'generale',
                   repartition_cible: '',
                 }]);
@@ -648,17 +681,21 @@ export default function VoteParCopro({
               <p className="text-xs text-indigo-400 text-center py-1">Aucun poste</p>
             )}
             {budgetPostes.map((p, i) => (
-              <div key={i} className="grid grid-cols-[1fr_auto_auto] gap-1.5 items-center">
+              <div key={i} className="grid grid-cols-[minmax(0,1fr)_6rem_auto] sm:grid-cols-[minmax(0,1fr)_8rem_6rem_auto] gap-1.5 items-center">
                 <input type="text" placeholder="Libellé du poste" value={p.libelle}
                   onChange={(e) => { setBudgetPostes((prev) => prev.map((x, idx) => idx === i ? { ...x, libelle: e.target.value } : x)); setDirty(true); setSaved(false); }}
-                  className="text-xs rounded-lg border border-indigo-200 bg-white px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                  className="col-span-3 sm:col-span-1 text-xs rounded-lg border border-indigo-200 bg-white px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                <CategorieSelect value={p.categorie}
+                  onChange={(categorie) => { setBudgetPostes((prev) => prev.map((x, idx) => idx === i ? { ...x, categorie } : x)); setDirty(true); setSaved(false); }}
+                  className="w-full text-xs rounded-lg border border-indigo-200 bg-white px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
                 <input type="number" placeholder="0.00" min="0" step="0.01" value={p.montant}
                   onChange={(e) => { setBudgetPostes((prev) => prev.map((x, idx) => idx === i ? { ...x, montant: e.target.value } : x)); setDirty(true); setSaved(false); }}
-                  className="w-24 text-xs rounded-lg border border-indigo-200 bg-white px-2 py-1.5 text-right focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                  className="w-full text-xs rounded-lg border border-indigo-200 bg-white px-2 py-1.5 text-right focus:outline-none focus:ring-2 focus:ring-indigo-500" />
                 <button type="button"
+                  aria-label="Supprimer le poste"
                   onClick={() => { setBudgetPostes((prev) => prev.filter((_, idx) => idx !== i)); setDirty(true); setSaved(false); }}
-                  className="p-1 text-indigo-400 hover:text-red-500 transition-colors">
-                  <Trash2 size={13} />
+                  className="inline-flex h-8 w-8 items-center justify-center text-indigo-400 hover:text-red-500 transition-colors">
+                  <Trash2 size={14} />
                 </button>
               </div>
             ))}
@@ -741,7 +778,7 @@ export default function VoteParCopro({
                   {VOTE_OPTIONS.map((opt) => (
                     <button key={opt.value} type="button" disabled={!canEdit}
                       onClick={() => handleVote(p.coproprietaire_id, opt.value)}
-                      className={`px-2 py-0.5 text-xs font-semibold rounded-md border transition-colors ${
+                      className={`px-2.5 py-1.5 text-xs font-semibold rounded-md border transition-colors ${
                         current === opt.value ? opt.activeClass : 'bg-white border-gray-200 text-gray-400 hover:border-gray-300'
                       } ${canEdit ? 'cursor-pointer' : 'cursor-default'}`}>
                       {opt.label}
@@ -790,6 +827,11 @@ export default function VoteParCopro({
             </div>
           )}
 
+          {correspondantsEcartes.length > 0 && (
+            <p className="text-xs text-amber-800">
+              Résolution amendée : le vote « pour » par correspondance de {correspondantsEcartes.map(getName).join(', ')} n&apos;est pas compté (art. 17-1 A, assimilé à un défaillant).
+            </p>
+          )}
           {secondVote}
         </div>
       </div>

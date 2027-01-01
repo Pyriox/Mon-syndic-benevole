@@ -11,7 +11,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { createClient } from '@/lib/supabase/lazy-client';
 import { revalidateCoproFinance } from '@/lib/actions/revalidate-copro-finance';
 import { formatEuros, getParisDateInputValue, LABELS_CATEGORIE, repartitionParPostesDetailed } from '@/lib/utils';
-import { buildAppelPostes, buildPersonalDetailRows } from '@/lib/appel-repartition';
+import { buildAppelPostes, buildPersonalDetailRows, estEnRetard } from '@/lib/appel-repartition';
 import { buildAvisAppelFondsPdfFileName } from '@/lib/pdf-filenames';
 import {
   CheckCircle, Clock, XCircle, Loader2,
@@ -61,11 +61,7 @@ export default function AppelFondsPaiement({ appel, lignes, isSyndic, canWrite =
   const supabase = createClient();
 
   const todayStr = getParisDateInputValue(new Date().toISOString());
-  const today = new Date(todayStr + 'T00:00:00');
-  const echeance = new Date(appel.date_echeance.slice(0, 10) + 'T00:00:00');
-  const echeancePlusGrace = new Date(echeance);
-  echeancePlusGrace.setDate(echeancePlusGrace.getDate() + 15);
-  const isOverdue = today > echeancePlusGrace;
+  const isOverdue = estEnRetard(appel.date_echeance, todayStr);
 
   const [payingId, setPayingId] = useState<string | null>(null);
   const [payDate, setPayDate] = useState(todayStr);
@@ -218,7 +214,7 @@ export default function AppelFondsPaiement({ appel, lignes, isSyndic, canWrite =
               className={`${idx > 0 ? 'border-t border-gray-100' : ''} ${statut === 'impaye' ? 'bg-red-50/40' : 'bg-white'}`}
             >
               {/* Ligne principale */}
-              <div className="flex items-center gap-2 px-4 py-3">
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 px-4 py-3">
                 {/* Icône statut */}
                 <div className="shrink-0 w-5">
                   {statut === 'paye' && <CheckCircle size={16} className="text-green-600" />}
@@ -227,11 +223,11 @@ export default function AppelFondsPaiement({ appel, lignes, isSyndic, canWrite =
                 </div>
 
                 {/* Nom */}
-                <div className="flex-1 min-w-0">
+                <div className="flex-1 min-w-[10rem] sm:min-w-0">
                   <span className="text-sm font-medium text-gray-800">{nom}</span>
                   {hasRegularisationAjustement && (
                     <span className="ml-2 text-xs text-indigo-700">
-                      · {regularisationAjustement > 0 ? 'débit' : 'crédit'} de régularisation {formatEuros(regularisationAjustement)} imputé dans le total dû
+                      · {regularisationAjustement > 0 ? 'solde dû antérieur' : 'avoir'} de {formatEuros(Math.abs(regularisationAjustement))} imputé dans le total dû
                     </span>
                   )}
                   {statut === 'paye' && ligne.date_paiement && (
@@ -285,7 +281,8 @@ export default function AppelFondsPaiement({ appel, lignes, isSyndic, canWrite =
                     type="button"
                     onClick={() => setExpandedId(isExpanded ? null : ligne.id)}
                     title="Détail des postes"
-                    className="shrink-0 p-1 text-gray-500 hover:text-indigo-600 transition-colors"
+                    aria-label={`Détail des postes de ${nom}`}
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center text-gray-500 hover:text-indigo-600 transition-colors"
                   >
                     <ReceiptText size={14} />
                   </button>
@@ -305,7 +302,7 @@ export default function AppelFondsPaiement({ appel, lignes, isSyndic, canWrite =
                       dateEcheance: appel.date_echeance,
                     }));
                   }}
-                  className="shrink-0 p-1 text-gray-500 hover:text-blue-600 transition-colors"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center text-gray-500 hover:text-blue-600 transition-colors"
                 >
                   <FileDown size={14} />
                 </button>
@@ -319,7 +316,7 @@ export default function AppelFondsPaiement({ appel, lignes, isSyndic, canWrite =
                       type="button"
                       onClick={() => handleUnpay(ligne)}
                       disabled={isToggling}
-                      className="shrink-0 w-28 text-center text-xs px-2.5 py-1 rounded-lg font-medium bg-red-50 text-red-600 hover:bg-red-100 border border-red-200 transition-colors disabled:opacity-50"
+                      className="min-h-8 shrink-0 w-28 text-center text-xs px-2.5 py-1 rounded-lg font-medium bg-red-50 text-red-600 hover:bg-red-100 border border-red-200 transition-colors disabled:opacity-50"
                     >
                       {isToggling ? <Loader2 size={11} className="animate-spin inline" /> : 'Annuler'}
                     </button>
@@ -328,7 +325,7 @@ export default function AppelFondsPaiement({ appel, lignes, isSyndic, canWrite =
                       type="button"
                       onClick={() => { setPayDate(todayStr); setPayingId(ligne.id); }}
                       disabled={isToggling}
-                      className="shrink-0 w-28 text-center text-xs px-2.5 py-1 rounded-lg font-medium bg-green-50 text-green-700 hover:bg-green-100 border border-green-200 transition-colors disabled:opacity-50"
+                      className="min-h-8 shrink-0 w-28 text-center text-xs px-2.5 py-1 rounded-lg font-medium bg-green-50 text-green-700 hover:bg-green-100 border border-green-200 transition-colors disabled:opacity-50"
                     >
                       {isToggling ? <Loader2 size={11} className="animate-spin inline" /> : 'Marquer payé'}
                     </button>
@@ -338,7 +335,7 @@ export default function AppelFondsPaiement({ appel, lignes, isSyndic, canWrite =
 
               {/* Date de paiement (inline) */}
               {isPaying && (
-                <div className="flex items-center gap-2 px-4 pb-3 pl-11 bg-green-50/60 border-t border-green-100 flex-wrap">
+                <div className="flex items-center gap-2 px-4 pb-3 pl-11 bg-green-50/60 border-t border-green-100 flex-wrap [&_button]:min-h-8 [&_input]:min-h-8 [&_button]:min-w-8">
                   <span className="text-xs text-gray-600 shrink-0">Date de paiement :</span>
                   <input
                     type="date"

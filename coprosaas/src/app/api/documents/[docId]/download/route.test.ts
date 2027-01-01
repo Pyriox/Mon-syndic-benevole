@@ -4,6 +4,8 @@ import type { NextRequest } from 'next/server';
 const createClientMock = vi.fn();
 const createAdminClientMock = vi.fn();
 
+vi.mock('server-only', () => ({}));
+
 vi.mock('@/lib/supabase/server', () => ({
   createClient: createClientMock,
 }));
@@ -69,9 +71,7 @@ describe('GET /api/documents/[docId]/download', () => {
           return {
             select: vi.fn().mockReturnValue({
               eq: vi.fn().mockReturnValue({
-                eq: vi.fn().mockReturnValue({
-                  maybeSingle: vi.fn().mockResolvedValue({ data: { id: 'copro_other' } }),
-                }),
+                eq: vi.fn().mockResolvedValue({ data: [{ id: 'copro_other' }] }),
               }),
             }),
           };

@@ -12,6 +12,11 @@ vi.mock('next/navigation', () => ({
   }),
 }));
 
+vi.mock('./actions', () => ({
+  enregistrerDepense: vi.fn(async () => ({})),
+  supprimerDepense: vi.fn(async () => ({})),
+}));
+
 vi.mock('@/lib/actions/revalidate-copro-finance', () => ({
   revalidateCoproFinance: vi.fn(async () => undefined),
 }));

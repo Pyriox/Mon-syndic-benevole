@@ -74,6 +74,15 @@ export async function POST(request: NextRequest) {
     return fail('Chaque versement doit avoir une date et un montant positif.');
   }
 
+  // Facultatif : à défaut, l'exercice est l'année de l'échéance.
+  const exercice = body.exercice === undefined || body.exercice === null ? null : body.exercice;
+  if (exercice !== null && !(
+    typeof exercice === 'number' && Number.isInteger(exercice)
+    && versements.every((v) => Math.abs(exercice - Number((v!.date as string).slice(0, 4))) <= 1)
+  )) {
+    return fail("L'exercice doit correspondre à l'année de chaque échéance, à un an près.");
+  }
+
   const totalCents = postes.reduce((sum, poste) => sum + toCents(poste.montant)!, 0);
   const amounts = versements.map((v) => v!.montant as number);
   if (amounts.reduce((sum, amount) => sum + toCents(amount)!, 0) !== totalCents) {
@@ -120,6 +129,8 @@ export async function POST(request: NextRequest) {
       description: JSON.stringify(rows),
       ag_resolution_id: typeof body.agResolutionId === 'string' && body.agResolutionId ? body.agResolutionId : null,
       type_appel: type,
+      // Transmis seulement s'il diffère (colonne ajoutée par la migration 20270111).
+      ...(exercice !== null && exercice !== Number(date.slice(0, 4)) ? { exercice } : {}),
     };
     const imported = importPast && date < today;
     if (imported || hasGroupScope) {

@@ -3,6 +3,23 @@ import { cookies } from 'next/headers';
 import { createServerClient } from '@supabase/ssr';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { rateLimit } from '@/lib/rate-limit';
+import { listLiveSubscriptions } from '@/lib/stripe-subscriptions';
+import { syncCoproAddonsFromSnapshot } from '@/lib/stripe-addon-management';
+import { moveDocumentFolders } from '@/lib/transfer-document-folders';
+import { invalidateLayoutCache } from '@/lib/cached-queries';
+import type Stripe from 'stripe';
+
+function blockingMessage(subscription: Stripe.Subscription): string {
+  if (subscription.status === 'past_due' || subscription.status === 'unpaid') {
+    return 'Transfert impossible : un paiement de l’abonnement est en attente. Régularisez-le et résiliez l’abonnement depuis Abonnement, ou contactez le support.';
+  }
+  const end = subscription.items?.data?.[0]?.current_period_end;
+  if (subscription.cancel_at_period_end && end) {
+    const date = new Date(end * 1000).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Paris' });
+    return `Transfert impossible pour l’instant : l’abonnement reste actif jusqu’au ${date}. Le transfert sera possible ensuite (ou contactez le support pour une résiliation immédiate).`;
+  }
+  return 'Transfert impossible : un abonnement est en cours et continuerait d’être prélevé sur votre moyen de paiement. Résiliez-le depuis Abonnement → Gérer, puis transférez une fois la période terminée (ou contactez le support).';
+}
 
 function makeSupabase(cookieStore: Awaited<ReturnType<typeof cookies>>) {
   return createServerClient(
@@ -52,13 +69,24 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   // Vérifier que la copropriété appartient bien à l'utilisateur connecté
   const { data: copro } = await supabase
     .from('coproprietes')
-    .select('id, nom, syndic_id')
+    .select('id, nom, syndic_id, stripe_customer_id, stripe_subscription_id')
     .eq('id', coproprieteId)
     .eq('syndic_id', user.id)
     .single();
 
   if (!copro) {
     return NextResponse.json({ error: 'Copropriété introuvable ou accès refusé' }, { status: 403 });
+  }
+
+  // Un abonnement en cours continuerait de débiter l'ancien syndic : transfert refusé.
+  try {
+    const live = await listLiveSubscriptions(copro.stripe_customer_id, copro.stripe_subscription_id);
+    if (live.length > 0) {
+      return NextResponse.json({ error: blockingMessage(live[0]), code: 'active_subscription' }, { status: 409 });
+    }
+  } catch (err) {
+    console.error('[transferer-syndic] Vérification Stripe impossible', err);
+    return NextResponse.json({ error: 'Impossible de vérifier votre abonnement. Réessayez dans quelques instants.' }, { status: 503 });
   }
 
   // Rechercher le nouveau syndic par email via une fonction SQL dédiée
@@ -83,16 +111,41 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     return NextResponse.json({ error: 'Vous êtes déjà le syndic de cette copropriété' }, { status: 400 });
   }
 
-  // Mettre à jour syndic_id
-  const { error: updateError } = await admin
-    .from('coproprietes')
-    .update({ syndic_id: newSyndicUser.id })
-    .eq('id', coproprieteId);
+  // Les documents suivent la copropriété : leurs dossiers passent chez le nouveau syndic
+  let undoFolders: () => Promise<void>;
+  try {
+    undoFolders = await moveDocumentFolders(admin, coproprieteId, user.id, newSyndicUser.id);
+  } catch (err) {
+    console.error('[transferer-syndic] Dossiers:', err);
+    return NextResponse.json({ error: 'Les documents n’ont pas pu être transférés. Rien n’a été modifié, réessayez.' }, { status: 500 });
+  }
 
-  if (updateError) {
-    console.error('[transferer-syndic] DB error:', updateError.message);
+  // Le client Stripe reste celui de l'ancien syndic : il est détaché de la copropriété.
+  const { data: updated, error: updateError } = await admin
+    .from('coproprietes')
+    .update({
+      syndic_id: newSyndicUser.id,
+      stripe_customer_id: null,
+      stripe_subscription_id: null,
+      plan_cancel_at_period_end: false,
+      ...(copro.stripe_subscription_id ? { plan: 'resilie', plan_id: null, plan_period_end: null } : {}),
+    })
+    .eq('id', coproprieteId)
+    .eq('syndic_id', user.id)
+    .select('id');
+
+  if (updateError || !updated?.length) {
+    console.error('[transferer-syndic] DB error:', updateError?.message);
+    await undoFolders();
     return NextResponse.json({ error: 'Une erreur est survenue lors du transfert.' }, { status: 500 });
   }
+
+  if (copro.stripe_subscription_id) {
+    await syncCoproAddonsFromSnapshot(coproprieteId, null)
+      .catch((err) => console.error('[transferer-syndic] Options non réinitialisées', err));
+  }
+  invalidateLayoutCache(user.id);
+  invalidateLayoutCache(newSyndicUser.id);
 
   return NextResponse.json({
     success: true,

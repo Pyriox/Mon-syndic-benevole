@@ -5,7 +5,7 @@
 // ============================================================
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAgSyndic } from '@/lib/ag-server';
-import { DELAI_CONVOCATION_JOURS, joursAvantAg } from '@/lib/ag-votes';
+import { DELAI_CONVOCATION_JOURS, joursFrancsAvantAg } from '@/lib/ag-votes';
 import { getParisDateInputValue } from '@/lib/utils';
 
 export async function PATCH(request: NextRequest, { params }: { params: Promise<{ agId: string }> }) {
@@ -27,10 +27,10 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
   const { error } = await admin.from('assemblees_generales').update({ convocation_recommandee_le: date }).eq('id', agId);
   if (error) return NextResponse.json({ message: 'Enregistrement impossible.' }, { status: 500 });
 
-  const jours = date ? joursAvantAg(getParisDateInputValue(context.ag.date_ag), date) : null;
+  const jours = date ? joursFrancsAvantAg(getParisDateInputValue(context.ag.date_ag), date) : null;
   return NextResponse.json({
     message: jours !== null && jours < DELAI_CONVOCATION_JOURS
-      ? `Date enregistrée. Attention : ${jours} jour(s) seulement avant l'assemblée, le délai légal est de ${DELAI_CONVOCATION_JOURS} jours.`
+      ? `Date enregistrée. Attention : ${Math.max(jours, 0)} jour(s) franc(s) seulement avant l'assemblée, le délai légal est de ${DELAI_CONVOCATION_JOURS} jours francs.`
       : 'Date enregistrée.',
   });
 }

@@ -36,12 +36,22 @@ const colorBySeverity = {
   info: 'text-blue-500 bg-blue-50',
 };
 
-export default function Header({ title, userRole, availableViewRoles, userName, notifications = [], onMenuOpen }: HeaderProps) {
+// Référence stable : un nouveau tableau à chaque rendu relancerait la resynchronisation en boucle.
+const AUCUNE_NOTIFICATION: AppNotification[] = [];
+
+export default function Header({ title, userRole, availableViewRoles, userName, notifications = AUCUNE_NOTIFICATION, onMenuOpen }: HeaderProps) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [switchPending, startSwitchTransition] = useTransition();
   const [switchTargetRole, setSwitchTargetRole] = useState<Role | null>(null);
   const [items, setItems] = useState<AppNotification[]>(notifications);
+  const [notificationsRecues, setNotificationsRecues] = useState(notifications);
+  // Resynchronisation pendant le rendu : pas d'effet ni de rendu intermédiaire périmé.
+  if (notificationsRecues !== notifications) {
+    setNotificationsRecues(notifications);
+    setItems(notifications);
+  }
+  if (switchTargetRole === userRole) setSwitchTargetRole(null);
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(new Set());
   const ref = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLElement | null>(null);
@@ -50,16 +60,6 @@ export default function Header({ title, userRole, availableViewRoles, userName, 
   const canSwitchView = hasDualDashboardView(availableViewRoles);
 
   const isMarkReadEnabled = (notification: AppNotification) => notification.canMarkRead !== false && notification.source !== 'dynamic' && notification.source !== 'support';
-
-  useEffect(() => {
-    setItems(notifications);
-  }, [notifications]);
-
-  useEffect(() => {
-    if (switchTargetRole === userRole) {
-      setSwitchTargetRole(null);
-    }
-  }, [switchTargetRole, userRole]);
 
   useEffect(() => {
     const headerEl = headerRef.current;
@@ -180,11 +180,13 @@ export default function Header({ title, userRole, availableViewRoles, userName, 
       flushTimerRef.current = null;
     }
 
+    // Seulement les notifications affichées : celles d'une autre copropriété restent non lues.
+    const ids = visibleItems.filter((n) => isMarkReadEnabled(n) && n.isRead !== true).map((n) => n.id);
     setItems((prev) => prev.map((n) => (isMarkReadEnabled(n) ? { ...n, isRead: true } : n)));
     await fetch('/api/notifications/mark-read', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ all: true }),
+      body: JSON.stringify({ ids }),
     }).catch(() => {
       // Non bloquant: l'utilisateur garde l'etat local courant.
     });
@@ -239,7 +241,7 @@ export default function Header({ title, userRole, availableViewRoles, userName, 
             <button
               type="button"
               onClick={onMenuOpen}
-              className="md:hidden p-2 rounded-lg text-gray-600 hover:text-gray-800 hover:bg-gray-100 transition-colors"
+              className="lg:hidden p-2 rounded-lg text-gray-600 hover:text-gray-800 hover:bg-gray-100 transition-colors"
               aria-label="Ouvrir le menu"
             >
               <Menu size={18} />
@@ -372,7 +374,7 @@ export default function Header({ title, userRole, availableViewRoles, userName, 
                                       onClick={() => handleNotificationClick(notif)}
                                       className={cn(
                                         'flex items-start gap-3 px-4 py-3.5 hover:bg-gray-50 transition-colors',
-                                        category !== 'urgent' ? 'pr-8' : '',
+                                        category !== 'urgent' ? 'pr-10' : '',
                                         unread ? 'bg-blue-50/40' : ''
                                       )}
                                     >
@@ -401,7 +403,7 @@ export default function Header({ title, userRole, availableViewRoles, userName, 
                                       <button
                                         type="button"
                                         onClick={(e) => dismissNotification(e, notif)}
-                                        className="absolute top-2.5 right-2 p-1 rounded-md text-gray-300 hover:text-gray-600 hover:bg-gray-100 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-all"
+                                        className="absolute top-2 right-1 flex h-8 w-8 items-center justify-center rounded-md text-gray-500 hover:text-gray-700 hover:bg-gray-100 focus:opacity-100 transition-all [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100"
                                         aria-label="Ignorer cette notification"
                                         title="Ignorer"
                                       >

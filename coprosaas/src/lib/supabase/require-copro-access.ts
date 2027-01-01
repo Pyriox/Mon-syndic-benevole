@@ -142,6 +142,8 @@ export const requireCoproAccess = cache(async function requireCoproAccess(allowe
       .select('coproprietes(id, nom, syndic_id, plan, plan_id, trial_used)')
       .eq('copropriete_id', selectedCoproId)
       .eq('user_id', user.id)
+      // Deux fiches (SCI et personne physique) ne doivent pas faire échouer l'accès.
+      .limit(1)
       .maybeSingle(),
     normalizedEmail
       ? admin
@@ -150,6 +152,7 @@ export const requireCoproAccess = cache(async function requireCoproAccess(allowe
           .eq('copropriete_id', selectedCoproId)
           .eq('email', normalizedEmail)
           .is('user_id', null)
+          .limit(1)
           .maybeSingle()
       : Promise.resolve({ data: null }),
   ]);

@@ -12,10 +12,11 @@ import Button from '@/components/ui/Button';
 import Modal from '@/components/ui/Modal';
 import Input from '@/components/ui/Input';
 import Card from '@/components/ui/Card';
+import { DOCUMENT_MAX_BYTES, uploadDocument } from '@/lib/document-upload';
 
 import {
   Upload, Pencil, File, FileText, FileSpreadsheet, Image as ImageIcon,
-  X, CheckCircle2, CloudUpload, MoreVertical, Eye, Download, FolderInput, Trash2, AlertTriangle,
+  X, CheckCircle2, CloudUpload, Eye, Download, FolderInput, Trash2, AlertTriangle,
   Folder, ChevronRight, ExternalLink,
 } from 'lucide-react';
 
@@ -72,6 +73,11 @@ export default function DocumentActions({ coproprietes, defaultDossierId, showLa
 
   // ── Handlers ─────────────────────────────────────────────
   const pickFile = useCallback((f: File) => {
+    if (f.size > DOCUMENT_MAX_BYTES) {
+      setError('Fichier trop volumineux (max 20 Mo).');
+      return;
+    }
+    setError('');
     setFile(f);
     setForm((prev) => ({ ...prev, nom: prev.nom || f.name.replace(/\.[^.]+$/, '') }));
   }, []);
@@ -104,19 +110,16 @@ export default function DocumentActions({ coproprietes, defaultDossierId, showLa
     setLoading(true);
     setError('');
 
-    const fd = new FormData();
-    fd.append('file', file);
-    fd.append('copropriete_id', form.copropriete_id);
-    fd.append('nom', form.nom.trim());
-    fd.append('type', 'autre');
-    if (defaultDossierId) fd.append('dossier_id', defaultDossierId);
-
-    const res = await fetch('/api/upload-document', { method: 'POST', body: fd });
-    const json = await res.json();
-
-    if (!res.ok) { setError(json.error ?? 'Erreur lors de l\'import'); setLoading(false); return; }
+    const result = await uploadDocument(file, {
+      copropriete_id: form.copropriete_id,
+      nom: form.nom.trim(),
+      type: 'autre',
+      dossier_id: defaultDossierId,
+    });
 
     setLoading(false);
+    if (!result.ok) { setError(result.error); return; }
+
     setDone(true);
     // Ferme après un bref flash de succès
     setTimeout(() => { handleClose(); replaceCurrentRoute(router); }, 900);
@@ -159,9 +162,10 @@ export default function DocumentActions({ coproprietes, defaultDossierId, showLa
                 </p>
                 <p className="text-sm text-gray-400 mt-0.5">ou <span className="text-blue-600 underline underline-offset-2">cliquez pour parcourir</span></p>
                 <p className="text-xs text-gray-400 mt-2">PDF, Word, Excel, images — max 20 Mo</p>
+                {error && <p className="text-sm text-red-600 mt-2">{error}</p>}
               </div>
               <input ref={inputRef} type="file" className="hidden" onChange={handleInput}
-                accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.gif" />
+                accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.gif,.webp,.txt,.csv" />
             </div>
           ) : (
             /* ── Carte fichier sélectionné ── */
@@ -386,8 +390,14 @@ export function DocumentMenu({
 
   const handleDelete = async () => {
     setLoading(true);
-    const { error: err } = await supabase.from('documents').delete().eq('id', localDoc.id);
-    if (err) { setError(err.message); setLoading(false); return; }
+    setError('');
+    const res = await fetch(`/api/documents/${localDoc.id}`, { method: 'DELETE' }).catch(() => null);
+    if (!res?.ok) {
+      const json = await res?.json().catch(() => null) as { error?: string } | null | undefined;
+      setError(json?.error ?? 'Suppression impossible. Réessayez.');
+      setLoading(false);
+      return;
+    }
     void logCurrentUserEvent({
       eventType: 'document_deleted',
       label: `Document supprimé : ${localDoc.nom}`,
@@ -403,7 +413,7 @@ export function DocumentMenu({
     close();
   };
 
-  const btnCls = 'p-1.5 rounded-lg text-gray-400 hover:bg-gray-100 transition-colors';
+  const btnCls = 'inline-flex h-9 w-9 items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 transition-colors';
 
   if (hidden) return null;
 
@@ -478,6 +488,7 @@ export function DocumentMenu({
             <p className="text-sm">La suppression est <strong>définitive</strong>. Le fichier sera retiré de la GED.</p>
           </div>
           <p className="text-sm text-gray-700">Supprimer <strong>&ldquo;{localDoc.nom}&rdquo;</strong> ?</p>
+          {error && <p className="text-sm text-red-600">{error}</p>}
           <div className="flex gap-3 pt-1">
             <Button onClick={handleDelete} loading={loading} className="bg-red-600 hover:bg-red-700 text-white border-red-600">Supprimer</Button>
             <Button type="button" variant="secondary" onClick={close}>Annuler</Button>
@@ -506,18 +517,20 @@ export function DocumentCardItem({
   if (hidden) return null;
   return (
     <Card>
-      <div className="flex items-start gap-3">
-        <FileText size={18} className="text-gray-400 mt-0.5 shrink-0" />
-        <div className="min-w-0 flex-1">
-          <p className="font-semibold text-gray-900 break-words">{doc.nom}</p>
-          <p className="text-xs text-gray-500 mt-1">{dateLabel} · {tailleLabel}</p>
+      <div className="flex flex-col gap-2">
+        <div className="flex items-start gap-3">
+          <FileText size={18} className="text-gray-400 mt-0.5 shrink-0" />
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold text-gray-900 break-words">{doc.nom}</p>
+            <p className="text-xs text-gray-500 mt-1">{dateLabel} · {tailleLabel}</p>
+          </div>
         </div>
-        <div className="shrink-0">
+        <div className="self-end">
           {canWrite
             ? <DocumentMenu doc={doc} dossiers={dossiers} onDeleted={() => setHidden(true)} />
             : (
               <a href={`/api/documents/${doc.id}/download`} target="_blank" rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 rounded-lg border border-gray-200 px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:border-blue-200 hover:text-blue-700 hover:bg-blue-50 transition-colors" title="Voir">
+                className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-medium text-gray-700 hover:border-blue-200 hover:text-blue-700 hover:bg-blue-50 transition-colors" title="Voir">
                 <ExternalLink size={13} /> Ouvrir
               </a>
             )
@@ -560,8 +573,8 @@ export function DocumentTableRowItem({
             ? <DocumentMenu doc={doc} dossiers={dossiers} onDeleted={() => setHidden(true)} />
             : (
               <a href={`/api/documents/${doc.id}/download`} target="_blank" rel="noopener noreferrer"
-                className="p-1.5 rounded-lg text-gray-400 hover:text-blue-600 hover:bg-blue-50 transition-colors" title="Voir">
-                <ExternalLink size={14} />
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-gray-400 hover:text-blue-600 hover:bg-blue-50 transition-colors" title="Voir" aria-label="Voir">
+                <ExternalLink size={16} />
               </a>
             )
           }

@@ -13,10 +13,13 @@ import Textarea from '@/components/ui/Textarea';
 import Select from '@/components/ui/Select';
 import { FileText, Plus, Pencil, Trash2, X } from 'lucide-react';
 import { collectAvailableRepartitionGroups, formatEuros, TYPES_RESOLUTION } from '@/lib/utils';
+import { uploadDocument } from '@/lib/document-upload';
+import CategorieSelect from '../CategorieSelect';
 
 type PosteBudget = {
   libelle: string;
   montant: number;
+  categorie?: string | null;
   repartition_type?: 'generale' | 'groupe' | null;
   repartition_cible?: string | null;
 };
@@ -24,6 +27,7 @@ type PosteBudget = {
 type PosteBudgetForm = {
   libelle: string;
   montant: string;
+  categorie: string;
   repartition_type: 'generale' | 'groupe';
   repartition_cible: string;
 };
@@ -31,6 +35,7 @@ type PosteBudgetForm = {
 const EMPTY_BUDGET_POSTE_FORM: PosteBudgetForm = {
   libelle: '',
   montant: '',
+  categorie: 'autre',
   repartition_type: 'generale',
   repartition_cible: '',
 };
@@ -39,6 +44,7 @@ function mapBudgetPostesToForm(postes?: PosteBudget[] | null): PosteBudgetForm[]
   return (postes ?? []).map((poste) => ({
     libelle: poste.libelle,
     montant: String(poste.montant),
+    categorie: poste.categorie ?? 'autre',
     repartition_type: poste.repartition_type === 'groupe' ? 'groupe' : 'generale',
     repartition_cible: poste.repartition_cible ?? '',
   }));
@@ -50,10 +56,15 @@ function buildBudgetPostesPayload(postes: PosteBudgetForm[]): PosteBudget[] {
     .map((poste) => ({
       libelle: poste.libelle.trim(),
       montant: parseFloat(poste.montant) || 0,
+      categorie: poste.categorie,
       repartition_type: poste.repartition_type,
       repartition_cible: poste.repartition_type === 'groupe' ? (poste.repartition_cible || null) : null,
     }));
 }
+
+/** Montants et clés seulement : changer de catégorie ne demande pas l'option Charges spéciales. */
+const repartitionKey = (postes: PosteBudget[]) =>
+  JSON.stringify(postes.map((p) => [p.libelle, p.montant, p.repartition_type, p.repartition_cible]));
 
 interface ResolutionActionsProps {
   agId: string;
@@ -83,6 +94,7 @@ const MAJORITE_OPTIONS = [
   { value: 'article_24', label: 'Majorité simple — Art. 24' },
   { value: 'article_25', label: 'Majorité absolue — Art. 25' },
   { value: 'article_26', label: 'Double majorité — Art. 26' },
+  { value: 'unanimite', label: 'Unanimité de tous les copropriétaires' },
 ];
 
 const HINTS: Record<string, string> = {
@@ -194,20 +206,13 @@ export default function ResolutionActions({ agId, showLabel, nextNumero, special
     // Upload devis si fourni (type travaux)
     let devisUrl: string | null = null;
     if (typeConfig.hasTravaux && devisFile && coproId) {
-      const fd = new FormData();
-      fd.append('file', devisFile);
-      fd.append('copropriete_id', coproId);
-      fd.append('nom', devisFile.name);
-      fd.append('type', 'devis');
-      const uploadRes = await fetch('/api/upload-document', { method: 'POST', body: fd });
-      if (!uploadRes.ok) {
-        const json = await uploadRes.json().catch(() => ({}));
-        setError(json.error ?? 'Erreur lors de l\'upload du devis.');
+      const upload = await uploadDocument(devisFile, { copropriete_id: coproId, nom: devisFile.name, type: 'devis' });
+      if (!upload.ok) {
+        setError(upload.error);
         setLoading(false);
         return;
       }
-      const { storagePath } = await uploadRes.json();
-      devisUrl = storagePath ?? null;
+      devisUrl = upload.storagePath;
     }
 
     const { error: dbError } = await supabase.from('resolutions').insert({
@@ -348,14 +353,18 @@ export default function ResolutionActions({ agId, showLabel, nextNumero, special
                   <p className="text-xs text-gray-400 text-center py-1">Aucun poste ajouté</p>
                 )}
                 {budgetPostes.map((p, i) => (
-                  <div key={i} className="grid grid-cols-[1fr_6rem_9rem_auto] gap-2 items-center">
+                  <div key={i} className="grid grid-cols-2 sm:grid-cols-[minmax(0,1fr)_6rem_8rem_8rem_auto] gap-2 items-center">
                     <input type="text" placeholder="Libellé du poste" value={p.libelle}
                       onChange={(e) => setBudgetPostes((prev) => prev.map((x, idx) => idx === i ? { ...x, libelle: e.target.value } : x))}
-                      className="text-sm rounded-lg border border-gray-300 bg-white px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      className="col-span-2 sm:col-span-1 text-sm rounded-lg border border-gray-300 bg-white px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     />
                     <input type="number" placeholder="0.00" min="0" step="0.01" value={p.montant}
                       onChange={(e) => setBudgetPostes((prev) => prev.map((x, idx) => idx === i ? { ...x, montant: e.target.value } : x))}
                       className="w-full text-sm rounded-lg border border-gray-300 bg-white px-3 py-2 text-right focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                    <CategorieSelect value={p.categorie}
+                      onChange={(categorie) => setBudgetPostes((prev) => prev.map((x, idx) => idx === i ? { ...x, categorie } : x))}
+                      className="w-full text-sm rounded-lg border border-gray-300 bg-white px-2.5 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     />
                     {((specialChargesEnabled && availableRepartitionGroups.length > 0) || (p.repartition_type === 'groupe' && p.repartition_cible)) ? (
                       <select
@@ -516,7 +525,8 @@ export function ResolutionEdit({
     const editPostesValides = typeConfig.hasBudget
       ? buildBudgetPostesPayload(budgetPostes)
       : (resolution.budget_postes ?? []);
-    const specialBudgetChanged = JSON.stringify(editPostesValides) !== JSON.stringify(resolution.budget_postes ?? []);
+    const specialBudgetChanged = repartitionKey(editPostesValides)
+      !== repartitionKey(typeConfig.hasBudget ? buildBudgetPostesPayload(mapBudgetPostesToForm(resolution.budget_postes)) : editPostesValides);
 
     if (!specialChargesEnabled && specialBudgetChanged && editPostesValides.some((poste) => poste.repartition_type === 'groupe' && Boolean(poste.repartition_cible))) {
       setError('Activez l’option Charges spéciales pour modifier une clé spéciale dans cette résolution.');
@@ -531,20 +541,13 @@ export function ResolutionEdit({
     // Upload nouveau devis si fourni
     let nextDevisUrl = devisUrl;
     if (typeConfig.hasTravaux && devisFile && editCoproId) {
-      const fd = new FormData();
-      fd.append('file', devisFile);
-      fd.append('copropriete_id', editCoproId);
-      fd.append('nom', devisFile.name);
-      fd.append('type', 'devis');
-      const uploadRes = await fetch('/api/upload-document', { method: 'POST', body: fd });
-      if (!uploadRes.ok) {
-        const json = await uploadRes.json().catch(() => ({}));
-        setError(json.error ?? 'Erreur lors de l\'upload du devis.');
+      const upload = await uploadDocument(devisFile, { copropriete_id: editCoproId, nom: devisFile.name, type: 'devis' });
+      if (!upload.ok) {
+        setError(upload.error);
         setLoading(false);
         return;
       }
-      const { storagePath } = await uploadRes.json();
-      nextDevisUrl = storagePath ?? null;
+      nextDevisUrl = upload.storagePath;
     } else if (!typeConfig.hasTravaux) {
       nextDevisUrl = null;
     }
@@ -577,8 +580,8 @@ export function ResolutionEdit({
   return (
     <>
       <button onClick={() => setIsOpen(true)}
-        className="p-1.5 rounded-lg hover:bg-blue-50 text-gray-400 hover:text-blue-600 transition-colors" title="Modifier">
-        <Pencil size={14} />
+        className="inline-flex h-9 w-9 items-center justify-center rounded-lg hover:bg-blue-50 text-gray-400 hover:text-blue-600 transition-colors" title="Modifier" aria-label="Modifier">
+        <Pencil size={15} />
       </button>
       <Modal isOpen={isOpen} onClose={() => setIsOpen(false)} title="Modifier la résolution" size="lg">
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -662,14 +665,18 @@ export function ResolutionEdit({
                     : 'Les clés spéciales sont réservées à l’option payante Charges spéciales. Vous pouvez revenir à une répartition générale si besoin.'}
                 </div>
                 {budgetPostes.map((p, i) => (
-                  <div key={i} className="grid grid-cols-[1fr_6rem_9rem_auto] gap-2 items-center">
-                    <input type="text" value={p.libelle}
+                  <div key={i} className="grid grid-cols-2 sm:grid-cols-[minmax(0,1fr)_6rem_8rem_8rem_auto] gap-2 items-center">
+                    <input type="text" aria-label="Libellé du poste" value={p.libelle}
                       onChange={(e) => setBudgetPostes((prev) => prev.map((x, idx) => idx === i ? { ...x, libelle: e.target.value } : x))}
-                      className="text-sm rounded-lg border border-gray-300 bg-white px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      className="col-span-2 sm:col-span-1 text-sm rounded-lg border border-gray-300 bg-white px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     />
-                    <input type="number" min="0" step="0.01" value={p.montant}
+                    <input type="number" aria-label="Montant du poste" min="0" step="0.01" value={p.montant}
                       onChange={(e) => setBudgetPostes((prev) => prev.map((x, idx) => idx === i ? { ...x, montant: e.target.value } : x))}
                       className="w-full text-sm rounded-lg border border-gray-300 bg-white px-3 py-2 text-right focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                    <CategorieSelect value={p.categorie}
+                      onChange={(categorie) => setBudgetPostes((prev) => prev.map((x, idx) => idx === i ? { ...x, categorie } : x))}
+                      className="w-full text-sm rounded-lg border border-gray-300 bg-white px-2.5 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     />
                     {((specialChargesEnabled && availableRepartitionGroups.length > 0) || (p.repartition_type === 'groupe' && p.repartition_cible)) ? (
                       <select
@@ -750,10 +757,11 @@ export function ResolutionDelete({ resolutionId, onDeleted }: { resolutionId: st
       <button
         onClick={() => setIsOpen(true)}
         disabled={loading}
-        className="p-1.5 rounded-lg hover:bg-red-50 text-gray-400 hover:text-red-500 transition-colors disabled:opacity-50"
+        className="inline-flex h-9 w-9 items-center justify-center rounded-lg hover:bg-red-50 text-gray-400 hover:text-red-500 transition-colors disabled:opacity-50"
         title="Supprimer"
+        aria-label="Supprimer"
       >
-        <Trash2 size={14} />
+        <Trash2 size={15} />
       </button>
 
       <Modal isOpen={isOpen} onClose={() => setIsOpen(false)} title="Supprimer la résolution" size="sm">

@@ -83,8 +83,8 @@ export function buildAppelEmail(params: AppelEmailParams): string {
   const espaceUrl = params.espaceUrl ?? `${SITE_URL}/login`;
   const hasRegularisation = Math.abs(regularisationAjustement) > 0.0001;
   const regularisationLabel = regularisationAjustement > 0
-    ? 'Report de solde débiteur régularisé dans cet appel'
-    : 'Report de solde créditeur régularisé dans cet appel';
+    ? 'Solde antérieur dû ajouté à cet appel'
+    : 'Avoir déduit de cet appel';
 
   const intro: Record<AppelEmailType, string> = {
     avis: `Un avis d'appel de fonds est disponible pour la copropriété <strong>${h(coproprieteNom)}</strong>.`,
@@ -122,7 +122,7 @@ export function buildAppelEmail(params: AppelEmailParams): string {
 
 ${infoTable(
   infoRow('Objet', h(titre)) +
-  (hasRegularisation ? infoRow('Régularisation', `${regularisationLabel} (${formatEurosFR(regularisationAjustement)})`) : '') +
+  (hasRegularisation ? infoRow('Report', `${regularisationLabel} (${formatEurosFR(Math.abs(regularisationAjustement))})`) : '') +
   infoRow('Montant dû', montant, `font-size:18px;color:${color}`) +
   infoRow('Date d\'échéance', dateStr)
 )}

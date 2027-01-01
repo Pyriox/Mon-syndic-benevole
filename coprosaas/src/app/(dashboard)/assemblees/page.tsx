@@ -12,6 +12,7 @@ import Badge from '@/components/ui/Badge';
 import EmptyState from '@/components/ui/EmptyState';
 import EarlierYearLink from '@/components/ui/EarlierYearLink';
 import { hasRowsBefore } from '@/lib/earlier-year';
+import { anneeCourante, lireAnnee } from '@/lib/exercice';
 import AGActions from './AGActions';
 import AnneeSelector from '@/components/ui/AnneeSelector';
 import { formatDate, LABELS_STATUT_AG } from '@/lib/utils';
@@ -23,10 +24,10 @@ import PageHelp from '@/components/ui/PageHelp';
 
 export default async function AssembleesPage({ searchParams }: { searchParams: Promise<{ annee?: string }> }) {
   const { annee: anneeParam } = await searchParams;
-  const annee = parseInt(anneeParam ?? String(new Date().getFullYear()));
+  const annee = lireAnnee(anneeParam) ?? anneeCourante();
 
   const supabase = await createClient();
-  const { user, selectedCoproId, role: userRole, copro: copropriete, trialUsed } = await requireCoproAccess();
+  const { selectedCoproId, role: userRole, copro: copropriete, trialUsed } = await requireCoproAccess();
 
   const coproprietes = copropriete ? [{ id: copropriete.id, nom: copropriete.nom }] : [];
 
@@ -124,8 +125,8 @@ export default async function AssembleesPage({ searchParams }: { searchParams: P
               <Card className="hover:shadow-md hover:border-blue-300 transition-all cursor-pointer">
                 <div className="flex items-center justify-between">
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-3 mb-1">
-                      <h3 className="font-semibold text-gray-900 group-hover:text-blue-600 truncate">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-1">
+                      <h3 className="font-semibold text-gray-900 group-hover:text-blue-600 break-words min-w-0">
                         {ag.titre}
                       </h3>
                       <Badge variant={badgeVariant(ag.statut)}>

@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import CoproSelector from './CoproSelector';
+import { useHrefExercice } from './use-href-exercice';
 import SiteLogo from '@/components/ui/SiteLogo';
 import type { UserCopropriete } from '@/types';
 
@@ -37,6 +38,7 @@ interface SidebarProps {
 
 function NavLink({
   href,
+  cible,
   label,
   icon: Icon,
   matchPrefix,
@@ -46,6 +48,8 @@ function NavLink({
   onClose,
 }: {
   href: string;
+  /** Destination réelle quand elle porte des paramètres en plus de href. */
+  cible?: string;
   label: string;
   icon: React.ElementType;
   matchPrefix?: string;
@@ -60,10 +64,11 @@ function NavLink({
   const isActive = matchesPrefix && !isExcluded;
   return (
     <Link
-      href={href}
+      href={cible ?? href}
       onClick={onClose}
+      aria-current={isActive ? 'page' : undefined}
       className={cn(
-        'flex items-center gap-3 px-3 py-2.5 md:py-2 rounded-lg text-sm transition-all duration-150 group relative',
+        'flex items-center gap-3 px-3 py-2.5 lg:py-2 rounded-lg text-sm transition-all duration-150 group relative',
         isActive
           ? 'bg-blue-50 text-blue-700 font-semibold'
           : 'text-gray-500 hover:bg-gray-50 hover:text-gray-900 font-medium'
@@ -90,6 +95,7 @@ function NavLink({
 export default function Sidebar({ coproprietes, selectedCoproId, userRole, isOpen = false, onClose, supportUnreadCount = 0, supportMode = false }: SidebarProps) {
   const pathname = usePathname();
   const router = useRouter();
+  const hrefExercice = useHrefExercice();
 
   const handleLogout = async () => {
     // La déconnexion normale est globale : en session de support, elle déconnecterait le vrai utilisateur partout.
@@ -173,6 +179,7 @@ export default function Sidebar({ coproprietes, selectedCoproId, userRole, isOpe
         { href: '/depenses', label: 'Dépenses', icon: Receipt },
         { href: '/regularisation', label: 'Régularisation', icon: ArrowLeftRight },
         { href: '/documents', label: 'Documents', icon: FileText },
+        { href: '/incidents', label: 'Incidents / Travaux', icon: AlertTriangle },
       ],
     },
     {
@@ -186,15 +193,17 @@ export default function Sidebar({ coproprietes, selectedCoproId, userRole, isOpe
 
   return (
     <aside
+      aria-label="Menu principal"
       className={cn(
         // Base : colonne flex, fond blanc, bordure droite
         'flex flex-col bg-white border-r border-gray-100 h-full',
-        // Mobile : drawer fixe superposé, largeur légèrement plus grande pour le confort tactile
-        'fixed top-0 left-0 bottom-0 z-40 w-72 transition-transform duration-300 ease-in-out',
-        // Desktop : position normale dans le flux flex, largeur standard
-        'md:sticky md:top-0 md:self-start md:h-screen md:w-60 md:z-auto md:translate-x-0',
-        // Ouverture / fermeture mobile
-        isOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full md:translate-x-0',
+        // Mobile et tablette : tiroir fixe superposé, largeur confortable pour le tactile
+        'fixed top-0 left-0 bottom-0 z-40 w-72 duration-300 ease-in-out',
+        // Grand écran : position normale dans le flux flex, largeur standard
+        'lg:sticky lg:top-0 lg:self-start lg:h-screen lg:w-60 lg:z-auto lg:translate-x-0 lg:visible',
+        // Fermé, le tiroir est invisible pour sortir ses liens de la navigation au clavier.
+        // La visibilité n'est animée qu'à la fermeture : à l'ouverture le focus doit pouvoir entrer tout de suite.
+        isOpen ? 'visible translate-x-0 shadow-2xl transition-transform' : 'invisible -translate-x-full transition-[transform,visibility]',
       )}
     >
       {/* Logo + bouton fermer (mobile) */}
@@ -205,10 +214,11 @@ export default function Sidebar({ coproprietes, selectedCoproId, userRole, isOpe
             <p className="text-[13px] font-bold text-gray-900 leading-tight truncate">Mon Syndic</p>
             <p className="text-xs font-semibold text-blue-600 leading-tight">Bénévole</p>
           </div>
-          {/* Bouton fermer visible uniquement sur mobile */}
+          {/* Bouton fermer visible uniquement hors grand écran */}
           <button
             onClick={onClose}
-            className="md:hidden p-1.5 rounded-lg text-gray-600 hover:text-gray-800 hover:bg-gray-100 transition-colors shrink-0"
+            data-fermer-menu
+            className="lg:hidden p-2 rounded-lg text-gray-600 hover:text-gray-800 hover:bg-gray-100 transition-colors shrink-0"
             aria-label="Fermer le menu"
           >
             <X size={18} />
@@ -230,7 +240,7 @@ export default function Sidebar({ coproprietes, selectedCoproId, userRole, isOpe
             )}
             <div className="space-y-0.5">
               {section.items.map((item) => (
-                <NavLink key={item.href} {...item} pathname={pathname} onClose={onClose} badge={item.href === '/aide' ? supportUnreadCount : undefined} />
+                <NavLink key={item.href} {...item} cible={hrefExercice(item.href)} pathname={pathname} onClose={onClose} badge={item.href === '/aide' ? supportUnreadCount : undefined} />
               ))}
             </div>
           </div>
@@ -245,7 +255,7 @@ export default function Sidebar({ coproprietes, selectedCoproId, userRole, isOpe
         <NavLink href="/profil" label="Mon profil" icon={UserCircle} pathname={pathname} onClose={onClose} />
         <button
           onClick={() => { onClose?.(); handleLogout(); }}
-          className="flex items-center gap-3 px-3 py-2.5 md:py-2 rounded-lg text-sm font-medium w-full
+          className="flex items-center gap-3 px-3 py-2.5 lg:py-2 rounded-lg text-sm font-medium w-full
                      text-gray-600 hover:bg-red-50 hover:text-red-600 transition-all duration-150 group"
         >
           <LogOut size={17} className="shrink-0 text-gray-500 group-hover:text-red-500 transition-colors" />

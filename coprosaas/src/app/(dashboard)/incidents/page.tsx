@@ -31,6 +31,8 @@ export default async function IncidentsPage() {
     .order('date_declaration', { ascending: false });
 
   const list = (incidents ?? []) as Incident[];
+  // Le journal de suivi est interne au syndic : il ne part pas vers le navigateur des copropriétaires.
+  if (!isSyndic) list.forEach((item) => { item.notes_internes = null; });
   const incidentList = list.filter((item) => (item.nature ?? 'incident') !== 'travaux');
   const travauxList = list.filter((item) => item.nature === 'travaux');
 
@@ -56,7 +58,7 @@ export default async function IncidentsPage() {
           </p>
         </div>
         <div>
-          {list.length > 0 && (canWrite ? <IncidentActions coproprietes={coproprietes} /> : <UpgradeBanner compact />)}
+          {isSyndic && list.length > 0 && (canWrite ? <IncidentActions coproprietes={coproprietes} /> : <UpgradeBanner compact />)}
         </div>
       </div>
 
@@ -116,7 +118,7 @@ export default async function IncidentsPage() {
           icon={<AlertTriangle size={48} strokeWidth={1.5} />}
           title="Aucun incident ni travaux"
           description="Suivez ici à la fois les urgences imprévues et les travaux planifiés de la copropriété."
-          action={canWrite ? <IncidentActions coproprietes={coproprietes} showLabel /> : <UpgradeBanner />}
+          action={isSyndic && (canWrite ? <IncidentActions coproprietes={coproprietes} showLabel /> : <UpgradeBanner />)}
         />
       )}
     </div>

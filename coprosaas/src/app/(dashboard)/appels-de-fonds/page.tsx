@@ -18,6 +18,10 @@ import { hasChargesSpecialesAddon, isSubscribed } from '@/lib/subscription';
 import UpgradeBanner from '@/components/ui/UpgradeBanner';
 import ReadOnlyBanner from '@/components/ui/ReadOnlyBanner';
 import PageHelp from '@/components/ui/PageHelp';
+import { anneeCourante, aujourdhuiParis, exerciceAppel, lireAnnee } from '@/lib/exercice';
+import { buildAppelPostes, estEnRetard } from '@/lib/appel-repartition';
+import { budgetVotePourExercice, type BudgetResolution, type BudgetVote } from '@/lib/ag-import';
+import { formatDate, formatEuros } from '@/lib/utils';
 
 interface Poste { libelle: string; categorie: string; montant: number }
 
@@ -39,7 +43,7 @@ function parseSerie(titre: string): { base: string; n: number; total: number } |
 
 export default async function AppelsDeFondsPage({ searchParams }: { searchParams: Promise<{ annee?: string; new?: string }> }) {
   const { annee: anneeParam, new: newParam } = await searchParams;
-  const annee = /^\d{4}$/.test(anneeParam ?? '') ? Number(anneeParam) : new Date().getFullYear();
+  const annee = lireAnnee(anneeParam) ?? anneeCourante();
 
   const supabase = await createClient();
   const { user, selectedCoproId, role: userRole, copro: copropriete, trialUsed } = await requireCoproAccess();
@@ -49,13 +53,14 @@ export default async function AppelsDeFondsPage({ searchParams }: { searchParams
   const coproprietes = copropriete ? [{ id: copropriete.id, nom: copropriete.nom }] : [];
   const db = supabase; // Les RLS policies autorisent la lecture pour les deux rôles
 
-  const [{ data: appels }, { data: coproAddons }, { data: mesFiches }] = await Promise.all([
+  const [{ data: appelsProches, error: appelsError }, { data: coproAddons }, { data: mesFiches }] = await Promise.all([
     db
       .from('appels_de_fonds')
       .select('*, coproprietes(nom), lignes_appels_de_fonds(id, montant_du, regularisation_ajustement, paye, date_paiement, coproprietaires(id, nom, prenom, email))')
       .eq('copropriete_id', selectedCoproId ?? 'none')
-      .gte('date_echeance', `${annee}-01-01`)
-      .lt('date_echeance', `${annee + 1}-01-01`)
+      // Un exercice peut différer d'un an de l'échéance : filtrage précis ci-dessous.
+      .gte('date_echeance', `${annee - 1}-01-01`)
+      .lt('date_echeance', `${annee + 2}-01-01`)
       .order('date_echeance', { ascending: true }),
     db
       .from('copro_addons')
@@ -69,6 +74,7 @@ export default async function AppelsDeFondsPage({ searchParams }: { searchParams
           .eq('copropriete_id', selectedCoproId ?? 'none')
           .eq('user_id', user.id),
   ]);
+  const appels = (appelsProches ?? []).filter((appel) => exerciceAppel(appel) === annee);
   // Un copropriétaire ne reçoit que ses propres lignes.
   const mesIds = new Set((mesFiches ?? []).map((fiche) => fiche.id));
 
@@ -76,7 +82,7 @@ export default async function AppelsDeFondsPage({ searchParams }: { searchParams
   type EmailStatut = 'ouvert' | 'envoyé' | 'erreur';
   const EMAIL_PRIORITY: Record<EmailStatut, number> = { ouvert: 3, envoyé: 2, erreur: 1 };
   const emailStatusByAppelId = new Map<string, Record<string, EmailStatut>>();
-  const appelIds = (appels ?? []).map((a) => a.id);
+  const appelIds = appels.map((a) => a.id);
   if (appelIds.length > 0) {
     const { data: emailDeliveries } = await db
       .from('email_deliveries')
@@ -98,17 +104,16 @@ export default async function AppelsDeFondsPage({ searchParams }: { searchParams
     }
   }
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const today = aujourdhuiParis();
   const canWrite = isSubscribed(copropriete?.plan);
   const specialChargesEnabled = hasChargesSpecialesAddon(coproAddons ?? []);
 
   // Les brouillons sont des données internes au syndic : les masquer aux copropriétaires
-  const filteredAppels = isSyndic ? (appels ?? []) : (appels ?? []).filter((a) => a.statut !== 'brouillon');
+  const filteredAppels = isSyndic ? appels : appels.filter((a) => a.statut !== 'brouillon');
 
   // ── Calculer les stats par appel ──────────────────────────────────────────
   type AppelWithStats = {
-    appel: NonNullable<typeof appels>[number];
+    appel: (typeof appels)[number];
     lignes: ReturnType<typeof normaliseLignes>;
     postes: Poste[] | null;
     nbPayes: number;
@@ -130,16 +135,13 @@ export default async function AppelsDeFondsPage({ searchParams }: { searchParams
       .filter((ligne) => isSyndic || mesIds.has((ligne as { coproprietaires?: { id?: string } | null }).coproprietaires?.id ?? ''));
     const stats = lignes as unknown as { paye: boolean; montant_du: number }[];
     const nbPayes = stats.filter((l) => l.paye).length;
-    const echeance = new Date(appel.date_echeance);
-    echeance.setHours(0, 0, 0, 0);
-    const echeancePlusGrace = new Date(echeance);
-    echeancePlusGrace.setDate(echeancePlusGrace.getDate() + 15);
-    const nbImpayes = appel.statut !== 'annulee' && today > echeancePlusGrace ? stats.length - nbPayes : 0;
+    const nbImpayes = appel.statut !== 'annulee' && estEnRetard(appel.date_echeance, today) ? stats.length - nbPayes : 0;
     const total = stats.reduce((sum, l) => sum + l.montant_du, 0);
     const paye = stats.reduce((sum, l) => sum + (l.paye ? l.montant_du : 0), 0);
     const pctPaye = total > 0 ? Math.round((paye / total) * 100) : stats.length > 0 && nbPayes === stats.length ? 100 : 0;
     // Les lignes sont transmises séparément : ne pas les embarquer deux fois côté navigateur.
-    return { appel: { ...appel, lignes_appels_de_fonds: [] }, lignes: lignes as ReturnType<typeof normaliseLignes>, postes: parsePostes(appel.description), nbPayes, nbImpayes, pctPaye };
+    const postes = parsePostes(appel.description) ? buildAppelPostes(appel) as Poste[] : null;
+    return { appel: { ...appel, lignes_appels_de_fonds: [] }, lignes: lignes as ReturnType<typeof normaliseLignes>, postes, nbPayes, nbImpayes, pctPaye };
   });
 
   // ── Grouper les séries ────────────────────────────────────────────────────
@@ -193,6 +195,35 @@ export default async function AppelsDeFondsPage({ searchParams }: { searchParams
   const hasEarlier = totalCount === 0
     && await hasRowsBefore(db, 'appels_de_fonds', 'date_echeance', selectedCoproId ?? 'none', annee);
 
+  // Liste vide mais budget voté en AG : proposer d'en créer les appels.
+  let budgetVote: BudgetVote | null = null;
+  let budgetDejaAppele = false;
+  if (isSyndic && totalCount === 0 && !appelsError) {
+    const { data: ags } = await db
+      .from('assemblees_generales')
+      .select('id, date_ag')
+      .eq('copropriete_id', selectedCoproId ?? 'none')
+      .eq('statut', 'terminee');
+    if (ags?.length) {
+      const { data: resolutions } = await db
+        .from('resolutions')
+        .select('id, ag_id, titre, type_resolution, budget_postes, fonds_travaux_montant, montant_travaux')
+        .in('ag_id', ags.map((ag) => ag.id))
+        .in('type_resolution', ['budget_previsionnel', 'revision_budget', 'fonds_travaux', 'revision_fonds_travaux'])
+        .eq('statut', 'approuvee');
+      budgetVote = budgetVotePourExercice(ags, (resolutions ?? []) as (BudgetResolution & { ag_id: string })[], annee);
+    }
+    if (budgetVote) {
+      const { count } = await db
+        .from('appels_de_fonds')
+        .select('id', { count: 'exact', head: true })
+        .in('ag_resolution_id', budgetVote.resolutionIds)
+        .neq('statut', 'annulee');
+      budgetDejaAppele = (count ?? 0) > 0;
+    }
+  }
+  const budgetAAppeler = budgetDejaAppele ? null : budgetVote;
+
   return (
     <div className="max-w-5xl mx-auto space-y-6">
       {/* ── Bandeau lecture seule ── */}
@@ -211,9 +242,15 @@ export default async function AppelsDeFondsPage({ searchParams }: { searchParams
 
       <PageHelp tone={isSyndic ? 'blue' : 'slate'} helpHref={isSyndic ? '/aide#premier-appel-fonds' : undefined}>
         {isSyndic
-          ? 'Les appels de fonds correspondent aux provisions demandées aux copropriétaires pour financer le budget voté en AG et les dépenses à venir. Pour un appel standard, terminez d’abord votre AG ; sinon, créez un appel exceptionnel.'
+          ? 'Les appels de fonds correspondent aux provisions demandées aux copropriétaires pour financer le budget voté en AG et les dépenses à venir. Pour un appel standard, importez le budget voté en AG ; sinon, créez un appel exceptionnel.'
           : 'Consultez ici vos avis de paiement, leurs échéances et l’état de vos règlements pour l’exercice en cours.'}
       </PageHelp>
+
+      {appelsError && (
+        <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          Les appels de fonds n&apos;ont pas pu être chargés. Rechargez la page.
+        </p>
+      )}
 
       {totalCount > 0 ? (
         <div className="space-y-3">
@@ -264,14 +301,36 @@ export default async function AppelsDeFondsPage({ searchParams }: { searchParams
             />
           ))}
         </div>
-      ) : (
+      ) : !appelsError && (
         <>
-          <EmptyState
-            icon={<Wallet size={48} strokeWidth={1.5} />}
-            title={hasEarlier ? `Aucun appel de fonds en ${annee}` : 'Aucun appel de fonds'}
-            description={isSyndic ? "Pour un appel standard, terminez d’abord votre AG puis importez le budget voté. Sinon, créez un appel exceptionnel." : undefined}
-            action={isSyndic && (canWrite ? <AppelFondsActions coproprietes={coproprietes ?? []} showLabel specialChargesEnabled={specialChargesEnabled} /> : <UpgradeBanner />)}
-          />
+          {budgetAAppeler ? (
+            <EmptyState
+              icon={<Wallet size={48} strokeWidth={1.5} />}
+              title={`Budget ${annee} voté : appels à créer`}
+              description={`Assemblée du ${formatDate(budgetAAppeler.dateAg)} : budget ${formatEuros(budgetAAppeler.budget)}${budgetAAppeler.fondsTravaux > 0 ? ` et fonds de travaux ${formatEuros(budgetAAppeler.fondsTravaux)}` : ''}. Aucun appel de fonds n’est encore créé.`}
+              action={canWrite ? (
+                <AppelFondsActions
+                  coproprietes={coproprietes ?? []}
+                  showLabel
+                  label="Créer les appels depuis le budget voté"
+                  budgetResolutionIds={budgetAAppeler.resolutionIds}
+                  specialChargesEnabled={specialChargesEnabled}
+                  autoOpen={newParam === '1'}
+                />
+              ) : <UpgradeBanner />}
+            />
+          ) : (
+            <EmptyState
+              icon={<Wallet size={48} strokeWidth={1.5} />}
+              title={hasEarlier ? `Aucun appel de fonds en ${annee}` : 'Aucun appel de fonds'}
+              description={isSyndic
+                ? budgetDejaAppele
+                  ? `Les appels du budget ${annee} sont rattachés à une autre année (date d’échéance).`
+                  : 'Pour un appel standard, importez le budget voté en AG. Sinon, créez un appel exceptionnel.'
+                : undefined}
+              action={isSyndic && (canWrite ? <AppelFondsActions coproprietes={coproprietes ?? []} showLabel specialChargesEnabled={specialChargesEnabled} autoOpen={newParam === '1'} /> : <UpgradeBanner />)}
+            />
+          )}
           {hasEarlier && <EarlierYearLink annee={annee - 1} />}
         </>
       )}

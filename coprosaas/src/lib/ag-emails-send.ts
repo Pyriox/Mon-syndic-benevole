@@ -8,6 +8,7 @@ import type { createAdminClient } from '@/lib/supabase/admin';
 import { wrapEmail, infoTable, infoRow, alertBanner, ctaButton, h, COLOR, SITE_URL } from '@/lib/emails/base';
 import { trackEmailDelivery } from '@/lib/email-delivery';
 import { getSuppressedEmails, normalizeSuppressionEmail } from '@/lib/email-suppression';
+import { abandonEmailRetries } from '@/lib/email-retry';
 import { buildConvocationPdfDisplayName, buildConvocationPdfFileName, buildPvPdfDisplayName, buildPvPdfFileName } from '@/lib/pdf-filenames';
 import { buildAgConvocationPdf, buildAgPvPdf } from '@/lib/ag-pdf';
 import { formatDate, formatTime, getParisYear } from '@/lib/utils';
@@ -173,6 +174,7 @@ export async function sendAgEmails(
   };
   const document = kind === 'annulation' ? null : buildAgDocument(context, kind);
   const { templateKey, legalEventType } = EMAIL_TRACKING[kind];
+  const delivered: string[] = [];
 
   for (let i = 0; i < targets.length; i += CHUNK_SIZE) {
     await Promise.all(targets.slice(i, i + CHUNK_SIZE).map(async ({ membre, email }) => {
@@ -189,6 +191,7 @@ export async function sendAgEmails(
         result.errors.push(`${email}: ${response.error.message}`);
       } else {
         result.sent += 1;
+        delivered.push(email);
       }
       await trackEmailDelivery({
         providerMessageId: response.data?.id,
@@ -206,6 +209,8 @@ export async function sendAgEmails(
       });
     }));
   }
+
+  await abandonEmailRetries(admin, { agId: context.ag.id, templateKey, emails: delivered });
 
   return result;
 }

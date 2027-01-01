@@ -19,7 +19,7 @@ import {
   getParisTimeInputValue,
   toParisISOString,
 } from '@/lib/utils';
-import { joursAvantAg } from '@/lib/ag-votes';
+import { joursFrancsAvantAg } from '@/lib/ag-votes';
 import { CheckCircle, Trash2, XCircle, Send, CalendarCheck, Pencil, Video, AlertTriangle, Mail } from 'lucide-react';
 import LancerAGModal from './LancerAGModal';
 
@@ -79,7 +79,7 @@ export function AGEditInfos({ agId, dateAg, lieu, coproprieteId }: { agId: strin
     <>
       <button
         onClick={() => setIsOpen(true)}
-        className="flex items-center gap-1.5 text-xs text-gray-400 hover:text-blue-600 transition-colors"
+        className="flex min-h-9 items-center gap-1.5 text-xs text-gray-400 hover:text-blue-600 transition-colors"
         title="Modifier la date et le lieu"
       >
         <Pencil size={13} /> Modifier date / lieu
@@ -180,7 +180,7 @@ export function AGDelete({ agId }: { agId: string }) {
     <>
       <button
         onClick={() => setIsOpen(true)}
-        className="flex items-center gap-1.5 text-xs text-gray-400 hover:text-red-600 transition-colors"
+        className="flex min-h-9 items-center gap-1.5 text-xs text-gray-400 hover:text-red-600 transition-colors"
         title="Supprimer cette AG"
       >
         <Trash2 size={13} />
@@ -236,7 +236,7 @@ export function AGAnnuler({ agId }: { agId: string }) {
     <>
       <button
         onClick={() => setIsOpen(true)}
-        className="flex items-center gap-1.5 text-xs text-gray-400 hover:text-red-600 transition-colors"
+        className="flex min-h-9 items-center gap-1.5 text-xs text-gray-400 hover:text-red-600 transition-colors"
         title="Annuler cette AG"
       >
         <XCircle size={13} />
@@ -308,7 +308,7 @@ export function AGRecommande({ agId, date, dateAg }: { agId: string; date: strin
       {message && <p className="text-xs text-amber-700 max-w-xs">{message}</p>}
       {date && !message && (
         <p className="text-xs text-gray-400">
-          {joursAvantAg(getParisDateInputValue(dateAg), date)} jour(s) avant l&apos;assemblée
+          {Math.max(joursFrancsAvantAg(getParisDateInputValue(dateAg), date), 0)} jour(s) franc(s) avant l&apos;assemblée
         </p>
       )}
     </div>
@@ -526,6 +526,9 @@ export function AGEnvoyerConvocation({
           </p>
           <p className="text-sm text-amber-800">
             L&apos;e-mail simple ne suffit pas juridiquement : notifiez aussi la convocation par lettre recommandée.
+          </p>
+          <p className="text-sm text-amber-800">
+            Les pièces justificatives (comptes, budget, devis, contrat de syndic) ne sont <strong>pas jointes</strong> : ajoutez-les à votre envoi recommandé.
           </p>
           {delaiCourt && (
             <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{delaiCourt}</div>

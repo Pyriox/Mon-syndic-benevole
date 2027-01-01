@@ -110,7 +110,21 @@ export default async function DashboardLayout({ children }: DashboardLayoutProps
     selectedCoproId = null;
   }
   if (!selectedCoproId && userCoproprietes.length > 0) {
-    selectedCoproId = userCoproprietes[0].id;
+    // Même repli que requireCoproAccess : respecter la vue préférée.
+    const preferee = preferredViewMode
+      ? userCoproprietes.find((c) => resolveDashboardRole({
+          preferredMode: preferredViewMode,
+          hasSyndicAccess: syndicIds.has(c.id),
+          hasCoproAccess: coproIds.has(c.id),
+          defaultRole: 'syndic',
+        }) === resolveDashboardRole({
+          preferredMode: preferredViewMode,
+          hasSyndicAccess: syndicIds.size > 0,
+          hasCoproAccess: coproIds.size > 0,
+          defaultRole: 'syndic',
+        }))
+      : undefined;
+    selectedCoproId = (preferee ?? userCoproprietes[0]).id;
   }
 
   const selectedCopro = userCoproprietes.find((c) => c.id === selectedCoproId) ?? null;

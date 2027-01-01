@@ -8,12 +8,10 @@ export default function AccountActivatedBanner() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
-  const [visible, setVisible] = useState(false);
+  const [visible, setVisible] = useState(() => searchParams.get('compte') === 'active');
 
   useEffect(() => {
     if (searchParams.get('compte') === 'active') {
-      setVisible(true);
-
       // Retirer le paramètre de l'URL sans recharger la page
       const params = new URLSearchParams(searchParams.toString());
       params.delete('compte');

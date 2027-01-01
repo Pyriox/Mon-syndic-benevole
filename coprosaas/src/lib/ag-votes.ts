@@ -4,17 +4,18 @@
 // ============================================================
 
 export type VoteValue = 'pour' | 'contre' | 'abstention';
-export type Majorite = 'article_24' | 'article_25' | 'article_26';
+export type Majorite = 'article_24' | 'article_25' | 'article_26' | 'unanimite';
 export type PresenceStatut = 'present' | 'represente' | 'correspondance' | 'absent';
 
 export const MAJORITE_LABELS: Record<Majorite, string> = {
   article_24: 'Art. 24 - majorité des voix exprimées',
   article_25: 'Art. 25 - majorité des voix de tous les copropriétaires',
   article_26: 'Art. 26 - majorité des membres représentant les deux tiers des voix',
+  unanimite: 'Unanimité des voix de tous les copropriétaires',
 };
 
 export function toMajorite(value: string | null | undefined): Majorite {
-  return value === 'article_25' || value === 'article_26' ? value : 'article_24';
+  return value === 'article_25' || value === 'article_26' || value === 'unanimite' ? value : 'article_24';
 }
 
 export interface PresenceLike {
@@ -67,7 +68,9 @@ export interface Decompte {
 export function decompter(votes: Record<string, VoteValue>, context: VotingContext): Decompte {
   const result: Decompte = { pour: 0, contre: 0, abstention: 0, nbPour: 0, nbContre: 0, nbAbstention: 0 };
   for (const [id, vote] of Object.entries(votes)) {
-    result[vote] += context.voix[id] ?? 0;
+    // Un participant sans lot n'est pas membre du syndicat : ni voix, ni tête.
+    if (!(id in context.voix)) continue;
+    result[vote] += context.voix[id];
     if (vote === 'pour') result.nbPour += 1;
     else if (vote === 'contre') result.nbContre += 1;
     else result.nbAbstention += 1;
@@ -78,6 +81,12 @@ export function decompter(votes: Record<string, VoteValue>, context: VotingConte
 /** Résultat d'un tour, et majorité du second vote immédiat quand la loi l'impose. */
 export function evaluerTour(majorite: Majorite, d: Decompte, context: VotingContext): { adopte: boolean; secondVote: Majorite | null } {
   if (majorite === 'article_24') return { adopte: d.pour > d.contre, secondVote: null };
+
+  if (majorite === 'unanimite') {
+    // Tous les copropriétaires, absents compris ; un lot sans copropriétaire connu l'empêche.
+    const adopte = context.nbMembres > 0 && d.nbPour === context.nbMembres && d.pour >= context.totalVoix - 1e-6;
+    return { adopte, secondVote: null };
+  }
 
   const tiers = context.totalVoix > 0 && d.pour * 3 >= context.totalVoix;
   if (majorite === 'article_25') {
@@ -126,6 +135,46 @@ export interface ResultatVote {
     decompte: Decompte;
     votants: { id: string; nom: string; vote: VoteValue; voix: number }[];
   }[];
+  /** Projet soumis au vote par correspondance, conservé quand il a été amendé. */
+  projet?: ProjetResolution;
+  /** Votants « pour » par correspondance devenus défaillants du fait de l'amendement. */
+  assimiles?: { id: string; nom: string; voix: number }[];
+}
+
+export interface ProjetResolution {
+  budget_postes: { libelle: string; montant: number; repartition_type?: string | null; repartition_cible?: string | null }[] | null;
+  fonds_travaux_montant: number | null;
+}
+
+function signature(projet: ProjetResolution): string {
+  const postes = (projet.budget_postes ?? [])
+    .map((p) => [
+      p.libelle.trim(),
+      Math.round(Number(p.montant) * 100),
+      p.repartition_type === 'groupe' ? p.repartition_cible ?? '' : '',
+    ].join('\u0000'))
+    .sort();
+  const fonds = projet.fonds_travaux_montant;
+  return JSON.stringify([postes, fonds == null ? null : Math.round(Number(fonds) * 100)]);
+}
+
+/** La catégorie comptable d'un poste ne change pas la résolution soumise au vote. */
+export const estAmendee = (projet: ProjetResolution, vote: ProjetResolution) => signature(projet) !== signature(vote);
+
+/**
+ * Article 17-1 A : si la résolution est amendée en séance, le votant par
+ * correspondance favorable est assimilé à un défaillant.
+ */
+export function assimilerDefaillants(
+  votes: Record<string, VoteValue>,
+  presences: PresenceLike[],
+): { votes: Record<string, VoteValue>; assimiles: string[] } {
+  const correspondance = new Set(presences.filter((p) => p.statut === 'correspondance').map((p) => p.coproprietaire_id));
+  const assimiles = Object.keys(votes).filter((id) => correspondance.has(id) && votes[id] === 'pour');
+  return {
+    votes: Object.fromEntries(Object.entries(votes).filter(([id]) => !assimiles.includes(id))),
+    assimiles,
+  };
 }
 
 export function figerResultat(
@@ -186,9 +235,14 @@ export function verifierPouvoirs(
   return null;
 }
 
-/** Jours francs entre aujourd'hui et l'assemblée (dates au format AAAA-MM-JJ). */
+/** Écart en jours entre deux dates (au format AAAA-MM-JJ). */
 export function joursAvantAg(dateAg: string, today: string): number {
   return Math.round((Date.parse(dateAg.slice(0, 10)) - Date.parse(today)) / 86_400_000);
+}
+
+/** Jours francs : ni le jour de la notification ni celui de l'assemblée ne comptent. */
+export function joursFrancsAvantAg(dateAg: string, notification: string): number {
+  return joursAvantAg(dateAg, notification) - 1;
 }
 
 export const DELAI_CONVOCATION_JOURS = 21;

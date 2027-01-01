@@ -8,6 +8,9 @@ import {
 import { syncCoproAddonsFromSnapshot } from '@/lib/stripe-addon-management';
 import { getCronAuthState } from '@/lib/cron-auth';
 
+export const maxDuration = 300;
+const PAGE_SIZE = 500;
+
 /**
  * Cron hebdomadaire — synchronise les abonnements Stripe avec la base de données.
  * Détecte les dérives (webhooks ratés) en comparant stripe_subscription_id / plan / plan_period_end.
@@ -22,22 +25,38 @@ export async function GET(req: NextRequest) {
   const admin = createAdminClient();
   const stripeClient = getStripe();
 
-  // Récupère toutes les copropriétés ayant un abonnement Stripe actif en DB
-  const { data: copros, error } = await admin
-    .from('coproprietes')
-    .select('id, plan, plan_id, plan_period_end, plan_cancel_at_period_end, stripe_subscription_id, stripe_customer_id')
-    .not('stripe_subscription_id', 'is', null);
+  // Toutes les copropriétés ayant un abonnement Stripe en DB, par pages
+  // (Supabase plafonne chaque réponse à 1 000 lignes)
+  const copros: Array<{
+    id: string;
+    plan: string | null;
+    plan_id: string | null;
+    plan_period_end: string | null;
+    plan_cancel_at_period_end: boolean | null;
+    stripe_subscription_id: string | null;
+    stripe_customer_id: string | null;
+  }> = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const { data, error } = await admin
+      .from('coproprietes')
+      .select('id, plan, plan_id, plan_period_end, plan_cancel_at_period_end, stripe_subscription_id, stripe_customer_id')
+      .not('stripe_subscription_id', 'is', null)
+      .order('id')
+      .range(from, from + PAGE_SIZE - 1);
 
-  if (error) {
-    console.error('[stripe-sync] Erreur lecture coproprietes:', error.message);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    if (error) {
+      console.error('[stripe-sync] Erreur lecture coproprietes:', error.message);
+      return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+    copros.push(...(data ?? []));
+    if ((data?.length ?? 0) < PAGE_SIZE) break;
   }
 
   let synced = 0;
   let skipped = 0;
   let errors = 0;
 
-  for (const copro of copros ?? []) {
+  for (const copro of copros) {
     const subId = copro.stripe_subscription_id as string;
 
     try {
@@ -103,7 +122,7 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     ok: true,
-    total: (copros ?? []).length,
+    total: copros.length,
     synced,
     skipped,
     errors,

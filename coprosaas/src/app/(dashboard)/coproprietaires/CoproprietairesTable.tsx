@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import {
   DndContext,
   closestCenter,
@@ -21,9 +21,12 @@ import Badge from '@/components/ui/Badge';
 import Card from '@/components/ui/Card';
 import { CoproprietaireEdit, CoproprietaireDelete, CoproprietaireInvite, type CoproprietaireListItem } from './CoproprietaireActions';
 import CoproprietaireBalanceHistory, { type BalanceEventRow } from './CoproprietaireBalanceHistory';
-import { formatEuros } from '@/lib/utils';
+import { libelleSolde } from '@/lib/balance';
 import { GripVertical, Mail, Phone, UserCheck } from 'lucide-react';
 import TermTooltip from '@/components/ui/TermTooltip';
+import { toast } from 'sonner';
+
+const NO_LOTS: LotForSelect[] = [];
 
 function formatPhone(phone: string | null | undefined): string {
   if (!phone) return '';
@@ -119,7 +122,7 @@ function IdentityBlock({
       <Avatar name={displayName || '?'} highlighted={isCurrentUser} />
       <div className="min-w-0">
         <div className="flex items-center gap-2 flex-wrap">
-          <p className="font-medium text-gray-900 leading-tight truncate">
+          <p className="font-medium text-gray-900 leading-tight break-words">
             {displayName || <span className="text-gray-400 italic">Sans nom</span>}
           </p>
           {cp.user_id ? (
@@ -129,17 +132,19 @@ function IdentityBlock({
             >
               <UserCheck size={11} />Inscrit
             </span>
-          ) : invitedEmails?.has((cp.email ?? '').toLowerCase()) ? (
-            <span
-              title="Invitation envoyée"
-              className="inline-flex items-center gap-1 bg-amber-50 text-amber-700 border border-amber-200 text-xs px-1.5 py-0.5 rounded-full font-medium shrink-0"
-            >
-              <Mail size={11} />Invité
-            </span>
           ) : (
-            inviteButton ?? null
+            <>
+              {invitedEmails?.has((cp.email ?? '').toLowerCase()) && (
+                <span
+                  title="Invitation envoyée"
+                  className="inline-flex items-center gap-1 bg-amber-50 text-amber-700 border border-amber-200 text-xs px-1.5 py-0.5 rounded-full font-medium shrink-0"
+                >
+                  <Mail size={11} />Invité
+                </span>
+              )}
+              {inviteButton ?? null}
+            </>
           )}
-
         </div>
         {cp.raison_sociale && (
           <p className="text-xs text-gray-400 mt-0.5">
@@ -204,16 +209,16 @@ function ContactBlock({ email, telephone }: { email?: string | null; telephone?:
       {email && (
         <a
           href={`mailto:${email}`}
-          className="flex items-center gap-1.5 text-sm text-gray-600 hover:text-blue-600 transition-colors"
+          className="flex min-h-8 items-center gap-1.5 text-sm text-gray-600 hover:text-blue-600 transition-colors"
         >
           <Mail size={13} className="shrink-0" />
-          <span className="truncate max-w-[180px]">{email}</span>
+          <span className="break-all">{email}</span>
         </a>
       )}
       {telephone && (
         <a
           href={`tel:${telephone}`}
-          className="flex items-center gap-1.5 text-sm text-gray-400 hover:text-blue-600 transition-colors"
+          className="flex min-h-8 items-center gap-1.5 text-sm text-gray-500 hover:text-blue-600 transition-colors whitespace-nowrap"
         >
           <Phone size={13} className="shrink-0" />
           {formatPhone(telephone)}
@@ -310,14 +315,14 @@ function MobileCoproCard({
       style={cp.user_id === currentUserId ? { backgroundColor: '#dbeafe' } : undefined}
     >
       {/* Identité + actions */}
-      <div className="flex items-start justify-between gap-2">
+      <div className="flex flex-wrap items-start justify-between gap-2">
         <IdentityBlock
           cp={cp}
           currentUserId={currentUserId}
-          inviteButton={<CoproprietaireInvite coproprietaireId={cp.id} displayName={displayName} />}
+          inviteButton={<CoproprietaireInvite coproprietaireId={cp.id} displayName={displayName} resend={invitedEmails?.has((cp.email ?? '').toLowerCase())} />}
           invitedEmails={invitedEmails}
         />
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-1 shrink-0 ml-auto">
           <CoproprietaireBalanceHistory
             coproprietaireId={cp.id}
             displayName={displayName}
@@ -334,6 +339,7 @@ function MobileCoproCard({
             id={cp.id}
             coproprieteId={coproprieteId}
             nom={displayName}
+            solde={cp.solde ?? 0}
             assignedLotIds={ownedLots.map((l) => l.id)}
             onDeleted={onDeleteCoproprietaire}
           />
@@ -343,11 +349,13 @@ function MobileCoproCard({
       <LotProgressBlock ownedLots={ownedLots} cpTantiemes={cpTantiemes} cpPercent={cpPercent} />
 
       {/* Contact + Solde */}
-      <div className="flex items-center justify-between gap-2">
-        <ContactBlock email={cp.email} telephone={cp.telephone} />
-        <div className="flex flex-col items-end gap-0.5 shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <ContactBlock email={cp.email} telephone={cp.telephone} />
+        </div>
+        <div className="flex flex-col items-end gap-0.5 shrink-0 ml-auto">
           <Badge variant={(cp.solde ?? 0) > 0 ? 'danger' : (cp.solde ?? 0) < 0 ? 'success' : 'default'}>
-            {formatEuros(cp.solde ?? 0)}
+            {libelleSolde(cp.solde)}
           </Badge>
           {(cp.solde ?? 0) !== 0 && initialEvents && initialEvents.length > 0 && (
             <span className="text-[10px] text-gray-400">
@@ -408,42 +416,42 @@ function SortableCoproRow({
       }`}
     >
       {/* Poignée */}
-      <td className="py-2.5 px-2">
+      <td className="py-2.5 px-1">
         <button
           {...attributes}
           {...listeners}
-          className="cursor-grab active:cursor-grabbing text-gray-400 hover:text-gray-700 focus:outline-none touch-none"
-          aria-label="Réordonner"
+          className="inline-flex h-8 w-8 items-center justify-center rounded-lg cursor-grab active:cursor-grabbing text-gray-400 hover:text-gray-700 focus-visible:ring-2 focus-visible:ring-blue-500 focus:outline-none touch-none"
+          aria-label={`Réordonner ${displayName}`}
         >
           <GripVertical size={16} />
         </button>
       </td>
 
       {/* Nom */}
-      <td className="py-2.5 px-5">
+      <td className="py-2.5 px-3">
         <IdentityBlock
           cp={cp}
           currentUserId={currentUserId}
-          inviteButton={<CoproprietaireInvite coproprietaireId={cp.id} displayName={displayName} />}
+          inviteButton={<CoproprietaireInvite coproprietaireId={cp.id} displayName={displayName} resend={invitedEmails?.has((cp.email ?? '').toLowerCase())} />}
           invitedEmails={invitedEmails}
         />
       </td>
 
       {/* Lots */}
-      <td className="py-2.5 px-5 min-w-[200px]">
+      <td className="py-2.5 px-3 min-w-[130px]">
         <LotProgressBlock ownedLots={ownedLots} cpTantiemes={cpTantiemes} cpPercent={cpPercent} />
       </td>
 
       {/* Contact */}
-      <td className="py-2.5 px-5">
+      <td className="py-2.5 px-3">
         <ContactBlock email={cp.email} telephone={cp.telephone} />
       </td>
 
       {/* Solde */}
-      <td className="py-2.5 px-5 text-right">
+      <td className="py-2.5 px-3 text-right whitespace-nowrap">
         <div className="flex flex-col items-end gap-0.5">
           <Badge variant={(cp.solde ?? 0) > 0 ? 'danger' : (cp.solde ?? 0) < 0 ? 'success' : 'default'}>
-            {formatEuros(cp.solde ?? 0)}
+            {libelleSolde(cp.solde)}
           </Badge>
           {(cp.solde ?? 0) !== 0 && initialEvents && initialEvents.length > 0 && (
             <span className="text-[10px] text-gray-400 tabular-nums">
@@ -454,7 +462,7 @@ function SortableCoproRow({
       </td>
 
       {/* Actions */}
-      <td className="py-2.5 px-5">
+      <td className="py-2.5 px-3">
         <div className="flex items-center justify-end gap-0.5">
           <CoproprietaireBalanceHistory
             coproprietaireId={cp.id}
@@ -472,6 +480,7 @@ function SortableCoproRow({
             id={cp.id}
             coproprieteId={coproprieteId}
             nom={displayName}
+            solde={cp.solde ?? 0}
             assignedLotIds={ownedLots.map((l) => l.id)}
             onDeleted={onDeleteCoproprietaire}
           />
@@ -487,7 +496,7 @@ function SortableCoproRow({
 export default function CoproprietairesTable({
   initialCoproprietaires,
   lotsByOwner,
-  lotsForSelect = [],
+  lotsForSelect = NO_LOTS,
   totalTantiemes,
   readOnly = false,
   currentUserId,
@@ -497,15 +506,15 @@ export default function CoproprietairesTable({
 }: CoproprietairesTableProps) {
   const [coproprietaires, setCoproprietaires] = useState<CoproRow[]>(initialCoproprietaires);
   const [lotsState, setLotsState] = useState<LotForSelect[]>(lotsForSelect);
+  const [serverData, setServerData] = useState({ initialCoproprietaires, lotsForSelect });
   const supabase = createClient();
 
-  useEffect(() => {
+  // Nouvelles données du serveur (router.refresh) : elles remplacent l'état local
+  if (serverData.initialCoproprietaires !== initialCoproprietaires || serverData.lotsForSelect !== lotsForSelect) {
+    setServerData({ initialCoproprietaires, lotsForSelect });
     setCoproprietaires(initialCoproprietaires);
-  }, [initialCoproprietaires]);
-
-  useEffect(() => {
     setLotsState(lotsForSelect);
-  }, [lotsForSelect]);
+  }
 
   const lotsByOwnerState = lotsState.reduce<Record<string, LotEntry[]>>((acc, lot) => {
     if (!lot.coproprietaire_id) return acc;
@@ -560,19 +569,23 @@ export default function CoproprietairesTable({
     const reordered = arrayMove(coproprietaires, oldIndex, newIndex);
     setCoproprietaires(reordered);
 
-    await Promise.all(
+    const results = await Promise.all(
       reordered.map((cp, idx) =>
         supabase.from('coproprietaires').update({ position: idx + 1 } as never).eq('id', cp.id)
       )
     );
+    if (results.some((result) => result.error)) {
+      setCoproprietaires(coproprietaires);
+      toast.error('Le nouvel ordre n’a pas été enregistré.');
+    }
   };
 
   // ── Mode lecture seule (copropriétaire) ───────────────────────────────────
   if (readOnly) {
     return (
       <>
-        {/* Cartes mobile */}
-        <div className="md:hidden space-y-3 p-4">
+        {/* Cartes mobile et tablette */}
+        <div className="lg:hidden grid gap-3 md:grid-cols-2 p-4">
           {coproprietaires.map((cp) => (
             <ReadOnlyMobileCoproCard
               key={cp.id}
@@ -584,7 +597,7 @@ export default function CoproprietairesTable({
           ))}
         </div>
         {/* Tableau desktop */}
-        <div className="hidden md:block overflow-x-auto">
+        <div className="hidden lg:block overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-gray-200 bg-gray-50">
@@ -612,8 +625,8 @@ export default function CoproprietairesTable({
   // ── Mode édition (syndic) ─────────────────────────────────────────────────
   return (
     <>
-      {/* ── Vue cartes : mobile uniquement ── */}
-      <div className="md:hidden space-y-3 p-4">
+      {/* ── Vue cartes : mobile et tablette ── */}
+      <div className="lg:hidden grid gap-3 md:grid-cols-2 p-4">
         {coproprietaires.map((cp) => (
           <MobileCoproCard
             key={cp.id}
@@ -631,8 +644,8 @@ export default function CoproprietairesTable({
         ))}
       </div>
 
-      {/* ── Vue tableau : md+ uniquement ── */}
-      <div className="hidden md:block">
+      {/* ── Vue tableau : lg+ uniquement ── */}
+      <div className="hidden lg:block">
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
       <SortableContext
         items={coproprietaires.map((c) => c.id)}
@@ -642,12 +655,12 @@ export default function CoproprietairesTable({
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-gray-200 bg-gray-50">
-                <th className="py-3 px-2 w-6"></th>
-                <th className="text-left py-3 px-5 font-medium text-gray-500">Copropriétaire</th>
-                <th className="text-left py-3 px-5 font-medium text-gray-500 min-w-[200px]">Lots &amp; <TermTooltip term="tantiemes">tantièmes</TermTooltip></th>
-                <th className="text-left py-3 px-5 font-medium text-gray-500">Contact</th>
-                <th className="text-right py-3 px-5 font-medium text-gray-500"><TermTooltip term="solde">Solde</TermTooltip></th>
-                <th className="py-3 px-5"></th>
+                <th className="py-3 px-1 w-8"></th>
+                <th className="text-left py-3 px-3 font-medium text-gray-500">Copropriétaire</th>
+                <th className="text-left py-3 px-3 font-medium text-gray-500 min-w-[130px]">Lots &amp; <TermTooltip term="tantiemes">tantièmes</TermTooltip></th>
+                <th className="text-left py-3 px-3 font-medium text-gray-500">Contact</th>
+                <th className="text-right py-3 px-3 font-medium text-gray-500"><TermTooltip term="solde">Solde</TermTooltip></th>
+                <th className="py-3 px-3"></th>
               </tr>
             </thead>
             <tbody>

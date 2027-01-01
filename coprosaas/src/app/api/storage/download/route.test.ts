@@ -5,6 +5,7 @@ const { createClient, createAdminClient } = vi.hoisted(() => ({
   createClient: vi.fn(),
   createAdminClient: vi.fn(),
 }));
+vi.mock('server-only', () => ({}));
 vi.mock('@/lib/supabase/server', () => ({ createClient }));
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient }));
 
@@ -22,26 +23,34 @@ function request(coproId: string, path: string) {
 describe('GET /api/storage/download', () => {
   const createSignedUrl = vi.fn();
   let incidentInCopro: boolean;
+  let isSyndic: boolean;
 
   beforeEach(() => {
     vi.clearAllMocks();
     incidentInCopro = true;
+    isSyndic = true;
     createSignedUrl.mockResolvedValue({ data: { signedUrl: 'https://storage.test/signed' }, error: null });
     createClient.mockResolvedValue({ auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: 'u1' } } }) } });
     createAdminClient.mockReturnValue({
-      from: (table: string) => ({
-        select: () => ({
-          eq: () => {
-            const chain = {
-              eq: () => chain,
-              maybeSingle: () => Promise.resolve({
-                data: table === 'incidents' ? (incidentInCopro ? { id: INCIDENT } : null) : { id: 'x' },
-              }),
-            };
-            return chain;
-          },
-        }),
-      }),
+      from: (table: string) => {
+        const rows = table === 'documents'
+          ? [{ url: `${COPRO}/avis-autre.pdf`, coproprietaire_id: 'cp-autre' }]
+          : table === 'coproprietaires' ? [{ id: 'cp-moi' }] : [];
+        const chain = {
+          select: () => chain,
+          eq: () => chain,
+          not: () => chain,
+          order: () => chain,
+          range: () => chain,
+          maybeSingle: () => Promise.resolve({
+            data: table === 'incidents'
+              ? (incidentInCopro ? { id: INCIDENT } : null)
+              : (isSyndic ? { id: COPRO } : null),
+          }),
+          then: (resolve: (value: unknown) => unknown) => resolve({ data: rows, error: null }),
+        };
+        return chain;
+      },
       storage: { from: () => ({ createSignedUrl }) },
     });
   });
@@ -50,6 +59,24 @@ describe('GET /api/storage/download', () => {
     const response = await GET(request(COPRO, `${COPRO}/1-doc.pdf`));
     expect(response.status).toBe(307);
     expect(createSignedUrl).toHaveBeenCalledWith(`${COPRO}/1-doc.pdf`, 3600);
+  });
+
+  it.each([
+    `${COPRO}/%2e%2e/${OTHER_COPRO}/1-doc.pdf`,
+    `${COPRO}/../${OTHER_COPRO}/1-doc.pdf`,
+    `${COPRO}/./1-doc.pdf`,
+    `${COPRO}/.\t./${OTHER_COPRO}/1-doc.pdf`,
+    `${COPRO}\\..\\${OTHER_COPRO}/1-doc.pdf`,
+  ])('refuse le chemin détourné %s', async (path) => {
+    const response = await GET(request(COPRO, path));
+    expect(response.status).toBe(400);
+    expect(createSignedUrl).not.toHaveBeenCalled();
+  });
+
+  it("refuse à un copropriétaire le document individuel d'un autre", async () => {
+    isSyndic = false;
+    expect((await GET(request(COPRO, `${COPRO}/avis-autre.pdf`))).status).toBe(403);
+    expect((await GET(request(COPRO, `${COPRO}/commun.pdf`))).status).toBe(307);
   });
 
   it("refuse un fichier d'une autre copropriété", async () => {

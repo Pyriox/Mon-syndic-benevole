@@ -29,6 +29,7 @@ import { sendAppelEmails, type AppelLigneRow } from '@/lib/appel-emails-send';
 import { trackEmailDelivery } from '@/lib/email-delivery';
 import { getSuppressedEmails, normalizeSuppressionEmail } from '@/lib/email-suppression';
 import { pushAdminAlert } from '@/lib/notification-center';
+import { aujourdhuiParis } from '@/lib/exercice';
 
 type Admin = ReturnType<typeof createAdminClient>;
 
@@ -87,9 +88,10 @@ export async function trackCronEmail(params: {
   });
 }
 
-function addDays(base: Date, days: number): string {
-  const d = new Date(base);
-  d.setDate(d.getDate() + days);
+/** Date AAAA-MM-JJ décalée de `days` jours. */
+function addDays(base: string, days: number): string {
+  const d = new Date(`${base}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 }
 
@@ -341,9 +343,9 @@ function groupBrouillons(rows: BrouillonRow[]) {
 }
 
 async function sendBrouillonReminders(supabase: Admin, today: Date) {
-  const todayStr = today.toISOString().slice(0, 10);
-  const dateJ7 = addDays(today, 7);
-  const dateJ14 = addDays(today, 14);
+  const todayStr = aujourdhuiParis(today);
+  const dateJ7 = addDays(todayStr, 7);
+  const dateJ14 = addDays(todayStr, 14);
   const threeDaysAgo = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString();
   const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
 
@@ -422,12 +424,12 @@ async function sendBrouillonReminders(supabase: Admin, today: Date) {
 }
 
 export async function runAppelReminders(supabase: Admin, today: Date) {
-  const todayStr = today.toISOString().slice(0, 10);
-  const dateJ30 = addDays(today, 30);
-  const dateJ7 = addDays(today, 7);
-  const overdueJ7 = addDays(today, -7);
-  const overdueJ30 = addDays(today, -30);
-  const overdueJ90 = addDays(today, -90); // borne anti-arriéré
+  const todayStr = aujourdhuiParis(today);
+  const dateJ30 = addDays(todayStr, 30);
+  const dateJ7 = addDays(todayStr, 7);
+  const overdueJ7 = addDays(todayStr, -7);
+  const overdueJ30 = addDays(todayStr, -30);
+  const overdueJ90 = addDays(todayStr, -90); // borne anti-arriéré
 
   const issued = (statuts: string[]) => supabase
     .from('appels_de_fonds')

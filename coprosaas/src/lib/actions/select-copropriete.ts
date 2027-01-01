@@ -13,8 +13,8 @@ export async function selectCopropriete(coproId: string) {
   const admin = createAdminClient();
   const [{ data: asSyndic }, { data: asCopro }, { data: asCoproByEmail }] = await Promise.all([
     admin.from('coproprietes').select('id').eq('id', coproId).eq('syndic_id', user.id).maybeSingle(),
-    admin.from('coproprietaires').select('id').eq('copropriete_id', coproId).eq('user_id', user.id).maybeSingle(),
-    admin.from('coproprietaires').select('id').eq('copropriete_id', coproId).eq('email', user.email ?? '').is('user_id', null).maybeSingle(),
+    admin.from('coproprietaires').select('id').eq('copropriete_id', coproId).eq('user_id', user.id).limit(1).maybeSingle(),
+    admin.from('coproprietaires').select('id').eq('copropriete_id', coproId).eq('email', user.email ?? '').is('user_id', null).limit(1).maybeSingle(),
   ]);
 
   if (!asSyndic && !asCopro && !asCoproByEmail) return;

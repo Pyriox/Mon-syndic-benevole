@@ -11,11 +11,6 @@ import Button from '@/components/ui/Button';
 import Modal from '@/components/ui/Modal';
 import { AlertTriangle, PlayCircle, UserCheck, UserX, Users, Mail } from 'lucide-react';
 
-function replaceCurrentRoute(router: ReturnType<typeof useRouter>) {
-  if (typeof window === 'undefined') return;
-  router.replace(`${window.location.pathname}${window.location.search}`);
-}
-
 interface Copro {
   id: string;
   nom: string;
@@ -65,11 +60,19 @@ export default function LancerAGModal({
   const [isOpen, setIsOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [confirmerReset, setConfirmerReset] = useState(false);
   const [copros, setCopros] = useState<Copro[]>([]);
   const [presences, setPresences] = useState<Record<string, PresenceEntry>>({});
   const isLaunch = mode === 'launch';
   const requiresConvocationConfirmation = isLaunch && !convocationEnvoyeeLe;
   const [confirmConvocationSent, setConfirmConvocationSent] = useState(!requiresConvocationConfirmation);
+
+  const open = () => {
+    setConfirmConvocationSent(!requiresConvocationConfirmation);
+    setSaveError(null);
+    setConfirmerReset(false);
+    setIsOpen(true);
+  };
 
   useEffect(() => {
     if (!isOpen) return;
@@ -97,14 +100,8 @@ export default function LancerAGModal({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, coproprieteId]);
 
-  useEffect(() => {
-    if (isOpen) {
-      setConfirmConvocationSent(!requiresConvocationConfirmation);
-    }
-  }, [isOpen, requiresConvocationConfirmation]);
-
   const setStatut = (id: string, statut: PresenceStatut) =>
-    setPresences((p) => ({ ...p, [id]: { ...p[id], statut } }));
+    { setConfirmerReset(false); setPresences((p) => ({ ...p, [id]: { ...p[id], statut } })); };
 
   const setRepresentant = (id: string, val: string) =>
     setPresences((p) => ({ ...p, [id]: { ...p[id], represente_par_id: val } }));
@@ -137,11 +134,12 @@ export default function LancerAGModal({
     const res = await fetch(`/api/ag/${agId}/presences`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ lancer: mode === 'launch', presences: rows }),
-    });
-    if (!res.ok) {
-      const payload = await res.json().catch(() => ({}));
-      setSaveError(payload.message ?? "L'enregistrement de la feuille de présence a échoué.");
+      body: JSON.stringify({ lancer: mode === 'launch', presences: rows, reinitialiserVotes: confirmerReset }),
+    }).catch(() => null);
+    if (!res?.ok) {
+      const payload = await res?.json().catch(() => ({}));
+      setSaveError(payload?.message ?? "L'enregistrement de la feuille de présence a échoué.");
+      setConfirmerReset(Boolean(payload?.confirmationRequise));
       setLoading(false);
       return;
     }
@@ -161,7 +159,7 @@ export default function LancerAGModal({
 
   return (
     <>
-      <Button variant="secondary" size="sm" onClick={() => setIsOpen(true)}>
+      <Button variant="secondary" size="sm" onClick={open}>
         {isLaunch ? <PlayCircle size={14} /> : <Users size={14} />}
         {launchButtonLabel}
       </Button>
@@ -228,7 +226,7 @@ export default function LancerAGModal({
                               key={opt.value}
                               type="button"
                               onClick={() => setStatut(c.id, opt.value)}
-                              className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
+                              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
                                 entry.statut === opt.value
                                   ? opt.activeClass
                                   : 'bg-white border-gray-200 text-gray-400 hover:bg-gray-50'
@@ -303,7 +301,7 @@ export default function LancerAGModal({
               disabled={copros.length === 0 || (requiresConvocationConfirmation && !confirmConvocationSent)}
             >
               {isLaunch && <PlayCircle size={14} />}
-              {isLaunch ? "Lancer l'AG" : 'Enregistrer'}
+              {isLaunch ? "Lancer l'AG" : confirmerReset ? 'Confirmer et revoter' : 'Enregistrer'}
             </Button>
             <Button variant="secondary" onClick={() => setIsOpen(false)}>
               Annuler

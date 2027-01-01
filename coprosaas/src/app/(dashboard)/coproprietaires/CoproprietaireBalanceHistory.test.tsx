@@ -63,6 +63,7 @@ describe('CoproprietaireBalanceHistory', () => {
     expect(rows[1]?.textContent ?? '').toMatch(/Appel test clés spéciales — 1\/2/i);
 
     expect(screen.getByText(/Charges à régler/i)).not.toBeNull();
-    expect(screen.getByText(/-208,20\s?€/i)).not.toBeNull();
+    // Solde actuel et dernière ligne de l'historique : « Doit », jamais un signe ambigu
+    expect(screen.getAllByText(/^Doit 208,20\s?€$/)).toHaveLength(2);
   });
 });

@@ -5,7 +5,7 @@
 // ============================================================
 'use client';
 
-import { useState, useId, useRef, useEffect, type ReactNode } from 'react';
+import { useState, useId, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { HelpCircle } from 'lucide-react';
 
@@ -19,7 +19,7 @@ const GLOSSARY: Record<string, { label: string; definition: string }> = {
   solde: {
     label: 'solde',
     definition:
-      'Montant positif = avance ou crédit enregistré en faveur du copropriétaire. Montant négatif = somme restant à régler. Le solde est mis à jour à chaque paiement ou appel de fonds.',
+      '« Doit » : somme que le copropriétaire doit à la copropriété. « Avoir » : somme en sa faveur, déduite d’un prochain appel ou remboursée. Le solde évolue à chaque appel de fonds, paiement ou clôture d’exercice.',
   },
   charges_speciales: {
     label: 'charges spéciales',
@@ -29,7 +29,7 @@ const GLOSSARY: Record<string, { label: string; definition: string }> = {
   regularisation: {
     label: 'régularisation',
     definition:
-      `Opération annuelle comparant les provisions appelées pendant l'exercice aux dépenses réelles. Elle génère soit un complément à payer, soit un trop-perçu à créditer sur le solde de chaque copropriétaire.`,
+      `Opération annuelle comparant les provisions appelées pendant l'exercice aux dépenses réelles (fonds de travaux exclu). Elle donne pour chaque copropriétaire un complément (« Doit ») ou un trop-perçu (« Avoir »), ajouté à son solde à la clôture.`,
   },
   quote_part: {
     label: 'quote-part',
@@ -69,7 +69,7 @@ const GLOSSARY: Record<string, { label: string; definition: string }> = {
   solde_reprise: {
     label: 'solde de reprise',
     definition:
-      `Solde initial saisi lors d'une migration depuis un autre outil ou en début de gestion. Il représente une dette (négatif) ou un crédit (positif) antérieur, intégré dans le calcul de la régularisation.`,
+      `Solde repris de votre ancienne gestion : « Doit » si le copropriétaire devait de l'argent, « Avoir » s'il avait une avance. Il s'ajoute au solde de la régularisation : ne le saisissez pas s'il figure déjà sur sa fiche.`,
   },
 };
 
@@ -90,8 +90,6 @@ export default function TermTooltip({ term, children, className }: TermTooltipPr
   const [coords, setCoords] = useState<{ top: number; left: number } | null>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
   const tooltipId = useId();
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => { setMounted(true); }, []);
 
   if (!entry) return <>{children ?? term}</>;
 
@@ -105,6 +103,7 @@ export default function TermTooltip({ term, children, className }: TermTooltipPr
     setVisible(true);
   };
   const hide = () => setVisible(false);
+  const toggle = () => { if (visible) hide(); else show(); };
 
   return (
     <span
@@ -125,15 +124,15 @@ export default function TermTooltip({ term, children, className }: TermTooltipPr
         type="button"
         aria-describedby={tooltipId}
         tabIndex={0}
-        className="shrink-0 text-gray-400 hover:text-blue-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 rounded"
-        onClick={(e) => { e.stopPropagation(); visible ? hide() : show(); }}
+        className="-m-2.5 p-2.5 shrink-0 text-gray-400 hover:text-blue-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 rounded"
+        onClick={(e) => { e.stopPropagation(); toggle(); }}
         aria-label={`Définition : ${entry.label}`}
       >
         <HelpCircle size={13} />
       </button>
 
-      {/* Bulle — rendue dans body pour échapper aux overflow:hidden */}
-      {mounted && visible && coords && createPortal(
+      {/* Bulle — rendue dans body pour échapper aux overflow:hidden (jamais côté serveur) */}
+      {visible && coords && createPortal(
         <span
           id={tooltipId}
           role="tooltip"

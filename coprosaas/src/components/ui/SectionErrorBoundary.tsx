@@ -4,7 +4,8 @@
 // ============================================================
 'use client';
 
-import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { Component, startTransition, type ErrorInfo, type ReactNode } from 'react';
+import { useRouter } from 'next/navigation';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 
 interface Props {
@@ -15,6 +16,26 @@ interface Props {
 
 interface State {
   hasError: boolean;
+}
+
+function BoutonReessayer({ onRetry }: { onRetry: () => void }) {
+  const router = useRouter();
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        // Les sections sont rendues côté serveur : sans rechargement, l'erreur resterait.
+        startTransition(() => {
+          router.refresh();
+          onRetry();
+        });
+      }}
+      className="inline-flex items-center gap-1.5 text-sm font-semibold text-red-700 bg-red-100 hover:bg-red-200 px-3 py-1.5 rounded-lg transition-colors"
+    >
+      <RefreshCw size={13} />
+      Réessayer
+    </button>
+  );
 }
 
 export default class SectionErrorBoundary extends Component<Props, State> {
@@ -46,14 +67,7 @@ export default class SectionErrorBoundary extends Component<Props, State> {
           <p className="text-sm font-medium text-red-700">
             {this.props.message ?? 'Impossible de charger cette section.'}
           </p>
-          <button
-            type="button"
-            onClick={this.handleRetry}
-            className="inline-flex items-center gap-1.5 text-sm font-semibold text-red-700 bg-red-100 hover:bg-red-200 px-3 py-1.5 rounded-lg transition-colors"
-          >
-            <RefreshCw size={13} />
-            Réessayer
-          </button>
+          <BoutonReessayer onRetry={this.handleRetry} />
         </div>
       );
     }

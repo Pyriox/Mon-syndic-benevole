@@ -18,10 +18,14 @@ export function isFondsTravauxPoste(poste: { libelle: string; categorie?: string
   return poste.categorie === 'fonds_travaux_alur' || /fonds\s+de\s+travaux/i.test(poste.libelle);
 }
 
-/** Postes d'un appel, avec le fonds de travaux ajouté quand il n'y figure pas déjà. */
+/**
+ * Postes d'un appel, avec le fonds de travaux ajouté quand il n'y figure pas déjà.
+ * Avec `montant_total`, un écart d'arrondi (anciennes séries) est absorbé par le dernier poste.
+ */
 export function buildAppelPostes(appel: {
   description?: string | null;
   montant_fonds_travaux?: number | null;
+  montant_total?: number | null;
 }): BudgetPosteDescription[] {
   const postes = parseBudgetPostesFromDescription(appel.description);
   const montant = appel.montant_fonds_travaux ?? 0;
@@ -34,7 +38,27 @@ export function buildAppelPostes(appel: {
       repartition_cible: null,
     });
   }
+  if (appel.montant_total && postes.length > 0) {
+    const gap = cents(appel.montant_total) - postes.reduce((total, poste) => total + cents(poste.montant), 0);
+    const last = postes[postes.length - 1];
+    if (gap !== 0 && Math.abs(gap) <= postes.length + 1 && cents(last.montant) + gap > 0) {
+      postes[postes.length - 1] = { ...last, montant: (cents(last.montant) + gap) / 100 };
+    }
+  }
   return postes;
+}
+
+/** Montant en versements égaux au centime près ; le dernier absorbe le reste. */
+export function repartirVersements(total: number, nombre: number): number[] {
+  const base = Math.floor(cents(total) / nombre);
+  return Array.from({ length: nombre }, (_, i) => (i === nombre - 1 ? cents(total) - base * (nombre - 1) : base) / 100);
+}
+
+const DELAI_IMPAYE_JOURS = 15;
+
+/** Impayé plus de 15 jours après l'échéance. `aujourdhui` au format AAAA-MM-JJ (Paris). */
+export function estEnRetard(dateEcheance: string, aujourdhui: string): boolean {
+  return Date.parse(aujourdhui) - Date.parse(dateEcheance.slice(0, 10)) > DELAI_IMPAYE_JOURS * 86_400_000;
 }
 
 const normalizeGroup = (value: string | null | undefined) => (value ?? '').trim().replace(/\s+/g, ' ');

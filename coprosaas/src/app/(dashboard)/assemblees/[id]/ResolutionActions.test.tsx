@@ -107,7 +107,8 @@ describe('ResolutionActions', () => {
       expect(screen.getByText(/Ajoutez d’abord une clé spéciale/i)).not.toBeNull();
     });
 
-    expect(screen.getAllByRole('combobox')).toHaveLength(2);
+    expect(screen.getAllByRole('combobox')).toHaveLength(3);
+    expect(screen.queryByRole('option', { name: 'Charges communes' })).toBeNull();
   });
 
   it('affiche le nom brut de la clé spéciale dans la liste de répartition', async () => {

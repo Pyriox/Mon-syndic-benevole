@@ -83,7 +83,10 @@ export default function TransfertSyndic({ coproprieteId, coproprieteNom }: Trans
               <p className="font-semibold mb-1">Action irréversible</p>
               <p className="text-xs leading-relaxed">
                 Vous allez transférer la gestion de <strong>{coproprieteNom}</strong> à un autre compte.
-                Vous perdrez immédiatement l&apos;accès à cette copropriété.
+                Vous perdrez immédiatement l&apos;accès à cette copropriété. Les documents la suivent.
+              </p>
+              <p className="text-xs leading-relaxed mt-1">
+                Aucun abonnement ne doit être en cours : le nouveau syndic souscrira le sien.
               </p>
             </div>
           </div>

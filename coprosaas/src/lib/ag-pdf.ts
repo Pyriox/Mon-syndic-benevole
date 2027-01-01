@@ -7,7 +7,7 @@ import 'server-only';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { addPdfFooters, drawPdfHero, drawPdfInfoCard, drawPdfSectionTitle, ensurePdfSpace, formatPdfEuros, PDF_COLORS } from '@/lib/pdf';
-import { formatDate, formatTime, TYPES_RESOLUTION } from '@/lib/utils';
+import { formatDate, formatTime, LABELS_CATEGORIE, TYPES_RESOLUTION } from '@/lib/utils';
 import { MAJORITE_LABELS, RAPPEL_CONTESTATION, toMajorite, type ResultatVote } from '@/lib/ag-votes';
 import type { AgContext, ResolutionRecord } from '@/lib/ag-server';
 
@@ -103,7 +103,8 @@ function details(resolution: ResolutionRecord): string[] {
   } else if (postes.length > 0) {
     lines.push(`Budget : ${formatPdfEuros(postes.reduce((sum, p) => sum + p.montant, 0))}`);
     for (const p of postes) {
-      lines.push(`  - ${p.libelle} : ${formatPdfEuros(p.montant)}${p.repartition_type === 'groupe' && p.repartition_cible ? ` (${p.repartition_cible})` : ''}`);
+      const categorie = p.categorie && p.categorie !== 'autre' ? ` [${LABELS_CATEGORIE[p.categorie] ?? p.categorie}]` : '';
+      lines.push(`  - ${p.libelle}${categorie} : ${formatPdfEuros(p.montant)}${p.repartition_type === 'groupe' && p.repartition_cible ? ` (${p.repartition_cible})` : ''}`);
     }
   }
   if (resolution.fonds_travaux_montant != null) lines.push(`Cotisation au fonds de travaux : ${formatPdfEuros(resolution.fonds_travaux_montant)}`);
@@ -138,7 +139,7 @@ export function buildAgConvocationPdf(context: AgContext): Buffer {
     y = drawPdfSectionTitle(doc, 'Observations', ensurePdfSpace(doc, y, 20), PDF_COLORS.indigo);
     y = paragraph(doc, ag.notes, y);
   }
-  y = paragraph(doc, "Les pièces justificatives prévues par l'article 11 du décret du 17 mars 1967 (comptes, budget prévisionnel, devis, projet de contrat de syndic) accompagnent la convocation lorsque l'ordre du jour les appelle.", y + 2, { size: 8.5 });
+  y = paragraph(doc, "Ce document ne comprend pas les pièces justificatives prévues par l'article 11 du décret du 17 mars 1967 (comptes, budget prévisionnel, devis, projet de contrat de syndic). Lorsque l'ordre du jour les appelle, elles doivent être jointes à la notification de la convocation : si vous ne les avez pas reçues, demandez-les au syndic.", y + 2, { size: 8.5 });
   y = paragraph(doc, 'Le syndic', ensurePdfSpace(doc, y + 6, 20), { bold: true });
 
   // ── Formulaire de vote par correspondance ──
@@ -262,6 +263,10 @@ export function buildAgPvPdf(context: AgContext): Buffer {
         const noms = tour.votants.filter((v) => v.vote === sens).map((v) => `${v.nom} (${v.voix} voix)`);
         y = paragraph(doc, `${libelle} : ${noms.length > 0 ? noms.join(', ') : 'aucun'}`, y - 2, { size: 8.5, gap: 2 });
       }
+    }
+    if (r.resultat?.assimiles) {
+      const noms = r.resultat.assimiles.map((v) => `${v.nom} (${v.voix} voix)`).join(', ');
+      y = paragraph(doc, `Résolution amendée en séance (article 17-1 A). Votants par correspondance favorables assimilés à des défaillants : ${noms || 'aucun'}.`, ensurePdfSpace(doc, y, 14), { size: 8.5, gap: 2 });
     }
     y += 4;
   }

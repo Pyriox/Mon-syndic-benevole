@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildVotingContext, decider, verifierPouvoirs, type VoteValue } from '../ag-votes';
+import { buildVotingContext, decider, decompter, joursFrancsAvantAg, verifierPouvoirs, type VoteValue } from '../ag-votes';
 
 const lots = (tantiemes: number[]) => tantiemes.map((t, i) => ({ coproprietaire_id: `c${i + 1}`, tantiemes: t }));
 const votes = (values: string): Record<string, VoteValue> => Object.fromEntries(
@@ -30,6 +30,23 @@ describe('majorités d’assemblée générale', () => {
     expect(statut(decider('article_26', trois, null, context))).toBe('article_25');
     expect(statut(decider('article_26', trois, trois, context))).toBe('refusee');
     expect(statut(decider('article_26', votes('ppppcc'), null, context))).toBe('approuvee');
+  });
+
+  it('article 26 : un participant sans lot ne compte pas parmi les membres', () => {
+    const avecSansLot = { ...votes('pppccc'), sans_lot: 'pour' as VoteValue };
+    expect(decompter(avecSansLot, context)).toMatchObject({ pour: 300, nbPour: 3, nbContre: 3 });
+    expect(statut(decider('article_26', avecSansLot, avecSansLot, context))).toBe('refusee');
+  });
+
+  it('unanimité : une abstention ou un absent suffit à rejeter', () => {
+    expect(statut(decider('unanimite', votes('pppppp'), null, context))).toBe('approuvee');
+    expect(statut(decider('unanimite', votes('pppppa'), null, context))).toBe('refusee');
+    expect(statut(decider('unanimite', votes('ppppp'), null, context))).toBe('refusee');
+  });
+
+  it('délai de convocation : jours francs, sans le jour de notification ni celui de l’AG', () => {
+    expect(joursFrancsAvantAg('2027-02-23', '2027-02-01')).toBe(21);
+    expect(joursFrancsAvantAg('2027-02-22', '2027-02-01')).toBe(20);
   });
 
   it('article 22 : réduit les voix du copropriétaire majoritaire', () => {

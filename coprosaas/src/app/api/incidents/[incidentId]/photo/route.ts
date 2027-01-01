@@ -2,11 +2,13 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { hasMagicBytes } from '@/lib/utils-file';
-import { buildCoproStorageDownloadHref, extractStoragePath } from '@/lib/storage-path';
+import { getCoproAccess } from '@/lib/document-access';
+import { buildCoproStorageDownloadHref, extractStoragePath, isIncidentPhotoPath } from '@/lib/storage-path';
 import { removeIncidentPhotos } from '@/lib/incident-photos';
+import { isSubscribed } from '@/lib/subscription';
+import { INCIDENT_PHOTO_MAX_BYTES } from '@/lib/incident-rules';
 
 const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
-const MAX_SIZE = 5 * 1024 * 1024; // 5 Mo
 
 async function getAuthorizedIncident(incidentId: string, userId: string) {
   const admin = createAdminClient();
@@ -18,24 +20,10 @@ async function getAuthorizedIncident(incidentId: string, userId: string) {
     .maybeSingle();
   if (!incident) return { admin, incident: null, isSyndic: false };
 
-  const [{ data: copro }, { data: coproprietaire }] = await Promise.all([
-    admin
-      .from('coproprietes')
-      .select('id')
-      .eq('id', incident.copropriete_id)
-      .eq('syndic_id', userId)
-      .maybeSingle(),
-    admin
-      .from('coproprietaires')
-      .select('id')
-      .eq('copropriete_id', incident.copropriete_id)
-      .eq('user_id', userId)
-      .maybeSingle(),
-  ]);
+  const { isSyndic, ficheIds } = await getCoproAccess(admin, incident.copropriete_id, userId);
+  if (!isSyndic && ficheIds.length === 0) return { admin, incident: null, isSyndic: false };
 
-  if (!copro && !coproprietaire) return { admin, incident: null, isSyndic: false };
-
-  return { admin, incident, isSyndic: Boolean(copro) };
+  return { admin, incident, isSyndic };
 }
 
 export async function GET(
@@ -53,6 +41,10 @@ export async function GET(
   if (!incident.photo_url) return NextResponse.json({ error: 'Photo introuvable' }, { status: 404 });
 
   const storagePath = extractStoragePath(incident.photo_url);
+  if (!isIncidentPhotoPath(storagePath, incident.id)) {
+    return NextResponse.json({ error: 'Accès refusé' }, { status: 403 });
+  }
+
   const { data: signed, error } = await admin.storage.from('documents').createSignedUrl(storagePath, 3600);
 
   if (error || !signed?.signedUrl) {
@@ -79,6 +71,11 @@ export async function POST(
     return NextResponse.json({ error: 'Accès refusé' }, { status: 403 });
   }
 
+  const { data: copro } = await admin.from('coproprietes').select('plan').eq('id', incident.copropriete_id).maybeSingle();
+  if (!isSubscribed(copro?.plan)) {
+    return NextResponse.json({ error: 'Abonnement requis pour joindre une photo.' }, { status: 403 });
+  }
+
   // Lire la pièce jointe
   const formData = await req.formData();
   const file = formData.get('file') as File | null;
@@ -86,8 +83,8 @@ export async function POST(
   if (!ALLOWED_TYPES.includes(file.type)) {
     return NextResponse.json({ error: 'Format non supporté. Utilisez JPEG, PNG, WebP ou GIF.' }, { status: 415 });
   }
-  if (file.size > MAX_SIZE) {
-    return NextResponse.json({ error: 'Image trop volumineuse (max 5 Mo).' }, { status: 413 });
+  if (file.size > INCIDENT_PHOTO_MAX_BYTES) {
+    return NextResponse.json({ error: 'Image trop volumineuse (max 4 Mo).' }, { status: 413 });
   }
 
   // Upload vers le bucket documents

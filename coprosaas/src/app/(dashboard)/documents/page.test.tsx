@@ -81,6 +81,15 @@ class MockQuery {
     return { data: this.rows[0] ?? null, error: null };
   }
 
+  is(column: string, value: unknown) {
+    return this.eq(column, value);
+  }
+
+  range(from: number, to: number) {
+    this.rows = this.rows.slice(from, to + 1);
+    return this;
+  }
+
   then(resolve: (value: { data: Row[]; error: null }) => unknown) {
     return Promise.resolve(resolve({ data: this.rows, error: null }));
   }
@@ -93,11 +102,23 @@ vi.mock('@/lib/supabase/server', () => ({
         return new MockQuery([
           { id: 'root-appels', nom: 'Appels de fonds', is_default: true, created_at: '2026-04-01T00:00:00Z', parent_id: null, syndic_id: 'syndic-1' },
           { id: 'folder-2026', nom: '2026', is_default: false, created_at: '2026-04-01T00:00:00Z', parent_id: 'root-appels', syndic_id: 'syndic-1' },
+          { id: 'root-ag', nom: 'Assemblées Générales', is_default: true, created_at: '2026-04-01T00:00:00Z', parent_id: null, syndic_id: 'syndic-1' },
+          { id: 'autre-ag', nom: 'AG autre copropriété', is_default: false, created_at: '2026-04-01T00:00:00Z', parent_id: 'root-ag', syndic_id: 'syndic-1' },
         ]);
       }
 
       if (table === 'documents') {
         return new MockQuery([
+          {
+            id: 'doc-racine',
+            nom: 'Contrat sans dossier',
+            type: 'autre',
+            taille: 100,
+            created_at: '2026-04-02T00:00:00Z',
+            dossier_id: null,
+            copropriete_id: 'copro-1',
+            coproprietaire_id: null,
+          },
           {
             id: 'doc-me',
             nom: 'Avis — Jean-Pierre VERNAET — Appel de fonds 2026 — 2/2',
@@ -147,5 +168,15 @@ describe('DocumentsPage (vue copropriétaire)', () => {
     expect(screen.queryByTitle('Renommer')).toBeNull();
     expect(screen.queryByTitle('Déplacer')).toBeNull();
     expect(screen.queryByTitle('Supprimer')).toBeNull();
+  });
+
+  it('montre les fichiers à la racine et masque les dossiers vides pour cette copropriété', async () => {
+    const { default: DocumentsPage } = await import('./page');
+
+    render(await DocumentsPage({ searchParams: Promise.resolve({}) }));
+
+    expect(screen.getAllByText('Contrat sans dossier').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Appels de fonds').length).toBeGreaterThan(0);
+    expect(screen.queryByText('AG autre copropriété')).toBeNull();
   });
 });

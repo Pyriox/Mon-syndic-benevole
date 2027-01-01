@@ -26,6 +26,9 @@ import {
   LABELS_CATEGORIE,
 } from '@/lib/utils';
 import { Plus, Calculator, Upload, Pencil, Trash2, Paperclip, X, ExternalLink } from 'lucide-react';
+import { aujourdhuiParis } from '@/lib/exercice';
+import { enregistrerDepense, supprimerDepense } from './actions';
+import { uploadDocument } from '@/lib/document-upload';
 
 interface Copropriete {
   id: string;
@@ -91,7 +94,7 @@ export default function DepenseActions({
     titre: depense?.titre ?? '',
     categorie: depense?.categorie ?? 'entretien',
     montant: depense ? depense.montant.toFixed(2) : '',
-    date_depense: depense?.date_depense ?? new Date().toISOString().split('T')[0],
+    date_depense: depense?.date_depense ?? aujourdhuiParis(),
     description: depense?.description ?? '',
     repartition_type: depense?.repartition_type ?? 'generale',
     repartition_cible: depense?.repartition_cible ?? '',
@@ -99,12 +102,7 @@ export default function DepenseActions({
 
   // Chargement des lots avec leurs copropriétaires quand la copropriété change
   useEffect(() => {
-    if (!formData.copropriete_id) {
-      setLots([]);
-      setLotsLoading(false);
-      setLotsError('');
-      return;
-    }
+    if (!formData.copropriete_id) return;
 
     let cancelled = false;
 
@@ -201,12 +199,6 @@ export default function DepenseActions({
     setLoading(true);
     setError('');
 
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) {
-      setLoading(false);
-      return;
-    }
-
     if (specialChargesEnabled && lotsLoading) {
       setError('Chargement des clés de répartition en cours. Réessayez dans un instant.');
       setLoading(false);
@@ -237,105 +229,45 @@ export default function DepenseActions({
     // 1. Upload pièce jointe si présente
     let pieceJointeUrl: string | null = null;
     if (selectedFile) {
-      const fd = new FormData();
-      fd.append('file', selectedFile);
-      fd.append('copropriete_id', formData.copropriete_id);
-      fd.append('nom', `${formData.titre.trim()} — ${formData.date_depense}`);
-      fd.append('type', 'facture');
-      if (depensesDossierId) fd.append('dossier_id', depensesDossierId);
+      const envoi = await uploadDocument(selectedFile, {
+        copropriete_id: formData.copropriete_id,
+        nom: `${formData.titre.trim()} — ${formData.date_depense}`,
+        type: 'facture',
+        dossier_id: depensesDossierId,
+      });
 
-      const res = await fetch('/api/upload-document', { method: 'POST', body: fd });
-      const json = await res.json();
-
-      if (!res.ok) {
-        setError('Erreur upload : ' + (json.error ?? res.statusText));
+      if (!envoi.ok) {
+        setError('Erreur upload : ' + envoi.error);
         setLoading(false);
         return;
       }
-      pieceJointeUrl = json.url;
+      pieceJointeUrl = envoi.url;
     }
 
-    if (isEdit) {
-      // Mode édition : mise à jour de la dépense
-      const updatePayload: Record<string, unknown> = {
-        titre: formData.titre.trim(),
+    // 2. Dépense et répartition : calculées et enregistrées ensemble côté serveur
+    let result: { error?: string };
+    try {
+      result = await enregistrerDepense({
+        depenseId: depense?.id,
+        coproprieteId: formData.copropriete_id,
+        titre: formData.titre,
         categorie: formData.categorie,
         montant: montantNum,
         date_depense: formData.date_depense,
-        description: formData.description.trim() || null,
+        description: formData.description,
         repartition_type: formData.repartition_type,
         repartition_cible: repartitionCible,
-      };
-      if (pieceJointeUrl) updatePayload.piece_jointe_url = pieceJointeUrl;
-      if (!pieceJointeActuelle && !pieceJointeUrl) updatePayload.piece_jointe_url = null;
-
-      const { error: depError } = await supabase
-        .from('depenses')
-        .update(updatePayload)
-        .eq('id', depense.id);
-
-      if (depError) {
-        setError('Erreur : ' + depError.message);
-        setLoading(false);
-        return;
-      }
-
-      await supabase.from('repartitions_depenses').delete().eq('depense_id', depense.id);
-      const lignes = repartition
-        .filter((r) => r.lot.coproprietaire_id)
-        .map((r) => ({
-          depense_id: depense.id,
-          coproprietaire_id: r.lot.coproprietaire_id as string,
-          lot_id: r.lot.id,
-          montant_du: r.montant,
-          paye: false,
-          date_paiement: null,
-        }));
-
-      if (lignes.length > 0) {
-        await supabase.from('repartitions_depenses').insert(lignes);
-      }
-    } else {
-      // Mode création : insertion de la dépense + répartitions
-      const { data: newDepense, error: depError } = await supabase
-        .from('depenses')
-        .insert({
-          copropriete_id: formData.copropriete_id,
-          titre: formData.titre.trim(),
-          categorie: formData.categorie,
-          montant: montantNum,
-          date_depense: formData.date_depense,
-          description: formData.description.trim() || null,
-          piece_jointe_url: pieceJointeUrl,
-          repartition_type: formData.repartition_type,
-          repartition_cible: repartitionCible,
-          created_by: user.id,
-        })
-        .select('id')
-        .single();
-
-      if (depError) {
-        setError('Erreur : ' + depError.message);
-        setLoading(false);
-        return;
-      }
-
-      if (newDepense && lots.length > 0) {
-        const lignes = repartition
-          .filter((r) => r.lot.coproprietaire_id)
-          .map((r) => ({
-            depense_id: newDepense.id,
-            coproprietaire_id: r.lot.coproprietaire_id as string,
-            lot_id: r.lot.id,
-            montant_du: r.montant,
-            paye: false,
-            date_paiement: null,
-          }));
-
-        if (lignes.length > 0) {
-          await supabase.from('repartitions_depenses').insert(lignes);
-        }
-      }
+        ...(pieceJointeUrl
+          ? { piece_jointe_url: pieceJointeUrl }
+          : isEdit && pieceJointeActuelle ? {} : { piece_jointe_url: null }),
+      });
+    } catch {
+      result = { error: 'Erreur réseau : vérifiez la liste des dépenses avant de réessayer.' };
+    }
+    if (result.error) {
+      setError(result.error);
+      setLoading(false);
+      return;
     }
 
     setLoading(false);
@@ -347,7 +279,7 @@ export default function DepenseActions({
         titre: '',
         categorie: 'entretien',
         montant: '',
-        date_depense: new Date().toISOString().split('T')[0],
+        date_depense: aujourdhuiParis(),
         description: '',
         repartition_type: 'generale',
         repartition_cible: '',
@@ -370,8 +302,9 @@ export default function DepenseActions({
       {isEdit ? (
         <button
           onClick={() => setIsOpen(true)}
-          className="p-1.5 rounded-lg hover:bg-blue-50 text-gray-400 hover:text-blue-600 transition-colors"
+          className="inline-flex h-8 w-8 items-center justify-center rounded-lg hover:bg-blue-50 text-gray-400 hover:text-blue-600 transition-colors"
           title="Modifier"
+          aria-label="Modifier la dépense"
         >
           <Pencil size={15} />
         </button>
@@ -506,8 +439,9 @@ export default function DepenseActions({
                 <button
                   type="button"
                   onClick={() => setPieceJointeActuelle(null)}
-                  className="ml-auto shrink-0 text-gray-400 hover:text-red-500 transition-colors"
+                  className="ml-auto inline-flex h-8 w-8 shrink-0 items-center justify-center text-gray-400 hover:text-red-500 transition-colors"
                   title="Supprimer la pièce jointe"
+                  aria-label="Supprimer la pièce jointe"
                 >
                   <X size={15} />
                 </button>
@@ -600,16 +534,14 @@ export default function DepenseActions({
 
 export function DepenseDelete({ depenseId, coproprieteId }: { depenseId: string; coproprieteId?: string }) {
   const router = useRouter();
-  const supabase = createClient();
   const [loading, setLoading] = useState(false);
 
   const handleDelete = async () => {
     if (!confirm('Supprimer cette dépense ? Cette action est irréversible.')) return;
     setLoading(true);
-    await supabase.from('repartitions_depenses').delete().eq('depense_id', depenseId);
-    const { error } = await supabase.from('depenses').delete().eq('id', depenseId);
+    const { error } = await supprimerDepense(depenseId).catch(() => ({ error: 'Erreur réseau.' }));
     if (error) {
-      toast.error('Erreur lors de la suppression. Veuillez réessayer.');
+      toast.error(error);
       setLoading(false);
       return;
     }
@@ -629,8 +561,9 @@ export function DepenseDelete({ depenseId, coproprieteId }: { depenseId: string;
     <button
       onClick={handleDelete}
       disabled={loading}
-      className="p-1.5 rounded-lg hover:bg-red-50 text-gray-400 hover:text-red-600 transition-colors disabled:opacity-50"
+      className="inline-flex h-8 w-8 items-center justify-center rounded-lg hover:bg-red-50 text-gray-400 hover:text-red-600 transition-colors disabled:opacity-50"
       title="Supprimer"
+      aria-label="Supprimer la dépense"
     >
       <Trash2 size={15} />
     </button>

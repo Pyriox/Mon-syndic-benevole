@@ -3,7 +3,7 @@ export default function SupportBanner({ userEmail }: { userEmail: string }) {
   return (
     <div
       role="status"
-      className="fixed bottom-24 md:bottom-4 left-1/2 -translate-x-1/2 z-[60] flex w-max max-w-[calc(100vw-2rem)] items-center gap-3 rounded-full bg-purple-700 py-2 pl-4 pr-2 text-xs text-white shadow-lg"
+      className="fixed bottom-24 lg:bottom-4 left-1/2 -translate-x-1/2 z-[60] flex w-max max-w-[calc(100vw-2rem)] items-center gap-3 rounded-full bg-purple-700 py-2 pl-4 pr-2 text-xs text-white shadow-lg"
     >
       <span className="truncate">
         Mode support : vous agissez sur le compte de <strong>{userEmail}</strong>

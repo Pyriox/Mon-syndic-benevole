@@ -7,7 +7,7 @@ import Button from '@/components/ui/Button';
 import Modal from '@/components/ui/Modal';
 import { Lock, AlertTriangle } from 'lucide-react';
 
-export default function CloturerButton({ exerciceId }: { exerciceId: string }) {
+export default function CloturerButton({ exerciceId, disabled }: { exerciceId: string; disabled?: boolean }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -24,7 +24,7 @@ export default function CloturerButton({ exerciceId }: { exerciceId: string }) {
 
   return (
     <>
-      <Button variant="secondary" size="sm" onClick={() => setOpen(true)}>
+      <Button variant="secondary" size="sm" onClick={() => setOpen(true)} disabled={disabled}>
         <Lock size={14} />
         Clôturer l&apos;exercice
       </Button>
@@ -37,8 +37,12 @@ export default function CloturerButton({ exerciceId }: { exerciceId: string }) {
             </div>
             <div>
               <p className="text-sm text-gray-700 leading-relaxed">
-                La clôture est <strong>définitive et irréversible</strong>. Une fois clôturé,
-                l&apos;exercice ne pourra plus être modifié.
+                La clôture est <strong>définitive et irréversible</strong>. Les soldes seront ajoutés aux comptes
+                des copropriétaires et l&apos;exercice ne pourra plus être modifié.
+              </p>
+              <p className="text-sm text-gray-500 mt-2">
+                Les trop-perçus en « Remboursement direct » sont enregistrés comme remboursés :
+                pensez à effectuer les virements.
               </p>
               <p className="text-sm text-gray-500 mt-2">
                 Assurez-vous que les comptes ont été approuvés en Assemblée Générale

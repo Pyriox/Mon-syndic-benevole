@@ -24,51 +24,55 @@ import {
   CoproDashboardKpis,
   SyndicDashboardAlert,
   SyndicDashboardAssemblies,
-  SyndicDashboardBudgetPanels,
   SyndicDashboardHeader,
-  SyndicDashboardMetrics,
   SyndicDashboardTasks,
   SyndicNextAction,
+  SyndicSituation,
   OnboardingChecklist,
   DashboardHeaderSkeleton,
   DashboardAlertSkeleton,
   DashboardKpiGridSkeleton,
   DashboardPanelSkeleton,
 } from './DashboardSections';
+import { SyndicBilanExercice } from './SyndicBilan';
+import AnneeSelector from '@/components/ui/AnneeSelector';
+import { anneeCourante, lireAnnee } from '@/lib/exercice';
 
 async function SupportUnreadBanner() {
+  let count: number | null = null;
   try {
     const supabase = await createClient();
-    const { count } = await supabase
+    ({ count } = await supabase
       .from('support_messages')
       .select('*', { count: 'exact', head: true })
       .eq('author', 'admin')
-      .eq('client_read', false);
-    if (!count || count === 0) return null;
-    return (
-      <Link
-        href="/aide"
-        className="flex items-center gap-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 hover:bg-blue-100 transition-colors"
-      >
-        <div className="relative shrink-0">
-          <MessageSquare size={18} className="text-blue-600" />
-          <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-blue-500 ring-2 ring-blue-50" />
-        </div>
-        <div className="flex-1 min-w-0">
-          <p className="text-sm font-semibold text-blue-800">
-            {count === 1 ? 'Nouveau message du support' : `${count} nouveaux messages du support`}
-          </p>
-          <p className="text-xs text-blue-600 mt-0.5">Cliquez pour consulter votre demande dans Aide &amp; Contact.</p>
-        </div>
-        <span className="shrink-0 text-xs font-semibold text-blue-600">Voir →</span>
-      </Link>
-    );
+      .eq('client_read', false));
   } catch {
     return null;
   }
+  if (!count) return null;
+  return (
+    <Link
+      href="/aide"
+      className="flex items-center gap-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 hover:bg-blue-100 transition-colors"
+    >
+      <div className="relative shrink-0">
+        <MessageSquare size={18} className="text-blue-600" />
+        <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-blue-500 ring-2 ring-blue-50" />
+      </div>
+      <div className="flex-1 min-w-0">
+        <p className="text-sm font-semibold text-blue-800">
+          {count === 1 ? 'Nouveau message du support' : `${count} nouveaux messages du support`}
+        </p>
+        <p className="text-xs text-blue-600 mt-0.5">Cliquez pour consulter votre demande dans Aide &amp; Contact.</p>
+      </div>
+      <span className="shrink-0 text-xs font-semibold text-blue-600">Voir →</span>
+    </Link>
+  );
 }
 
-export default async function DashboardPage() {
+export default async function DashboardPage({ searchParams }: { searchParams: Promise<{ annee?: string }> }) {
+  const annee = lireAnnee((await searchParams).annee) ?? anneeCourante();
   const { user, selectedCoproId, role: userRole, copro: copropriete, trialUsed } = await requireCoproAccess();
   const scopeId = selectedCoproId ?? 'none';
   const syndicFirstName = (user.user_metadata?.prenom as string | undefined) ?? null;
@@ -93,16 +97,21 @@ export default async function DashboardPage() {
           />
         </Suspense>
       ) : (
-        <Suspense fallback={<DashboardHeaderSkeleton />}>
-          <SyndicDashboardHeader coproId={scopeId} coproprieteName={copropriete?.nom ?? null} firstName={syndicFirstName} />
-        </Suspense>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <Suspense fallback={<DashboardHeaderSkeleton />}>
+            <SyndicDashboardHeader coproId={scopeId} coproprieteName={copropriete?.nom ?? null} firstName={syndicFirstName} />
+          </Suspense>
+          {copropriete && (
+            <Suspense fallback={null}>
+              <AnneeSelector annee={annee} />
+            </Suspense>
+          )}
+        </div>
       )}
 
-      {copropriete && (
-        <PageHelp tone={userRole === 'copropriétaire' ? 'slate' : 'blue'}>
-          {userRole === 'copropriétaire'
-            ? 'Retrouvez ici vos soldes, documents partagés et prochaines échéances liées à votre copropriété.'
-            : 'Ce tableau de bord centralise les points de gestion quotidiens : budget, appels de fonds, incidents et assemblées générales.'}
+      {copropriete && userRole === 'copropriétaire' && (
+        <PageHelp tone="slate">
+          Retrouvez ici vos soldes, documents partagés et prochaines échéances liées à votre copropriété.
         </PageHelp>
       )}
 
@@ -172,15 +181,15 @@ export default async function DashboardPage() {
             </SectionErrorBoundary>
           </Suspense>
 
-          <Suspense fallback={<DashboardKpiGridSkeleton columns={3} />}>
+          <Suspense key={annee} fallback={<DashboardKpiGridSkeleton columns={3} />}>
             <SectionErrorBoundary>
-              <SyndicDashboardMetrics coproId={scopeId} />
+              <SyndicBilanExercice coproId={scopeId} coproprieteNom={copropriete.nom} annee={annee} />
             </SectionErrorBoundary>
           </Suspense>
 
-          <Suspense fallback={<DashboardPanelSkeleton cards={2} />}>
+          <Suspense fallback={<DashboardKpiGridSkeleton columns={3} />}>
             <SectionErrorBoundary>
-              <SyndicDashboardBudgetPanels coproId={scopeId} />
+              <SyndicSituation coproId={scopeId} />
             </SectionErrorBoundary>
           </Suspense>
 
@@ -195,6 +204,11 @@ export default async function DashboardPage() {
               <SyndicDashboardAssemblies coproId={scopeId} />
             </SectionErrorBoundary>
           </Suspense>
+
+          <PageHelp tone="blue">
+            Ce tableau de bord présente l’exercice choisi (budget voté, appelé, encaissé, dépensé) et la situation du moment.
+            Changez d’année avec les flèches en haut de page.
+          </PageHelp>
         </>
       )}
     </div>

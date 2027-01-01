@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildPersonalDetailRows, computeAppelLignes, splitPostesByVersements } from '../appel-repartition';
+import { buildAppelPostes, buildPersonalDetailRows, computeAppelLignes, repartirVersements, splitPostesByVersements } from '../appel-repartition';
 
 const lot = (id: string, coproprietaire: string, tantiemes: number, groupes: string[] = []) => ({
   id, coproprietaire_id: coproprietaire, tantiemes, groupes_repartition: groupes, tantiemes_groupes: {},
@@ -47,6 +47,18 @@ describe('répartition des appels de fonds', () => {
       { coproprietaire_id: 'c1', montant: 1100, montant_fonds_travaux: 100 },
       { coproprietaire_id: 'c2', montant: 100, montant_fonds_travaux: 100 },
     ] });
+  });
+
+  it('absorbe les centimes pour que lignes et postes totalisent exactement l’appel', () => {
+    const appel = {
+      montant_total: 560,
+      description: JSON.stringify([{ libelle: 'Assurance', montant: 279.99 }, { libelle: 'Entretien', montant: 280 }]),
+    };
+    const result = computeAppelLignes(appel, [lot('l1', 'c1', 333), lot('l2', 'c2', 333), lot('l3', 'c3', 334)]);
+
+    expect('lignes' in result && sumCents(result.lignes)).toBe(56000);
+    expect(sumCents(buildAppelPostes(appel))).toBe(56000);
+    expect(repartirVersements(1000, 3)).toEqual([333.33, 333.33, 333.34]);
   });
 
   it('totalise le montant dû dans le détail personnel, report compris', () => {

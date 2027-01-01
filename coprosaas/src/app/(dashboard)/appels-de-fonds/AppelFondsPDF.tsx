@@ -8,7 +8,7 @@ import autoTable from 'jspdf-autotable';
 import { FileDown } from 'lucide-react';
 import { buildAppelFondsPdfFileName } from '@/lib/pdf-filenames';
 import { formatDate, LABELS_CATEGORIE } from '@/lib/utils';
-import { buildPersonalDetailRows, isFondsTravauxPoste } from '@/lib/appel-repartition';
+import { buildAppelPostes, buildPersonalDetailRows } from '@/lib/appel-repartition';
 import { addPdfFooters, drawPdfHero, drawPdfInfoCard, drawPdfSectionTitle, ensurePdfSpace, formatPdfEuros, PDF_COLORS } from '@/lib/pdf';
 
 interface Poste { libelle: string; categorie: string; montant: number }
@@ -105,24 +105,17 @@ export function buildAppelFondsPDF(appel: AppelForPDF): jsPDF {
   });
 
   // ── Postes de charges ─────────────────────────────────────
-  const postes = parsePostes(appel.description);
+  const postes = parsePostes(appel.description) ? buildAppelPostes(appel) : null;
   if (postes && postes.length > 0) {
     y = drawPdfSectionTitle(doc, 'Détail des postes de charges', y, PDF_COLORS.indigo);
-    const ftAlurRow: [string, string, string][] =
-      (appel.montant_fonds_travaux ?? 0) > 0 && !postes.some(isFondsTravauxPoste)
-        ? [['Fonds travaux ALUR', 'Fonds travaux', formatPdfEuros(appel.montant_fonds_travaux!)]]
-        : [];
     autoTable(doc, {
       startY: y,
       head: [['Libellé', 'Catégorie', 'Montant (€)']],
-      body: [
-        ...postes.map((p) => [
-          p.libelle,
-          LABELS_CATEGORIE[p.categorie as keyof typeof LABELS_CATEGORIE] ?? p.categorie,
-          formatPdfEuros(p.montant),
-        ] as [string, string, string]),
-        ...ftAlurRow,
-      ],
+      body: postes.map((p) => [
+        p.libelle,
+        LABELS_CATEGORIE[p.categorie as keyof typeof LABELS_CATEGORIE] ?? p.categorie ?? 'Autre',
+        formatPdfEuros(p.montant),
+      ] as [string, string, string]),
       foot: [['TOTAL', '', formatPdfEuros(appel.montant_total)]],
       headStyles: { fillColor: PDF_COLORS.indigo, fontSize: 9, fontStyle: 'bold' },
       footStyles: { fillColor: PDF_COLORS.midGray, textColor: [17, 24, 39], fontStyle: 'bold', fontSize: 9 },
@@ -249,7 +242,7 @@ export function buildAvisPersonnelPDF(
     doc.setFontSize(8.5);
     doc.setTextColor(...PDF_COLORS.slate);
     doc.text(
-      `Régularisation imputée : ${regularisationAjustement > 0 ? 'débit' : 'crédit'} ${formatPdfEuros(regularisationAjustement)} (inclus dans le total à régler)`,
+      `Report ${regularisationAjustement > 0 ? 'd’un solde dû' : 'd’un avoir'} : ${formatPdfEuros(Math.abs(regularisationAjustement))} (inclus dans le total à régler)`,
       mL,
       y,
     );
@@ -342,7 +335,7 @@ export default function AppelFondsPDF({ appel }: AppelFondsPDFProps) {
         type="button"
         onClick={handleExport}
         title="Télécharger le PDF"
-        className="p-1.5 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded-lg transition-colors"
+        className="inline-flex h-8 w-8 items-center justify-center text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded-lg transition-colors"
       >
         <FileDown size={15} />
       </button>

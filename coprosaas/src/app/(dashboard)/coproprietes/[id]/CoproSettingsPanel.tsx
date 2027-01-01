@@ -163,11 +163,7 @@ export default function CoproSettingsPanel({
   const isDirty = currentSnapshot !== savedSnapshot;
 
   useEffect(() => {
-    if (!isDirty) {
-      setLeaveModalOpen(false);
-      setPendingNavigationHref(null);
-      return undefined;
-    }
+    if (!isDirty) return undefined;
 
     const handleDocumentClick = (event: MouseEvent) => {
       const target = event.target;
@@ -537,7 +533,7 @@ export default function CoproSettingsPanel({
         </div>
       )}
 
-      <Modal isOpen={leaveModalOpen} onClose={closeLeaveModal} title="Modifications non enregistrées" size="sm">
+      <Modal isOpen={leaveModalOpen && isDirty} onClose={closeLeaveModal} title="Modifications non enregistrées" size="sm">
         <div className="space-y-4">
           <p className="text-sm text-gray-700">
             Vous avez des modifications non enregistrées. Enregistrez-les maintenant ou quittez la page en les abandonnant.
@@ -647,10 +643,10 @@ export default function CoproSettingsPanel({
                     type="button"
                     onClick={() => handleRemoveKey(key)}
                     disabled={!specialChargesEnabled}
-                    className="rounded p-0.5 text-blue-500 hover:bg-white hover:text-red-600 disabled:cursor-not-allowed disabled:text-slate-300 disabled:hover:bg-transparent"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-blue-500 hover:bg-white hover:text-red-600 disabled:cursor-not-allowed disabled:text-slate-300 disabled:hover:bg-transparent"
                     title={`Retirer la clé ${key}`}
                   >
-                    <X size={11} />
+                    <X size={14} />
                   </button>
                 </span>
               ))}
@@ -750,6 +746,7 @@ export default function CoproSettingsPanel({
                             <td className="w-[200px] px-4 py-3">
                               <input
                                 type="number"
+                                aria-label={`Charges générales — lot ${lot.numero}`}
                                 min="0"
                                 step="0.01"
                                 value={lot.tantiemes}
@@ -805,6 +802,7 @@ export default function CoproSettingsPanel({
                             <td className="min-w-[150px] px-4 py-3">
                               <input
                                 type="number"
+                                aria-label={`Charges générales — lot ${lot.numero}`}
                                 min="0"
                                 step="0.01"
                                 value={lot.tantiemes}
@@ -819,6 +817,7 @@ export default function CoproSettingsPanel({
                               <td key={`${lot.id}-${key}`} className="min-w-[150px] px-4 py-3">
                                 <input
                                   type="number"
+                                  aria-label={`${key} — lot ${lot.numero}`}
                                   min="0"
                                   step="0.01"
                                   value={lot.keyValues[key] ?? ''}

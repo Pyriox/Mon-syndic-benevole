@@ -33,8 +33,13 @@ export async function POST(
     return NextResponse.json({ message: 'Seuls les appels en brouillon peuvent être émis.' }, { status: 409 });
   }
 
-  const repartition = computeAppelLignes(appel, await fetchRepartitionLots(admin, appel.copropriete_id));
+  const lots = await fetchRepartitionLots(admin, appel.copropriete_id);
+  const repartition = computeAppelLignes(appel, lots);
   if ('error' in repartition) return NextResponse.json({ message: repartition.error }, { status: 422 });
+  const sansProprietaire = lots.filter((lot) => !lot.coproprietaire_id).length;
+  const alerteLots = sansProprietaire > 0
+    ? ` Attention : ${sansProprietaire} lot(s) sans copropriétaire, leur quote-part a été répartie sur les autres.`
+    : '';
 
   const { data: publication, error } = await admin.rpc('publier_appel', {
     p_appel_id: appelId,
@@ -112,7 +117,7 @@ export async function POST(
 
   if (promptEmailSend) {
     return NextResponse.json({
-      message: "Appel publié · L'échéance est dans 30 jours. Voulez-vous envoyer l'avis par e-mail aux copropriétaires maintenant ?",
+      message: `Appel publié · L'échéance est dans 30 jours. Voulez-vous envoyer l'avis par e-mail aux copropriétaires maintenant ?${alerteLots}`,
       sent: 0,
       promptEmailSend: true,
     });
@@ -120,7 +125,7 @@ export async function POST(
 
   if (!sendImmediately) {
     return NextResponse.json({
-      message: `Appel publié · L'avis sera envoyé automatiquement 30 jours avant l'échéance.`,
+      message: `Appel publié · L'avis sera envoyé automatiquement 30 jours avant l'échéance.${alerteLots}`,
       sent: 0,
       deferred: true,
     });
@@ -138,7 +143,7 @@ export async function POST(
     }));
   } catch (emailError) {
     console.error('[appels-de-fonds/publier] envoi des avis impossible :', emailError);
-    return NextResponse.json({ message: "Appel publié, mais les avis n'ont pas pu être envoyés. Utilisez « Envoyer ».", sent: 0 });
+    return NextResponse.json({ message: `Appel publié, mais les avis n'ont pas pu être envoyés. Utilisez « Envoyer ».${alerteLots}`, sent: 0 });
   }
 
   if (sent > 0) {
@@ -158,7 +163,7 @@ export async function POST(
 
   const failures = failed > 0 ? ` ${failed} échec(s) d'envoi.` : '';
   return NextResponse.json({
-    message: `Appel publié · ${sent} avis envoyé(s) par e-mail.${failures}${report ? ' Report de solde de régularisation appliqué.' : ''}`,
+    message: `Appel publié · ${sent} avis envoyé(s) par e-mail.${failures}${report ? ' Report de solde antérieur appliqué.' : ''}${alerteLots}`,
     sent,
   });
 }

@@ -103,11 +103,13 @@ export default function LotActions({ coproprieteId, showLabel, lot, canAdd, lotL
     <>
       {isEdit ? (
         <button
+          type="button"
           onClick={handleOpen}
           title="Modifier ce lot"
-          className="p-1.5 rounded-lg text-gray-400 hover:text-blue-600 hover:bg-blue-50 transition-colors"
+          aria-label={`Modifier le lot ${lot?.numero}`}
+          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 hover:text-blue-600 hover:bg-blue-50 transition-colors"
         >
-          <Pencil size={15} />
+          <Pencil size={16} />
         </button>
       ) : canAdd === false ? (
         <button
@@ -187,11 +189,14 @@ export function LotDelete({ lotId, lotNumero, coproprieteId }: LotDeleteProps) {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [error, setError] = useState('');
 
   const handleDelete = async () => {
     setLoading(true);
+    setError('');
     const result = await deleteLot(lotId, coproprieteId);
-    if (result.error) { setLoading(false); return; }
+    setLoading(false);
+    if (result.error) { setError(result.error); return; }
     setConfirmOpen(false);
     router.refresh();
   };
@@ -199,11 +204,13 @@ export function LotDelete({ lotId, lotNumero, coproprieteId }: LotDeleteProps) {
   return (
     <>
       <button
-        onClick={() => setConfirmOpen(true)}
+        type="button"
+        onClick={() => { setError(''); setConfirmOpen(true); }}
         title="Supprimer ce lot"
-        className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors"
+        aria-label={`Supprimer le lot ${lotNumero}`}
+        className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors"
       >
-        <Trash2 size={15} />
+        <Trash2 size={16} />
       </button>
 
       <Modal
@@ -222,6 +229,7 @@ export function LotDelete({ lotId, lotNumero, coproprieteId }: LotDeleteProps) {
               Cette action est irréversible.
             </p>
           </div>
+          {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
           <div className="flex gap-3 pt-1">
             <Button
               type="button"

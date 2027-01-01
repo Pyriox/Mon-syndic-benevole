@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { stripe, STRIPE_PRICES } from '@/lib/stripe';
+import { findCoproCustomerId, isForeignCustomer, isMissingStripeResource, listLiveSubscriptions } from '@/lib/stripe-subscriptions';
 import { rateLimit } from '@/lib/rate-limit';
 
 export async function POST(req: NextRequest) {
@@ -51,9 +52,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Copropriété introuvable.' }, { status: 404 });
     }
 
-    // Vérifier qu'il n'y a pas déjà un abonnement actif pour cette copropriété
-    if (copro.stripe_subscription_id) {
-      return NextResponse.json({ error: 'Cette copropriété possède déjà un abonnement. Utilisez le portail pour le modifier.' }, { status: 409 });
+    // Deux onglets : une seule ouverture de paiement à la fois par copropriété
+    if (!await rateLimit(`stripe-checkout-lock:${coproprieteid}`, 1, 5_000)) {
+      return NextResponse.json({ error: 'Un paiement est déjà en cours d’ouverture. Patientez quelques secondes.' }, { status: 429 });
     }
 
     // L'essai gratuit est accordé une fois par copropriété
@@ -62,8 +63,7 @@ export async function POST(req: NextRequest) {
     const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://www.mon-syndic-benevole.fr';
 
     // Créer ou récupérer le customer Stripe propre à cette copropriété
-    let customerId: string;
-    let needsPersist = !copro.stripe_customer_id;
+    let customerId: string | null = null;
 
     const createBrandNewCustomer = async () => {
       const customer = await stripe.customers.create({
@@ -75,46 +75,40 @@ export async function POST(req: NextRequest) {
       return customer.id;
     };
 
-    const createFreshCustomer = async () => {
-      // Essaie de trouver un customer Stripe existant et vérifiable par métadonnée
-      const searched = await stripe.customers.search({
-        query: `metadata['copropriete_id']:'${coproprieteid}'`,
-        limit: 5,
-      });
-      for (const candidate of searched.data) {
-        if (candidate.deleted) continue;
-        // Vérifier qu'il est bien récupérable dans l'environnement actuel
-        try {
-          const verified = await stripe.customers.retrieve(candidate.id);
-          if (!(verified as { deleted?: boolean }).deleted) return verified.id;
-        } catch { continue; }
-      }
-      return createBrandNewCustomer();
-    };
-
     if (copro.stripe_customer_id) {
       // Vérifier que le customer existe toujours dans Stripe
       try {
         const existing = await stripe.customers.retrieve(copro.stripe_customer_id);
-        if ((existing as { deleted?: boolean }).deleted) throw new Error('deleted');
-        customerId = existing.id;
-      } catch {
-        // Customer supprimé ou introuvable → effacer de la DB et en recréer un propre
-        needsPersist = true;
-        customerId = await createBrandNewCustomer();
+        if (!(existing as { deleted?: boolean }).deleted && !isForeignCustomer(existing, user.id)) {
+          customerId = existing.id;
+        }
+      } catch (err) {
+        if (!isMissingStripeResource(err)) throw err;
       }
     } else {
-      customerId = await createFreshCustomer();
+      customerId = await findCoproCustomerId(coproprieteid, user.id);
     }
+    customerId ??= await createBrandNewCustomer();
 
     // Persister immédiatement le stripe_customer_id en base pour que doStripeSync
     // puisse le retrouver directement (sans passer par la recherche Stripe qui a un délai)
-    if (needsPersist) {
+    if (customerId !== copro.stripe_customer_id) {
       const adminClient = createAdminClient();
-      await adminClient
+      const { error: persistError } = await adminClient
         .from('coproprietes')
         .update({ stripe_customer_id: customerId })
         .eq('id', coproprieteid);
+      if (persistError) throw new Error(persistError.message);
+    }
+
+    // Les paiements ouverts ailleurs sont fermés, puis on vérifie chez Stripe qu'aucun abonnement
+    // n'est vivant (la base peut être en retard d'un webhook, dans les deux sens).
+    const openSessions = await stripe.checkout.sessions.list({ customer: customerId, status: 'open', limit: 100 });
+    await Promise.all(openSessions.data.map((open) => stripe.checkout.sessions.expire(open.id).catch(() => undefined)));
+
+    const live = await listLiveSubscriptions(customerId, copro.stripe_subscription_id);
+    if (live.length > 0) {
+      return NextResponse.json({ error: 'Cette copropriété possède déjà un abonnement. Utilisez le portail pour le modifier.' }, { status: 409 });
     }
 
     const session = await stripe.checkout.sessions.create({

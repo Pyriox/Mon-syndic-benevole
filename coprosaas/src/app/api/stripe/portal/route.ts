@@ -3,7 +3,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { stripe } from '@/lib/stripe';
-import Stripe from 'stripe';
+import { FOREIGN_CUSTOMER_ERROR, isForeignCustomer, isMissingStripeResource } from '@/lib/stripe-subscriptions';
 
 export async function POST(req: NextRequest) {
   const supabase = await createClient();
@@ -28,13 +28,17 @@ export async function POST(req: NextRequest) {
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://www.mon-syndic-benevole.fr';
 
   try {
+    const customer = await stripe.customers.retrieve(copro.stripe_customer_id);
+    if (isForeignCustomer(customer, user.id)) {
+      return NextResponse.json({ error: FOREIGN_CUSTOMER_ERROR }, { status: 403 });
+    }
     const session = await stripe.billingPortal.sessions.create({
       customer: copro.stripe_customer_id,
       return_url: `${siteUrl}/abonnement`,
     });
     return NextResponse.json({ url: session.url });
   } catch (err) {
-    if (err instanceof Stripe.errors.StripeInvalidRequestError && err.code === 'resource_missing') {
+    if (isMissingStripeResource(err)) {
       return NextResponse.json({ error: 'Le client Stripe associé à cette copropriété est introuvable. Veuillez contacter le support.' }, { status: 404 });
     }
     throw err;

@@ -1,35 +1,68 @@
 // ============================================================
-// Requêtes mises en cache côté serveur (Next.js unstable_cache)
+// Requêtes côté serveur du tableau de bord et de la navigation.
 // Utilise le client service role (admin) pour ne pas dépendre des
 // cookies de session — les données sont scopées par userId / coproId.
 //
-// TTL : 30 s pour les données de navigation et notifications.
-// La fraîcheur est suffisante : un incident créé apparaîtra dans
-// les 30 secondes, ce qui est acceptable pour une cloche de notifs.
+// Les montants du tableau de bord ne sont pas mis en cache entre deux
+// requêtes (React cache uniquement) : un paiement ou une dépense doit
+// être visible immédiatement. Seules les données de navigation et les
+// notifications passent par unstable_cache.
 //
 // Tags d'invalidation :
 //   layout-{userId}            → getDashboardLayoutData
 //   lots-{coproId}             → getLots
 //   coproprietaires-{coproId}  → getCoproprietaires
+//   dashboard-{coproId}        → notifications
 // ============================================================
+import { cache } from 'react';
 import { unstable_cache, revalidateTag } from 'next/cache';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { buildDashboardExpenseSnapshot, buildDashboardUnpaidSnapshot, isDashboardUnpaidActiveStatus } from '@/lib/dashboard-data';
+import { buildDashboardUnpaidSnapshot } from '@/lib/dashboard-data';
 import { buildCoproBellNotifications, buildSyndicBellNotifications } from '@/lib/notification-hierarchy';
+import {
+  arrondi,
+  construireBilan,
+  echeancesACreer,
+  estAppelEmis,
+  premiereAnneeDisponible,
+  type AgBrute,
+  type AppelBrut,
+  type DepenseBrute,
+  type LigneBrute,
+  type ResolutionBrute,
+} from '@/lib/bilan-exercice';
+import { aujourdhuiParis, exerciceAppel } from '@/lib/exercice';
 import type { AppNotification } from '@/types';
 
-function assertSupabaseSuccess(
-  context: string,
-  result: { error?: { message?: string } | null },
-) {
+type SupabaseResult = { data?: unknown; error?: { message?: string } | null };
+
+function assertSupabaseSuccess(context: string, result: SupabaseResult) {
   if (result.error) {
     throw new Error(`[${context}] ${result.error.message ?? 'Supabase query failed'}`);
   }
 }
 
+const TAILLE_PAGE = 1000;
+
+/** Lit toutes les lignes : PostgREST en renvoie 1 000 au maximum par requête. */
+async function toutesLesLignes<T>(
+  context: string,
+  requete: (debut: number, fin: number) => PromiseLike<SupabaseResult>,
+): Promise<T[]> {
+  const lignes: T[] = [];
+  for (let debut = 0; ; debut += TAILLE_PAGE) {
+    const resultat = await requete(debut, debut + TAILLE_PAGE - 1);
+    assertSupabaseSuccess(context, resultat);
+    const page = (resultat.data ?? []) as T[];
+    lignes.push(...page);
+    if (page.length < TAILLE_PAGE) return lignes;
+  }
+}
+
 function safeRevalidateTag(tag: string) {
   try {
-    revalidateTag(tag, 'default');
+    // Expiration immédiate : la page suivante ne doit pas resservir l'ancienne valeur.
+    revalidateTag(tag, { expire: 0 });
   } catch {
     // Les tests unitaires exécutent parfois ces helpers hors contexte App Router.
   }
@@ -121,528 +154,297 @@ export function getCoproprietaires(coproId: string) {
   )();
 }
 
-// ── Notifications syndic ──────────────────────────────────────────────────────
-// Cache : 30 secondes par copropriété
-export const getSyndicNotifications = unstable_cache(
-  async (coproId: string): Promise<AppNotification[]> => {
-    const snapshot = await getSyndicDashboardSnapshot(coproId);
-    return buildSyndicBellNotifications(snapshot);
-  },
-  ['syndic-notifications'],
-  { revalidate: 30 },
-);
+// ── Données de gestion d'une copropriété (une seule lecture par requête) ─────
+const chargerDonneesCopro = cache(async (coproId: string) => {
+  const admin = createAdminClient();
 
-// ── Notifications copropriétaire ──────────────────────────────────────────────
-// Cache : 30 secondes par utilisateur + copropriété
-export const getCoproNotifications = unstable_cache(
-  async (userId: string, coproId: string): Promise<AppNotification[]> => {
-    const admin = createAdminClient();
-    const [snapshot, incidentsResult] = await Promise.all([
-      getCoproprietaireDashboardSnapshot(userId, coproId),
+  const [appels, depenses, ags, coproprietaires, incidents, exercices, lotsResult] = await Promise.all([
+    // select('*') : la colonne « exercice » n'existe qu'après sa migration.
+    toutesLesLignes<AppelBrut>('dashboard appels', (debut, fin) =>
+      admin.from('appels_de_fonds').select('*').eq('copropriete_id', coproId).order('id').range(debut, fin)),
+    toutesLesLignes<DepenseBrute>('dashboard depenses', (debut, fin) =>
+      admin.from('depenses').select('id, titre, montant, date_depense, categorie').eq('copropriete_id', coproId).order('id').range(debut, fin)),
+    toutesLesLignes<AgBrute>('dashboard assemblees', (debut, fin) =>
+      admin.from('assemblees_generales').select('id, titre, date_ag, statut, pv_envoye_le').eq('copropriete_id', coproId).order('id').range(debut, fin)),
+    toutesLesLignes<{ id: string; solde: number | null }>('dashboard coproprietaires', (debut, fin) =>
+      admin.from('coproprietaires').select('id, solde').eq('copropriete_id', coproId).order('id').range(debut, fin)),
+    toutesLesLignes<{ id: string; titre: string; statut: string; priorite: string; date_declaration: string; nature?: string | null }>('dashboard incidents', (debut, fin) =>
+      admin.from('incidents').select('id, titre, statut, priorite, date_declaration, nature').eq('copropriete_id', coproId).neq('statut', 'resolu').order('id').range(debut, fin)),
+    toutesLesLignes<{ annee: number; statut: string }>('dashboard exercices', (debut, fin) =>
+      admin.from('exercices').select('annee, statut').eq('copropriete_id', coproId).order('annee').range(debut, fin)),
+    admin.from('lots').select('id', { count: 'exact', head: true }).eq('copropriete_id', coproId),
+  ]);
+  assertSupabaseSuccess('dashboard lots', lotsResult);
+
+  // Les identifiants sont envoyés par paquets pour ne pas dépasser la longueur d'URL.
+  const parPaquets = async <T,>(ids: string[], lire: (paquet: string[]) => Promise<T[]>) => {
+    const paquets: string[][] = [];
+    for (let i = 0; i < ids.length; i += 100) paquets.push(ids.slice(i, i + 100));
+    return (await Promise.all(paquets.map(lire))).flat();
+  };
+
+  const [resolutions, lignes] = await Promise.all([
+    parPaquets(ags.map((ag) => ag.id), (ids) => toutesLesLignes<ResolutionBrute>('dashboard resolutions', (debut, fin) =>
       admin
-        .from('incidents')
-        .select('id, titre, statut, priorite')
-        .eq('copropriete_id', coproId)
-        .in('statut', ['ouvert', 'en_cours'])
-        .order('priorite', { ascending: false })
-        .limit(3),
-    ]);
-
-    assertSupabaseSuccess('dashboard copro notifications incidents', incidentsResult);
-
-    if (!snapshot.fiche) return [];
-
-    return buildCoproBellNotifications({
-      solde: snapshot.solde,
-      chargesImpayees: snapshot.chargesImpayees,
-      prochaineAG: snapshot.prochaineAG,
-      joursAvantAG: snapshot.joursAvantAG,
-      incidentsActifs: (incidentsResult.data ?? []).map((incident) => ({
-        id: incident.id,
-        titre: incident.titre,
-        statut: incident.statut,
-        priorite: incident.priorite,
-      })),
-      balanceEvents: snapshot.balanceEvents,
-    });
-  },
-  ['copropriétaire-notifications'],
-  { revalidate: 30 },
-);
-
-// ── Dashboard syndic : snapshot agrégé pour streaming + cache court ──────────
-export function getSyndicDashboardSnapshot(coproId: string) {
-  return unstable_cache(
-    async () => {
-      if (!coproId || coproId === 'none') {
-      return {
-        currentYear: new Date().getFullYear(),
-        prevYear: new Date().getFullYear() - 1,
-        nbLots: 0,
-        nbCoproprietaires: 0,
-        hasProvisions: false,
-        totalProvisions: 0,
-        totalFondsTravaux: 0,
-        totalDepensesAvecFT: 0,
-        ecartPrevisionnel: 0,
-        tendanceDepenses: 'nouveau' as const,
-        pctTendance: 0,
-        totalMontantImpaye: 0,
-        nbImpayes: 0,
-        nbLignesImpayees: 0,
-        nbIncidentsOuverts: 0,
-        depenses: [] as Array<{ id: string; titre: string; montant: number; date_depense: string; categorie: string }>,
-        repartitionBudget: [] as Array<{ cat: string; total: number; pct: number }>,
-        totalBudget: 0,
-        assemblees: [] as Array<{ id: string; titre: string; date_ag: string; statut: string }>,
-        nbImpayes60j: 0,
-        montantImpayes60j: 0,
-        incidentsAnciens: [] as Array<{ id: string; titre: string; statut: string; priorite: string; date_declaration: string }>,
-        agUrgente: false,
-        prochaineAG: null as { id: string; titre: string; date_ag: string; statut: string } | null,
-        joursAvantAG: null as number | null,
-        agEnCours: null as { id: string; titre: string; date_ag: string } | null,
-        agTermineeSansPV: null as { id: string; titre: string; date_ag: string } | null,
-        nbAppelsBrouillon: 0,
-        appelsSansEmail: [] as Array<{ id: string; titre: string; date_echeance: string | null }>,
-        prochainAppelAVenir: null as { id: string; titre: string; date_echeance: string } | null,
-      };
-    }
-
-    const admin = createAdminClient();
-    const now = new Date();
-    const nowTs = now.getTime();
-    const todayStr = now.toISOString().split('T')[0];
-    const sixtyDaysAgoStr = new Date(nowTs - 60 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-    const currentYear = now.getFullYear();
-    const prevYear = currentYear - 1;
-
-    const [
-      lotsResult,
-      coproprietairesResult,
-      depensesResult,
-      depensesAllResult,
-      depensesAnPasseResult,
-      incidentsResult,
-      assembleesResult,
-      appelsEchusResult,
-      appelsProvisionsResult,
-      agEnCoursResult,
-      agTermineeSansPVResult,
-      appelsBrouillonResult,
-      appelsSansEmailResult,
-      prochainAppelAVenirResult,
-    ] = await Promise.all([
-      admin.from('lots').select('id', { count: 'exact', head: true }).eq('copropriete_id', coproId),
-      admin.from('coproprietaires').select('id', { count: 'exact', head: true }).eq('copropriete_id', coproId),
+        .from('resolutions')
+        .select('id, ag_id, titre, statut, type_resolution, budget_postes, fonds_travaux_montant, montant_travaux')
+        .in('ag_id', ids)
+        .in('type_resolution', ['budget_previsionnel', 'revision_budget', 'fonds_travaux', 'revision_fonds_travaux', 'calendrier_financement', 'travaux'])
+        .order('id')
+        .range(debut, fin))),
+    parPaquets(appels.filter(estAppelEmis).map((appel) => appel.id), (ids) => toutesLesLignes<LigneBrute>('dashboard lignes', (debut, fin) =>
       admin
-        .from('depenses')
-        .select('id, titre, montant, date_depense, categorie')
-        .eq('copropriete_id', coproId)
-        .gte('date_depense', `${currentYear}-01-01`)
-        .lt('date_depense', `${currentYear + 1}-01-01`)
-        .order('date_depense', { ascending: false })
-        .limit(5),
-      admin
-        .from('depenses')
-        .select('categorie, montant')
-        .eq('copropriete_id', coproId)
-        .gte('date_depense', `${currentYear}-01-01`)
-        .lt('date_depense', `${currentYear + 1}-01-01`),
-      admin
-        .from('depenses')
-        .select('montant')
-        .eq('copropriete_id', coproId)
-        .gte('date_depense', `${prevYear}-01-01`)
-        .lt('date_depense', `${prevYear + 1}-01-01`),
-      admin
-        .from('incidents')
-        .select('id, titre, statut, priorite, date_declaration')
-        .eq('copropriete_id', coproId)
-        .neq('statut', 'resolu')
-        .order('date_declaration', { ascending: false })
-        .limit(5),
-      admin
-        .from('assemblees_generales')
-        .select('id, titre, date_ag, statut')
-        .eq('copropriete_id', coproId)
-        .gte('date_ag', now.toISOString())
-        .neq('statut', 'terminee')
-        .neq('statut', 'annulee')
-        .order('date_ag', { ascending: true })
-        .limit(3),
-      admin
-        .from('appels_de_fonds')
-        .select('id, statut, date_echeance, lignes_appels_de_fonds(id, coproprietaire_id, montant_du, paye)')
-        .eq('copropriete_id', coproId)
-        .in('statut', ['publie', 'confirme'])
-        .lt('date_echeance', todayStr),
-      admin
-        .from('appels_de_fonds')
-        .select('montant_total, type_appel, montant_fonds_travaux')
-        .eq('copropriete_id', coproId)
-        .gte('date_echeance', `${currentYear}-01-01`)
-        .lt('date_echeance', `${currentYear + 1}-01-01`),
-      admin
-        .from('assemblees_generales')
-        .select('id, titre, date_ag, statut')
-        .eq('copropriete_id', coproId)
-        .eq('statut', 'en_cours')
-        .order('date_ag', { ascending: false })
-        .limit(1),
-      admin
-        .from('assemblees_generales')
-        .select('id, titre, date_ag')
-        .eq('copropriete_id', coproId)
-        .eq('statut', 'terminee')
-        .is('pv_envoye_le', null)
-        .gte('date_ag', new Date(nowTs - 60 * 24 * 60 * 60 * 1000).toISOString())
-        .order('date_ag', { ascending: false })
-        .limit(1),
-      admin
-        .from('appels_de_fonds')
-        .select('id', { count: 'exact', head: true })
-        .eq('copropriete_id', coproId)
-        .eq('statut', 'brouillon'),
-      admin
-        .from('appels_de_fonds')
-        .select('id, titre, date_echeance')
-        .eq('copropriete_id', coproId)
-        .eq('statut', 'publie')
-        .is('emailed_at', null)
-        .order('date_echeance', { ascending: true })
-        .limit(5),
-      admin
-        .from('appels_de_fonds')
-        .select('id, titre, date_echeance')
-        .eq('copropriete_id', coproId)
-        .eq('statut', 'publie')
-        .not('emailed_at', 'is', null)
-        .gte('date_echeance', todayStr)
-        .order('date_echeance', { ascending: true })
-        .limit(1),
-    ]);
+        .from('lignes_appels_de_fonds')
+        .select('appel_de_fonds_id, coproprietaire_id, montant_du, paye')
+        .in('appel_de_fonds_id', ids)
+        .order('id')
+        .range(debut, fin))),
+  ]);
 
-      assertSupabaseSuccess('dashboard lots', lotsResult);
-      assertSupabaseSuccess('dashboard coproprietaires', coproprietairesResult);
-      assertSupabaseSuccess('dashboard depenses recentes', depensesResult);
-      assertSupabaseSuccess('dashboard depenses aggregation', depensesAllResult);
-      assertSupabaseSuccess('dashboard depenses N-1', depensesAnPasseResult);
-      assertSupabaseSuccess('dashboard incidents', incidentsResult);
-      assertSupabaseSuccess('dashboard assemblees', assembleesResult);
-      assertSupabaseSuccess('dashboard appels echus', appelsEchusResult);
-      assertSupabaseSuccess('dashboard appels provisions', appelsProvisionsResult);
-      assertSupabaseSuccess('dashboard ag en cours', agEnCoursResult);
-      assertSupabaseSuccess('dashboard ag terminee sans pv', agTermineeSansPVResult);
-      assertSupabaseSuccess('dashboard appels brouillon', appelsBrouillonResult);
-      assertSupabaseSuccess('dashboard appels sans email', appelsSansEmailResult);
-      assertSupabaseSuccess('dashboard prochain appel', prochainAppelAVenirResult);
+  return { appels, depenses, ags, coproprietaires, incidents, exercices, resolutions, lignes, nbLots: lotsResult.count ?? 0 };
+});
 
-      const nbLots = lotsResult.count;
-      const nbCoproprietaires = coproprietairesResult.count;
-      const depenses = depensesResult.data;
-      const depensesAll = depensesAllResult.data;
-      const depensesAnPasse = depensesAnPasseResult.data;
-      const incidents = incidentsResult.data;
-      const assemblees = assembleesResult.data;
-      const appelsEchus = appelsEchusResult.data;
-      const appelsProvisions = appelsProvisionsResult.data;
-      const agEnCoursData = agEnCoursResult.data?.[0] ?? null;
-      const agTermineeSansPVData = agTermineeSansPVResult.data?.[0] ?? null;
-      const nbAppelsBrouillon = appelsBrouillonResult.count ?? 0;
-      const appelsSansEmailData = (appelsSansEmailResult.data ?? []).map((a) => ({
-        id: a.id,
-        titre: a.titre,
-        date_echeance: a.date_echeance ?? null,
-      }));
-      const prochainAppelAVenirRaw = prochainAppelAVenirResult.data?.[0] ?? null;
-      const prochainAppelAVenirData = prochainAppelAVenirRaw?.date_echeance
-        ? { id: prochainAppelAVenirRaw.id, titre: prochainAppelAVenirRaw.titre, date_echeance: prochainAppelAVenirRaw.date_echeance }
-        : null;
+type DonneesCopro = Awaited<ReturnType<typeof chargerDonneesCopro>>;
 
-    const totalDepensesAnPasse = depensesAnPasse?.reduce((sum, depense) => sum + depense.montant, 0) ?? 0;
+const DONNEES_VIDES: DonneesCopro = {
+  appels: [], depenses: [], ags: [], coproprietaires: [], incidents: [], exercices: [], resolutions: [], lignes: [], nbLots: 0,
+};
 
-    const provisionsBP = (appelsProvisions ?? []).filter(
-      (appel) => appel.type_appel === 'budget_previsionnel' || appel.type_appel === 'revision_budget' || appel.type_appel === 'exceptionnel' || appel.type_appel === 'travaux' || appel.type_appel == null,
-    );
-    const provisionsRows = (appelsProvisions ?? []).filter(
-      (appel) => appel.type_appel === 'budget_previsionnel' || appel.type_appel === 'revision_budget' || appel.type_appel === 'fonds_travaux' || appel.type_appel === 'exceptionnel' || appel.type_appel === 'travaux' || appel.type_appel == null,
-    );
-
-    const hasProvisions = provisionsRows.length > 0;
-    const totalProvisions = provisionsRows.reduce((sum, appel) => sum + (appel.montant_total ?? 0), 0);
-    const totalFondsTravaux = provisionsRows.reduce((sum, appel) => {
-      if (appel.type_appel === 'fonds_travaux') return sum + (appel.montant_total ?? 0);
-      return sum + ((appel as { montant_fonds_travaux?: number }).montant_fonds_travaux ?? 0);
-    }, 0);
-    const totalFondsTravauxBP = provisionsBP.reduce(
-      (sum, appel) => sum + ((appel as { montant_fonds_travaux?: number }).montant_fonds_travaux ?? 0),
-      0,
-    );
-    const expenseSnapshot = buildDashboardExpenseSnapshot({
-      depensesRecentes: (depenses ?? []).map((depense) => ({
-        id: depense.id,
-        titre: depense.titre,
-        montant: depense.montant,
-        date_depense: depense.date_depense,
-        categorie: depense.categorie ?? 'autre',
-      })),
-      depensesAll: (depensesAll ?? []).map((depense) => ({
-        montant: depense.montant,
-        categorie: depense.categorie ?? 'autre',
-      })),
-      totalFondsTravaux,
-    });
-    const totalDepenses = expenseSnapshot.totalDepenses;
-    const totalProvisionsBP = provisionsBP.reduce((sum, appel) => sum + (appel.montant_total ?? 0), 0);
-    const totalProvisionsBPHorsFT = totalProvisionsBP - totalFondsTravauxBP;
-    const ecartPrevisionnel = totalProvisionsBPHorsFT - totalDepenses;
-    const totalDepensesAvecFT = totalDepenses + totalFondsTravaux;
-
-    let tendanceDepenses: 'hausse' | 'baisse' | 'stable' | 'nouveau' = 'nouveau';
-    let pctTendance = 0;
-    if (totalDepensesAnPasse > 0) {
-      pctTendance = Math.round(((totalDepenses - totalDepensesAnPasse) / totalDepensesAnPasse) * 100);
-      if (Math.abs(pctTendance) <= 2) tendanceDepenses = 'stable';
-      else if (pctTendance > 0) tendanceDepenses = 'hausse';
-      else tendanceDepenses = 'baisse';
-    }
-
-    const lignesImpayeesEchues = (appelsEchus ?? []).flatMap((appel) =>
-      ((appel.lignes_appels_de_fonds ?? []) as Array<{ id: string; coproprietaire_id: string | null; montant_du: number; paye: boolean }>).map((ligne) => ({
-        id: ligne.id,
-        coproprietaire_id: ligne.coproprietaire_id ?? null,
-        montant_du: ligne.montant_du,
-        paye: ligne.paye,
-        date_echeance: appel.date_echeance ?? null,
-        appel_statut: (appel as { statut?: string | null }).statut ?? null,
-      })),
-    );
-
-    const { totalMontantImpaye, nbImpayes, nbLignesImpayees } = buildDashboardUnpaidSnapshot({
-      lignes: lignesImpayeesEchues,
-      today: todayStr,
-    });
-    const nbIncidentsOuverts = incidents?.length ?? 0;
-
-    const lignesImpayes60j = lignesImpayeesEchues.filter((ligne) => {
-      if (ligne.paye) return false;
-      if ((ligne.montant_du ?? 0) <= 0) return false;
-      if (!ligne.date_echeance) return false;
-      return ligne.date_echeance < sixtyDaysAgoStr;
-    });
-    const nbImpayes60j = lignesImpayes60j.length;
-    const montantImpayes60j = lignesImpayes60j.reduce((sum, ligne) => sum + ligne.montant_du, 0);
-
-    const sevenDaysAgo = new Date(nowTs - 7 * 24 * 60 * 60 * 1000);
-    const incidentsAnciens = (incidents ?? []).filter(
-      (incident) => incident.statut === 'ouvert' && new Date(incident.date_declaration) < sevenDaysAgo,
-    );
-
-    const prochaineAG = assemblees?.[0] ?? null;
-    const joursAvantAG = prochaineAG
-      ? Math.ceil((new Date(prochaineAG.date_ag).getTime() - nowTs) / (1000 * 60 * 60 * 24))
-      : null;
-    const agUrgente = joursAvantAG !== null && joursAvantAG <= 30;
-
-    return {
-      currentYear,
-      prevYear,
-      nbLots: nbLots ?? 0,
-      nbCoproprietaires: nbCoproprietaires ?? 0,
-      hasProvisions,
-      totalProvisions,
-      totalFondsTravaux,
-      totalDepensesAvecFT,
-      ecartPrevisionnel,
-      tendanceDepenses,
-      pctTendance,
-      totalMontantImpaye,
-      nbImpayes,
-      nbLignesImpayees,
-      nbIncidentsOuverts,
-      depenses: expenseSnapshot.depenses,
-      repartitionBudget: expenseSnapshot.repartitionBudget,
-      totalBudget: expenseSnapshot.totalBudget,
-      assemblees: (assemblees ?? []).map((ag) => ({
-        id: ag.id,
-        titre: ag.titre,
-        date_ag: ag.date_ag,
-        statut: ag.statut,
-      })),
-      nbImpayes60j,
-      montantImpayes60j,
-      incidentsAnciens: (incidentsAnciens ?? []).map((incident) => ({
-        id: incident.id,
-        titre: incident.titre,
-        statut: incident.statut,
-        priorite: incident.priorite,
-        date_declaration: incident.date_declaration,
-      })),
-      agUrgente,
-      prochaineAG: prochaineAG
-        ? {
-            id: prochaineAG.id,
-            titre: prochaineAG.titre,
-            date_ag: prochaineAG.date_ag,
-            statut: prochaineAG.statut,
-          }
-        : null,
-      joursAvantAG,
-      agEnCours: agEnCoursData
-        ? { id: agEnCoursData.id, titre: agEnCoursData.titre, date_ag: agEnCoursData.date_ag }
-        : null,
-      agTermineeSansPV: agTermineeSansPVData
-        ? { id: agTermineeSansPVData.id, titre: agTermineeSansPVData.titre, date_ag: agTermineeSansPVData.date_ag }
-        : null,
-      nbAppelsBrouillon,
-      appelsSansEmail: appelsSansEmailData,
-      prochainAppelAVenir: prochainAppelAVenirData,
-    };
-    },
-    ['dashboard-syndic-snapshot-v2', coproId],
-    { revalidate: 30, tags: [`dashboard-${coproId}`] },
-  )();
+function lireDonnees(coproId: string) {
+  return !coproId || coproId === 'none' ? Promise.resolve(DONNEES_VIDES) : chargerDonneesCopro(coproId);
 }
 
-// ── Dashboard copropriétaire : snapshot personnel mis en cache ───────────────
-export function getCoproprietaireDashboardSnapshot(userId: string, coproId: string) {
-  return unstable_cache(
-    async () => {
-      if (!userId || !coproId || coproId === 'none') {
-      return {
-        fiche: null as null | { id: string; nom: string | null; prenom: string | null; raison_sociale: string | null; solde: number },
-        soldeFondsTravaux: 0,
-        assembleesUpcoming: [] as Array<{ id: string; titre: string; date_ag: string; statut: string }>,
-        chargesImpayees: [] as Array<{ id: string; montant_du: number; appel: { id: string; titre: string; date_echeance: string | null } | null }>,
-        prochaineAG: null as { id: string; titre: string; date_ag: string; statut: string } | null,
-        joursAvantAG: null as number | null,
-        solde: 0,
-        displayFirstName: null as string | null,
-        balanceEvents: [] as Array<{ id: string; event_date: string; source_type: string; account_type: 'principal' | 'fonds_travaux' | 'regularisation' | 'mixte'; label: string; reason: string | null; amount: number; balance_after: number; created_at: string }>,
-      };
-    }
+// ── Dashboard syndic : situation du moment ───────────────────────────────────
+export async function getSyndicDashboardSnapshot(coproId: string) {
+  const donnees = await lireDonnees(coproId);
+  const maintenant = new Date();
+  const aujourdhui = aujourdhuiParis(maintenant);
+  const nowTs = maintenant.getTime();
+  const jour = 24 * 60 * 60 * 1000;
 
-    const admin = createAdminClient();
-    const nowTs = Date.now();
+  const appelsParId = new Map(donnees.appels.map((appel) => [appel.id, appel]));
+  const lignes = donnees.lignes.map((ligne, index) => {
+    const appel = appelsParId.get(ligne.appel_de_fonds_id);
+    return {
+      id: String(index),
+      appelId: ligne.appel_de_fonds_id,
+      coproprietaire_id: ligne.coproprietaire_id,
+      montant_du: ligne.montant_du,
+      paye: ligne.paye,
+      date_echeance: appel?.date_echeance ?? null,
+      appel_statut: appel?.statut ?? null,
+      // La page des appels classe par exercice, qui peut différer de l'année d'échéance.
+      exercice: appel ? exerciceAppel(appel) : null,
+    };
+  });
+  const impayes = buildDashboardUnpaidSnapshot({ lignes, today: aujourdhui });
+  const nbAppelsImpayes = new Set(
+    lignes
+      .filter((l) => !l.paye && (l.montant_du ?? 0) > 0 && l.date_echeance && l.date_echeance < aujourdhui)
+      .map((l) => l.appelId),
+  ).size;
 
-    const [
-      ficheResult,
-      assembleesUpcomingResult,
-    ] = await Promise.all([
-      admin
+  const incidents = donnees.incidents.filter((incident) => incident.nature !== 'travaux');
+  const ilYASeptJours = new Date(nowTs - 7 * jour);
+  const parDate = <T extends { date_ag: string }>(a: T, b: T) => a.date_ag.localeCompare(b.date_ag);
+
+  const prochaines = donnees.ags
+    .filter((ag) => ag.statut !== 'terminee' && ag.statut !== 'annulee' && Date.parse(ag.date_ag) >= nowTs)
+    .sort(parDate)
+    .slice(0, 3);
+  const prochaineAG = prochaines[0] ?? null;
+  const joursAvantAG = prochaineAG ? Math.ceil((Date.parse(prochaineAG.date_ag) - nowTs) / jour) : null;
+  const agEnCours = donnees.ags.filter((ag) => ag.statut === 'en_cours').sort(parDate).at(-1) ?? null;
+  const agTermineeSansPV = donnees.ags
+    .filter((ag) => ag.statut === 'terminee' && !ag.pv_envoye_le && Date.parse(ag.date_ag) >= nowTs - 60 * jour)
+    .sort(parDate)
+    .at(-1) ?? null;
+
+  const parEcheance = (a: AppelBrut, b: AppelBrut) => (a.date_echeance ?? '').localeCompare(b.date_echeance ?? '');
+  const publies = donnees.appels.filter((appel) => appel.statut === 'publie').sort(parEcheance);
+  const prochainAppel = publies.find((a) => a.emailed_at && a.date_echeance && a.date_echeance >= aujourdhui);
+
+  return {
+    nbLots: donnees.nbLots,
+    nbCoproprietaires: donnees.coproprietaires.length,
+    soldesDus: arrondi(donnees.coproprietaires.reduce((total, c) => total + Math.max(c.solde ?? 0, 0), 0)),
+    ...impayes,
+    nbAppelsImpayes,
+    premiereAnneeImpayee: lignes
+      .filter((l) => !l.paye && (l.montant_du ?? 0) > 0 && l.date_echeance && l.date_echeance < aujourdhui)
+      .reduce<number | null>((min, l) => Math.min(min ?? 9999, l.exercice ?? 9999), null),
+    nbIncidentsOuverts: incidents.length,
+    incidentsAnciens: incidents.filter(
+      (incident) => incident.statut === 'ouvert' && new Date(incident.date_declaration) < ilYASeptJours,
+    ),
+    nbAppelsBrouillon: donnees.appels.filter((appel) => appel.statut === 'brouillon').length,
+    appelsSansEmail: publies
+      .filter((appel) => !appel.emailed_at)
+      .slice(0, 5)
+      .map((appel) => ({ id: appel.id, titre: appel.titre, date_echeance: appel.date_echeance, exercice: exerciceAppel(appel) })),
+    prochainAppelAVenir: prochainAppel?.date_echeance
+      ? { id: prochainAppel.id, titre: prochainAppel.titre, date_echeance: prochainAppel.date_echeance, exercice: exerciceAppel(prochainAppel) }
+      : null,
+    echeancesACreer: echeancesACreer(donnees, maintenant),
+    assemblees: prochaines,
+    prochaineAG,
+    joursAvantAG,
+    agUrgente: joursAvantAG !== null && joursAvantAG <= 30,
+    agEnCours,
+    agTermineeSansPV,
+    aDejaUnAppel: donnees.appels.some(estAppelEmis),
+    aDejaUneAG: donnees.ags.length > 0,
+  };
+}
+
+// ── Dashboard syndic : bilan d'un exercice ───────────────────────────────────
+export async function getBilanSyndic(coproId: string, annee: number) {
+  const donnees = await lireDonnees(coproId);
+  return {
+    bilan: construireBilan(donnees, annee),
+    premiereAnnee: premiereAnneeDisponible(donnees),
+    regularisationCloturee: donnees.exercices.some((e) => e.annee === annee && e.statut === 'cloture'),
+    fondsTravauxCumule: arrondi(
+      donnees.appels
+        .filter(estAppelEmis)
+        .reduce(
+          (total, a) => total + (a.type_appel === 'fonds_travaux' ? a.montant_total ?? 0 : a.montant_fonds_travaux ?? 0),
+          0,
+        ),
+    ),
+  };
+}
+
+// ── Dashboard copropriétaire : snapshot personnel ────────────────────────────
+export const getCoproprietaireDashboardSnapshot = cache(async (userId: string, coproId: string) => {
+  const admin = createAdminClient();
+  const nowTs = Date.now();
+  const valide = Boolean(userId && coproId && coproId !== 'none');
+
+  // Un même utilisateur peut avoir plusieurs fiches (SCI et personne physique).
+  const ficheResult = valide
+    ? await admin
         .from('coproprietaires')
         .select('id, nom, prenom, raison_sociale, solde, solde_fonds_travaux')
         .eq('copropriete_id', coproId)
         .eq('user_id', userId)
-        .maybeSingle(),
-      admin
+        .order('id')
+    : { data: [], error: null };
+  const assembleesResult = valide
+    ? await admin
         .from('assemblees_generales')
         .select('id, titre, date_ag, statut')
         .eq('copropriete_id', coproId)
-        .gte('date_ag', new Date().toISOString().split('T')[0])
+        .gte('date_ag', aujourdhuiParis())
         .neq('statut', 'creation')
         .neq('statut', 'terminee')
         .neq('statut', 'annulee')
         .order('date_ag', { ascending: true })
-        .limit(3),
-    ]);
+        .limit(3)
+    : { data: [], error: null };
+  assertSupabaseSuccess('dashboard copro fiche', ficheResult);
+  assertSupabaseSuccess('dashboard copro assemblees', assembleesResult);
 
-    assertSupabaseSuccess('dashboard copro fiche', ficheResult);
-    assertSupabaseSuccess('dashboard copro assemblees', assembleesUpcomingResult);
+  const fiches = ficheResult.data ?? [];
+  const fiche = fiches[0] ?? null;
+  const ficheIds = fiches.map((f) => f.id);
+  const solde = arrondi(fiches.reduce((total, f) => total + (f.solde ?? 0), 0));
 
-    const fiche = ficheResult.data;
-    const assembleesUpcoming = assembleesUpcomingResult.data;
-
-    const chargesImpayeesResult = fiche
-      ? await admin
+  type LigneImpayee = { id: string; montant_du: number; appels_de_fonds: unknown };
+  const lignes = fiche
+    ? await toutesLesLignes<LigneImpayee>('dashboard copro charges impayees', (debut, fin) =>
+        admin
           .from('lignes_appels_de_fonds')
-          .select('id, montant_du, appels_de_fonds!inner(id, titre, date_echeance)')
-          .eq('coproprietaire_id', fiche.id)
+          .select('id, montant_du, appels_de_fonds!inner(id, titre, date_echeance, statut)')
+          .in('coproprietaire_id', ficheIds)
           .eq('paye', false)
-          .limit(5)
-      : { data: null, error: null };
+          .gt('montant_du', 0)
+          // Les brouillons et les appels annulés ne sont pas dus.
+          .in('appels_de_fonds.statut', ['publie', 'confirme'])
+          .order('id')
+          .range(debut, fin))
+    : [];
 
-    assertSupabaseSuccess('dashboard copro charges impayees', chargesImpayeesResult);
-    const chargesImpayees = chargesImpayeesResult.data;
+  const chargesImpayees = lignes
+    .map((ligne) => ({
+      id: ligne.id,
+      montant_du: ligne.montant_du,
+      appel: (ligne.appels_de_fonds ?? null) as { id: string; titre: string; date_echeance: string | null } | null,
+    }))
+    .sort((a, b) => (a.appel?.date_echeance ?? '').localeCompare(b.appel?.date_echeance ?? ''));
 
-    const balanceEventsResult = fiche
-      ? await admin
-          .from('coproprietaire_balance_events')
-          .select('id, event_date, source_type, account_type, label, reason, amount, balance_after, created_at')
-          .eq('coproprietaire_id', fiche.id)
-          .order('event_date', { ascending: false })
-          .order('created_at', { ascending: false })
-          .limit(12)
-      : { data: null, error: null };
+  const balanceEventsResult = fiche
+    ? await admin
+        .from('coproprietaire_balance_events')
+        .select('id, event_date, source_type, account_type, label, reason, amount, balance_after, created_at')
+        .in('coproprietaire_id', ficheIds)
+        .order('event_date', { ascending: false })
+        .order('created_at', { ascending: false })
+        .limit(12)
+    : { data: [], error: null };
+  assertSupabaseSuccess('dashboard copro balance events', balanceEventsResult);
 
-    assertSupabaseSuccess('dashboard copro balance events', balanceEventsResult);
-    const balanceEvents = balanceEventsResult.data;
+  const assembleesUpcoming = assembleesResult.data ?? [];
+  const prochaineAG = assembleesUpcoming[0] ?? null;
 
-    const prochaineAG = assembleesUpcoming?.[0] ?? null;
-    const joursAvantAG = prochaineAG
-      ? Math.ceil((new Date(prochaineAG.date_ag).getTime() - nowTs) / (1000 * 60 * 60 * 24))
-      : null;
-    const solde = fiche?.solde ?? 0;
-    const displayFirstName = (fiche?.raison_sociale ? fiche.raison_sociale : (fiche?.prenom ?? fiche?.nom ?? ''))
-      .split(' ')[0] || null;
+  return {
+    fiche: fiche
+      ? { id: fiche.id, nom: fiche.nom, prenom: fiche.prenom, raison_sociale: fiche.raison_sociale, solde }
+      : null,
+    assembleesUpcoming,
+    chargesImpayees,
+    prochaineAG,
+    joursAvantAG: prochaineAG
+      ? Math.ceil((Date.parse(prochaineAG.date_ag) - nowTs) / (1000 * 60 * 60 * 24))
+      : null,
+    solde,
+    soldeFondsTravaux: arrondi(fiches.reduce((total, f) => total + (f.solde_fonds_travaux ?? 0), 0)),
+    displayFirstName: (fiche?.raison_sociale || fiche?.prenom || fiche?.nom || '').split(' ')[0] || null,
+    balanceEvents: balanceEventsResult.data ?? [],
+  };
+});
 
-    return {
-      fiche: fiche
-        ? {
-            id: fiche.id,
-            nom: fiche.nom,
-            prenom: fiche.prenom,
-            raison_sociale: fiche.raison_sociale,
-            solde: fiche.solde ?? 0,
-          }
-        : null,
-      assembleesUpcoming: (assembleesUpcoming ?? []).map((ag) => ({
-        id: ag.id,
-        titre: ag.titre,
-        date_ag: ag.date_ag,
-        statut: ag.statut,
-      })),
-      chargesImpayees: (chargesImpayees ?? []).map((ligne) => {
-        const appel = ligne.appels_de_fonds as unknown as { id: string; titre: string; date_echeance: string | null };
-        return {
-          id: ligne.id,
-          montant_du: ligne.montant_du,
-          appel: appel
-            ? {
-                id: appel.id,
-                titre: appel.titre,
-                date_echeance: appel.date_echeance,
-              }
-            : null,
-        };
-      }),
-      prochaineAG: prochaineAG
-        ? {
-            id: prochaineAG.id,
-            titre: prochaineAG.titre,
-            date_ag: prochaineAG.date_ag,
-            statut: prochaineAG.statut,
-          }
-        : null,
-      joursAvantAG,
-      solde,
-      soldeFondsTravaux: fiche?.solde_fonds_travaux ?? 0,
-      displayFirstName,
-      balanceEvents: (balanceEvents ?? []).map((event) => ({
-        id: event.id,
-        event_date: event.event_date,
-        source_type: event.source_type,
-        account_type: event.account_type,
-        label: event.label,
-        reason: event.reason,
-        amount: event.amount,
-        balance_after: event.balance_after,
-        created_at: event.created_at,
-      })),
-    };
+// ── Notifications syndic ──────────────────────────────────────────────────────
+// Cache : 30 secondes par copropriété
+export function getSyndicNotifications(coproId: string): Promise<AppNotification[]> {
+  return unstable_cache(
+    async () => buildSyndicBellNotifications(await getSyndicDashboardSnapshot(coproId)),
+    ['syndic-notifications', coproId],
+    { revalidate: 30, tags: [`dashboard-${coproId}`] },
+  )();
+}
+
+// ── Notifications copropriétaire ──────────────────────────────────────────────
+// Cache : 30 secondes par utilisateur + copropriété
+export function getCoproNotifications(userId: string, coproId: string): Promise<AppNotification[]> {
+  return unstable_cache(
+    async () => {
+      const admin = createAdminClient();
+      const [snapshot, incidentsResult] = await Promise.all([
+        getCoproprietaireDashboardSnapshot(userId, coproId),
+        admin
+          .from('incidents')
+          .select('id, titre, statut, priorite')
+          .eq('copropriete_id', coproId)
+          .in('statut', ['ouvert', 'en_cours'])
+          .order('priorite', { ascending: false })
+          .limit(3),
+      ]);
+
+      assertSupabaseSuccess('dashboard copro notifications incidents', incidentsResult);
+
+      if (!snapshot.fiche) return [];
+
+      return buildCoproBellNotifications({
+        solde: snapshot.solde,
+        chargesImpayees: snapshot.chargesImpayees,
+        prochaineAG: snapshot.prochaineAG,
+        joursAvantAG: snapshot.joursAvantAG,
+        incidentsActifs: incidentsResult.data ?? [],
+        balanceEvents: snapshot.balanceEvents as Parameters<typeof buildCoproBellNotifications>[0]['balanceEvents'],
+      });
     },
-    ['dashboard-coproprietaire-snapshot', userId, coproId],
-    { revalidate: 30, tags: [`dashboard-${coproId}`, `dashboard-user-${coproId}-${userId}`] },
+    ['copropriétaire-notifications', userId, coproId],
+    { revalidate: 30, tags: [`dashboard-${coproId}`] },
   )();
 }

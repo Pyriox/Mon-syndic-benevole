@@ -7,24 +7,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { getCoproAccess } from '@/lib/document-access';
+import { extractStoragePath, isCoproStoragePath } from '@/lib/storage-path';
 
 const STORAGE_BUCKET = 'documents';
-// URL publique Supabase Storage → extrait le chemin dans le bucket
-const PUBLIC_PATH_MARKER = `/storage/v1/object/public/${STORAGE_BUCKET}/`;
-const SIGNED_PATH_MARKER  = `/storage/v1/object/sign/${STORAGE_BUCKET}/`;
-
-/** Extrait le chemin dans le bucket depuis une URL Supabase Storage ou retourne l'entrée telle quelle. */
-function extractStoragePath(url: string): string {
-  for (const marker of [PUBLIC_PATH_MARKER, SIGNED_PATH_MARKER]) {
-    const idx = url.indexOf(marker);
-    if (idx !== -1) {
-      // Enlève les query params (token= pour signed URLs)
-      return url.slice(idx + marker.length).split('?')[0];
-    }
-  }
-  // Hypothèse : l'URL est déjà un chemin relatif dans le bucket
-  return url.split('?')[0];
-}
 
 export async function GET(
   _req: NextRequest,
@@ -52,21 +38,22 @@ export async function GET(
 
   // 3. Vérification que l'utilisateur a accès à cette copropriété
   const admin = createAdminClient();
-  const [{ data: asSyndic }, { data: asOwner }] = await Promise.all([
-    admin.from('coproprietes').select('id').eq('id', doc.copropriete_id).eq('syndic_id', user.id).maybeSingle(),
-    admin.from('coproprietaires').select('id').eq('copropriete_id', doc.copropriete_id).eq('user_id', user.id).maybeSingle(),
-  ]);
+  const { isSyndic, ficheIds } = await getCoproAccess(admin, doc.copropriete_id, user.id);
+  const isAllowedOwner = doc.coproprietaire_id
+    ? ficheIds.includes(doc.coproprietaire_id)
+    : ficheIds.length > 0;
 
-  const isAllowedOwner = Boolean(
-    asOwner && (!doc.coproprietaire_id || asOwner.id === doc.coproprietaire_id)
-  );
-
-  if (!asSyndic && !isAllowedOwner) {
+  if (!isSyndic && !isAllowedOwner) {
     return NextResponse.json({ error: 'Accès refusé' }, { status: 403 });
   }
 
   // 4. Génération de la signed URL (1 heure)
+  // L'adresse enregistrée ne doit jamais désigner le fichier d'une autre copropriété.
   const storagePath = extractStoragePath(doc.url);
+  if (!isCoproStoragePath(storagePath, doc.copropriete_id)) {
+    return NextResponse.json({ error: 'Accès refusé' }, { status: 403 });
+  }
+
   const { data: signed, error: signError } = await admin.storage
     .from(STORAGE_BUCKET)
     .createSignedUrl(storagePath, 3600);

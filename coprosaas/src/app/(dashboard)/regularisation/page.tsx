@@ -16,10 +16,13 @@ import ReadOnlyBanner from '@/components/ui/ReadOnlyBanner';
 import UpgradeBanner from '@/components/ui/UpgradeBanner';
 import PageHelp from '@/components/ui/PageHelp';
 import { ArrowLeftRight, Info, Lock } from 'lucide-react';
-import Link from 'next/link';
 import ExerciceCreate from './ExerciceCreate';
 import RegularisationTable from './RegularisationTable';
 import CloturerButton from './CloturerButton';
+import { anneeCourante, lireAnnee } from '@/lib/exercice';
+import { libelleSolde, sensDuSolde } from '@/lib/balance';
+import { calculerMontantsRegularisation, calculPerime, regularisationVide } from '@/lib/regularisation-calcul';
+import { chargerDonneesRegularisation } from '@/lib/regularisation-server';
 
 export default async function RegularisationPage({
   searchParams,
@@ -27,9 +30,8 @@ export default async function RegularisationPage({
   searchParams: Promise<{ annee?: string }>;
 }) {
   const { annee: anneeParam } = await searchParams;
-  const currentYear = new Date().getFullYear();
   // Par défaut, afficher l'exercice de l'année précédente (le seul qui peut être régularisé)
-  const annee = parseInt(anneeParam ?? String(currentYear - 1));
+  const annee = lireAnnee(anneeParam) ?? anneeCourante() - 1;
 
   const supabase = await createClient();
   const { selectedCoproId, role: userRole, copro: copropriete, user, trialUsed } = await requireCoproAccess();
@@ -39,25 +41,51 @@ export default async function RegularisationPage({
   const scopeId = selectedCoproId ?? 'none';
 
   // Exercice pour l'année sélectionnée
-  const { data: exercice } = await supabase
+  const { data: exercice, error: exerciceError } = await supabase
     .from('exercices')
-    .select('id, copropriete_id, annee, statut, cloture_at')
+    .select('id, copropriete_id, annee, date_debut, date_fin, statut, cloture_at')
     .eq('copropriete_id', scopeId)
     .eq('annee', annee)
     .maybeSingle();
 
+  const isCloture = exercice?.statut === 'cloture';
+  const anneeEnCours = anneeCourante();
+  const canCalculate = annee < anneeEnCours;
+  // Un calcul provisoire reste interne au syndic.
+  const provisoireMasque = !isSyndic && Boolean(exercice) && !isCloture;
+
   // Lignes de régularisation si exercice existe
-  const { data: lignes } = exercice
+  const { data: lignes, error: lignesError } = exercice && !provisoireMasque
     ? await supabase
         .from('regularisation_lignes')
         .select('*, coproprietaires(id, nom, prenom, raison_sociale)')
         .eq('exercice_id', exercice.id)
         // Trier : solde + élevé en premier (les débiteurs avant les créditeurs)
         .order('balance', { ascending: false })
-    : { data: null };
+    : { data: null, error: null };
 
-  const isCloture = exercice?.statut === 'cloture';
-  const canCalculate = annee < currentYear;
+  // Contrôles avant clôture : calcul à jour, exercice non vide, lots tous attribués
+  let lotsSansProprietaire = 0;
+  let perime = false;
+  let verificationImpossible = false;
+  if (isSyndic && exercice && !isCloture && lignes) {
+    try {
+      const donnees = await chargerDonneesRegularisation(supabase, { ...exercice, annee });
+      lotsSansProprietaire = donnees.lots.filter((lot) => !lot.coproprietaire_id).length;
+      perime = lignes.length > 0 && calculPerime(lignes, calculerMontantsRegularisation(donnees, annee));
+    } catch (error) {
+      console.error('[regularisation] contrôle du calcul impossible :', error);
+      verificationImpossible = true;
+    }
+  }
+  const vide = regularisationVide(lignes ?? []);
+  const blocageCloture = vide
+    ? 'Rien à clôturer : aucun appel ni dépense sur cet exercice.'
+    : perime
+      ? 'Recalculez avant de clôturer : les données ont changé.'
+      : verificationImpossible
+        ? 'Le calcul n’a pas pu être vérifié. Rechargez la page.'
+        : undefined;
 
   // Pour les copropriétaires : trouver leur fiche pour n'afficher que leur ligne
   let currentCoproprietaireId: string | null = null;
@@ -75,7 +103,7 @@ export default async function RegularisationPage({
   const totalAppele = (lignes ?? []).reduce((s, l) => s + l.montant_appele, 0);
   const totalReel = (lignes ?? []).reduce((s, l) => s + l.montant_reel, 0);
   const totalBalance = (lignes ?? []).reduce((s, l) => s + l.balance, 0);
-  const displayTotalBalance = Math.abs(totalBalance) < 0.005 ? 0 : -totalBalance;
+  const sensTotal = sensDuSolde(totalBalance);
 
   return (
     <div className="max-w-5xl mx-auto space-y-6">
@@ -96,23 +124,24 @@ export default async function RegularisationPage({
         {isSyndic ? (
           <span>
             Comparez les provisions appelées aux dépenses réelles pour déterminer le solde de chaque copropriétaire.{' '}
-            <strong className="text-blue-900">Solde positif</strong> → créditez ou remboursez le trop-perçu via un appel de régularisation.{' '}
-            <strong className="text-blue-900">Solde négatif</strong> → émettez un appel de régularisation pour appeler le complément dû.
+            <strong className="text-blue-900">« Doit »</strong> : un complément reste à payer.{' '}
+            <strong className="text-blue-900">« Avoir »</strong> : un trop-perçu est en sa faveur.{' '}
+            La clôture reporte ces soldes sur les comptes.
           </span>
         ) : (
-          'Consultez ici si l\u2019exercice fait apparaître un complément à payer ou un trop-perçu à reporter sur votre compte.'
+          'Consultez ici, après clôture, si l\u2019exercice fait apparaître un complément à payer ou un avoir en votre faveur.'
         )}
       </PageHelp>
 
-      {/* ── Exercice non encore clôturé (année en cours ou future) ── */}
-      {annee >= currentYear && (
+      {/* ── Exercice non encore achevé (année en cours ou future) ── */}
+      {!canCalculate && (
         <Card>
           <div className="flex items-start gap-3">
             <div className="p-2.5 bg-amber-50 rounded-xl shrink-0">
               <Lock size={18} className="text-amber-700" />
             </div>
             <div>
-              <p className="font-semibold text-gray-900">Exercice {annee} en cours</p>
+              <p className="font-semibold text-gray-900">Exercice {annee} {annee === anneeEnCours ? 'en cours' : 'à venir'}</p>
               <p className="text-sm text-gray-500 mt-1">
                 La régularisation ne peut être calculée qu&apos;après la clôture de l&apos;exercice,
                 à partir du <strong>1er janvier {annee + 1}</strong>.
@@ -148,8 +177,22 @@ export default async function RegularisationPage({
         />
       )}
 
+      {(exerciceError || lignesError) && (
+        <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          La régularisation n&apos;a pas pu être chargée. Rechargez la page.
+        </p>
+      )}
+
+      {provisoireMasque && (
+        <EmptyState
+          icon={<ArrowLeftRight size={48} strokeWidth={1.5} />}
+          title={`Régularisation ${annee} non arrêtée`}
+          description="Le syndic n'a pas encore clôturé cet exercice. Votre solde sera visible ici après la clôture."
+        />
+      )}
+
       {/* ── Exercice trouvé ── */}
-      {exercice && (
+      {exercice && !provisoireMasque && (
         <>
           {/* Statut */}
           <div className="flex items-center gap-3 flex-wrap">
@@ -172,20 +215,20 @@ export default async function RegularisationPage({
               <Card>
                 <p className="text-xs text-gray-500 mb-1">Provisions appelées</p>
                 <p className="text-xl font-bold text-gray-900">{formatEuros(totalAppele)}</p>
-                <p className="text-xs text-gray-500 mb-1">Charges courantes + appels exceptionnels</p>
+                <p className="text-xs text-gray-500 mb-1">Hors fonds de travaux et reports antérieurs</p>
               </Card>
               <Card>
                 <p className="text-xs text-gray-500 mb-1">Dépenses réelles</p>
                 <p className="text-xl font-bold text-gray-900">{formatEuros(totalReel)}</p>
-                <p className="text-xs text-gray-500 mb-1">Y compris fonds ALUR et travaux votés</p>
+                <p className="text-xs text-gray-500 mb-1">Charges et travaux, hors fonds de travaux</p>
               </Card>
               <Card>
                 <p className="text-xs text-gray-500 mb-1">Solde net</p>
-                <p className={`text-xl font-bold ${displayTotalBalance < 0 ? 'text-red-600' : displayTotalBalance > 0 ? 'text-green-600' : 'text-gray-900'}`}>
-                  {displayTotalBalance > 0 ? '+' : ''}{formatEuros(displayTotalBalance)}
+                <p className={`text-xl font-bold ${sensTotal === 'du' ? 'text-red-600' : sensTotal === 'avoir' ? 'text-green-700' : 'text-gray-900'}`}>
+                  {libelleSolde(totalBalance)}
                 </p>
                 <p className="text-xs text-gray-500 mt-0.5">
-                  {displayTotalBalance < 0 ? 'complément encore dû' : displayTotalBalance > 0 ? 'crédit à reverser / reporter' : 'équilibré'}
+                  {sensTotal === 'du' ? 'complément à appeler' : sensTotal === 'avoir' ? 'trop-perçu à imputer ou rembourser' : 'équilibré'}
                 </p>
               </Card>
             </div>
@@ -196,10 +239,24 @@ export default async function RegularisationPage({
             <Info size={16} className="shrink-0 mt-0.5" />
             <p>
               La régularisation compare les provisions appelées aux dépenses réelles de l’exercice.
-              Le solde est reporté sur le prochain appel de fonds.
-              <strong className="text-red-600"> Négatif = reste à payer</strong> · <strong className="text-green-600">positif = crédit</strong>
+              {isCloture
+                ? ' Les soldes ont été ajoutés aux comptes des copropriétaires.'
+                : ' À la clôture, chaque solde est ajouté au compte du copropriétaire, puis imputé sur le prochain appel de fonds : aucun appel de régularisation n’est à créer.'}
+              <strong className="text-red-700"> « Doit » = reste à payer</strong> · <strong className="text-green-700">« Avoir » = en faveur du copropriétaire</strong>
             </p>
           </div>
+
+          {isSyndic && !isCloture && lotsSansProprietaire > 0 && (
+            <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+              {lotsSansProprietaire} lot{lotsSansProprietaire > 1 ? 's' : ''} sans copropriétaire : les dépenses sont réparties sur les autres lots.
+              Attribuez-les avant de clôturer si ce n&apos;est pas voulu.
+            </p>
+          )}
+          {isSyndic && !isCloture && blocageCloture && (lignes?.length ?? 0) > 0 && (
+            <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+              {blocageCloture}
+            </p>
+          )}
 
           {/* Table */}
           {lignes && lignes.length > 0 && (
@@ -229,26 +286,7 @@ export default async function RegularisationPage({
                 exerciceId={exercice.id}
                 isRecalculate
               />
-              <CloturerButton exerciceId={exercice.id} />
-            </div>
-          )}
-
-          {/* ── CTA appel de régularisation ── */}
-          {isSyndic && canWrite && lignes && lignes.length > 0 && (
-            <div className="flex flex-col sm:flex-row sm:items-center gap-3 p-4 bg-green-50 border border-green-200 rounded-xl">
-              <div className="flex-1 min-w-0">
-                <p className="font-semibold text-green-900 text-sm">Solder les comptes des copropriétaires</p>
-                <p className="text-xs text-green-700 mt-0.5">
-                  Émettez un appel de régularisation pour créditer les trop-perçus et appeler les compléments dus.
-                </p>
-              </div>
-              <Link
-                href="/appels-de-fonds?new=1"
-                className="shrink-0 inline-flex items-center gap-2 text-sm font-semibold text-white bg-green-600 hover:bg-green-700 px-4 py-2 rounded-xl transition-colors"
-              >
-                <ArrowLeftRight size={16} />
-                Créer un appel de régularisation
-              </Link>
+              <CloturerButton exerciceId={exercice.id} disabled={Boolean(blocageCloture)} />
             </div>
           )}
         </>

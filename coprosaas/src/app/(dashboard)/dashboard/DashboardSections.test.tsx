@@ -44,7 +44,8 @@ describe('CoproDashboardMain', () => {
     render(await CoproDashboardMain({ userId: 'user-1', coproId: 'copro-1' }));
 
     expect(screen.getByText(/Charges à régler/i)).not.toBeNull();
-    expect(screen.getByText(/-205,60\s?€/i)).not.toBeNull();
+    // Le solde apparaît sur la carte et dans l'historique.
+    expect(screen.getAllByText(/Doit 205,60\s?€/i).length).toBeGreaterThan(0);
   });
 
   it('affiche l’historique des mouvements sur le tableau de bord copropriétaire', async () => {

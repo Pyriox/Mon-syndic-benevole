@@ -5,8 +5,11 @@
 // ============================================================
 import { NextRequest, NextResponse } from 'next/server';
 import { agRpcError, requireAgSyndic, syndicCoproprietaireId } from '@/lib/ag-server';
-import { decider, figerResultat, isVotant, MAJORITE_LABELS, toMajorite, type VoteValue } from '@/lib/ag-votes';
-import { TYPES_RESOLUTION } from '@/lib/utils';
+import {
+  assimilerDefaillants, decider, estAmendee, figerResultat, isVotant, MAJORITE_LABELS, toMajorite,
+  type ProjetResolution, type VoteValue,
+} from '@/lib/ag-votes';
+import { LABELS_CATEGORIE, TYPES_RESOLUTION } from '@/lib/utils';
 
 const fail = (message: string, status = 400) => NextResponse.json({ message }, { status });
 const VOTES = new Set(['pour', 'contre', 'abstention']);
@@ -47,8 +50,17 @@ export async function POST(
     return error ? agRpcError(error) : null;
   };
 
+  const projet: ProjetResolution = resolution.resultat?.projet ?? {
+    budget_postes: resolution.budget_postes,
+    fonds_travaux_montant: resolution.fonds_travaux_montant,
+  };
+
   if (body.reporter === true) {
-    const champs = { statut: 'reportee', voix_pour: 0, voix_contre: 0, voix_abstention: 0, resultat: null, designation_resultats: null };
+    // Le projet d'origine reste connu si la résolution, déjà amendée, est revotée.
+    const resultat = resolution.resultat?.projet
+      ? { totalVoix: context.voting.totalVoix, nbMembres: context.voting.nbMembres, tours: [], projet }
+      : null;
+    const champs = { statut: 'reportee', voix_pour: 0, voix_contre: 0, voix_abstention: 0, resultat, designation_resultats: null };
     return await save({}, champs) ?? NextResponse.json({ statut: 'reportee', champs });
   }
 
@@ -93,6 +105,7 @@ export async function POST(
       .map((p) => ({
         libelle: (p.libelle as string).trim(),
         montant: Number(p.montant) || 0,
+        categorie: typeof p.categorie === 'string' && Object.hasOwn(LABELS_CATEGORIE, p.categorie) ? p.categorie : 'autre',
         repartition_type: p.repartition_type === 'groupe' ? 'groupe' : 'generale',
         repartition_cible: p.repartition_type === 'groupe' && typeof p.repartition_cible === 'string' ? p.repartition_cible : null,
       }));
@@ -110,7 +123,17 @@ export async function POST(
     champs.fonds_travaux_montant = montant;
   }
 
-  const decision = decider(toMajorite(resolution.majorite), votes, secondVotes, context.voting);
+  const final: ProjetResolution = {
+    budget_postes: 'budget_postes' in champs ? champs.budget_postes as ProjetResolution['budget_postes'] : resolution.budget_postes,
+    fonds_travaux_montant: 'fonds_travaux_montant' in champs
+      ? champs.fonds_travaux_montant as number | null
+      : resolution.fonds_travaux_montant,
+  };
+  const amendee = estAmendee(projet, final);
+  const premier = amendee ? assimilerDefaillants(votes, context.presences) : { votes, assimiles: [] };
+  const second = amendee && secondVotes ? assimilerDefaillants(secondVotes, context.presences).votes : secondVotes;
+
+  const decision = decider(toMajorite(resolution.majorite), premier.votes, second, context.voting);
   if ('secondVoteRequis' in decision) {
     return NextResponse.json({
       message: `Un second vote immédiat est obligatoire : ${MAJORITE_LABELS[decision.secondVoteRequis]}.`,
@@ -125,7 +148,13 @@ export async function POST(
     voix_pour: dernier.decompte.pour,
     voix_contre: dernier.decompte.contre,
     voix_abstention: dernier.decompte.abstention,
-    resultat: figerResultat(decision, context.voting, noms),
+    resultat: {
+      ...figerResultat(decision, context.voting, noms),
+      ...(amendee ? {
+        projet,
+        assimiles: premier.assimiles.map((id) => ({ id, nom: noms[id] ?? '?', voix: context.voting.voix[id] ?? 0 })),
+      } : {}),
+    },
   });
 
   return await save(dernier.votes, champs) ?? NextResponse.json({ statut: decision.statut, champs });

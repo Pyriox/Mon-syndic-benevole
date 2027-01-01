@@ -15,11 +15,12 @@ import EmptyState from '@/components/ui/EmptyState';
 import DocumentActions, { DocumentMenu, DocumentCardItem, DocumentTableRowItem } from './DocumentActions';
 import DossierActions, { FolderMenu, SubDossierActions } from './DossierActions';
 import { formatDate } from '@/lib/utils';
-import { FileText, Download, ExternalLink, Folder, ChevronRight, FolderOpen, ArrowUp, ArrowDown } from 'lucide-react';
+import { FileText, Download, Folder, ChevronRight, FolderOpen, ArrowUp, ArrowDown } from 'lucide-react';
 import { isSubscribed } from '@/lib/subscription';
 import UpgradeBanner from '@/components/ui/UpgradeBanner';
 import ReadOnlyBanner from '@/components/ui/ReadOnlyBanner';
 import PageHelp from '@/components/ui/PageHelp';
+import { selectAll } from '@/lib/admin-query';
 
 // Ordre d'utilité des dossiers permanents (plus petit = en premier)
 const DEFAULT_DOSSIER_ORDER: Record<string, number> = {
@@ -77,7 +78,7 @@ function buildSortUrl(dossierId: string | undefined, sort: string, currentSort: 
   return `/documents?${params.toString()}`;
 }
 
-type Doc = { id: string; nom: string; type: string; taille: number | null; created_at: string };
+type Doc = { id: string; nom: string; type: string; taille: number | null; created_at: string; dossier_id: string | null };
 
 function sortDocs(docs: Doc[], sort: string, dir: string): Doc[] {
   return [...docs].sort((a, b) => {
@@ -86,6 +87,29 @@ function sortDocs(docs: Doc[], sort: string, dir: string): Doc[] {
       : a.created_at.localeCompare(b.created_at);
     return dir === 'asc' ? cmp : -cmp;
   });
+}
+
+const DOC_COLUMNS = 'id, nom, type, taille, created_at, dossier_id';
+
+function countByFolder(docs: Doc[]): Record<string, number> {
+  return docs.reduce<Record<string, number>>((acc, doc) => {
+    if (doc.dossier_id) acc[doc.dossier_id] = (acc[doc.dossier_id] ?? 0) + 1;
+    return acc;
+  }, {});
+}
+
+/** Documents du dossier courant ; à la racine, ceux qui ne sont classés dans aucun dossier connu. */
+function documentsIn(docs: Doc[], dossiers: Dossier[], dossierId: string | undefined): Doc[] {
+  if (dossierId) return docs.filter((doc) => doc.dossier_id === dossierId);
+  const known = new Set(dossiers.map((d) => d.id));
+  return docs.filter((doc) => !doc.dossier_id || !known.has(doc.dossier_id));
+}
+
+function folderCountLabel(subCount: number, docCount: number): string {
+  const parts: string[] = [];
+  if (subCount > 0) parts.push(`${subCount} dossier${subCount !== 1 ? 's' : ''}`);
+  if (docCount > 0 || subCount === 0) parts.push(`${docCount} document${docCount !== 1 ? 's' : ''}`);
+  return parts.join(' · ');
 }
 
 export default async function DocumentsPage({ searchParams }: Props) {
@@ -119,60 +143,42 @@ export default async function DocumentsPage({ searchParams }: Props) {
 
     const myCoproprietaireId = myCoproprietaire?.id ?? null;
 
-    let docCountsQuery = supabase
-      .from('documents')
-      .select('dossier_id')
-      .eq('copropriete_id', selectedCoproId ?? 'none');
+    const { data: allDocs } = await selectAll<Doc>((from, to) => {
+      const query = supabase
+        .from('documents')
+        .select(DOC_COLUMNS)
+        .eq('copropriete_id', selectedCoproId ?? 'none');
+      const visible = myCoproprietaireId
+        ? query.or(`coproprietaire_id.is.null,coproprietaire_id.eq.${myCoproprietaireId}`)
+        : query.is('coproprietaire_id', null);
+      return visible.order('created_at', { ascending: false }).order('id').range(from, to);
+    });
+    const countByDossier = countByFolder(allDocs);
 
-    docCountsQuery = myCoproprietaireId
-      ? docCountsQuery.or(`coproprietaire_id.is.null,coproprietaire_id.eq.${myCoproprietaireId}`)
-      : docCountsQuery.is('coproprietaire_id', null);
-
-    // Documents du dossier courant (uniquement si on est dans un dossier terminal)
-    const hasSubs = dossierId
-      ? dossiers.some((d) => d.parent_id === dossierId)
-      : false;
-
-    let documentsQuery = dossierId && !hasSubs
-      ? supabase
-          .from('documents')
-          .select('id, nom, type, taille, created_at')
-          .eq('copropriete_id', selectedCoproId ?? 'none')
-          .eq('dossier_id', dossierId)
-      : null;
-
-    if (documentsQuery) {
-      documentsQuery = myCoproprietaireId
-        ? documentsQuery.or(`coproprietaire_id.is.null,coproprietaire_id.eq.${myCoproprietaireId}`)
-        : documentsQuery.is('coproprietaire_id', null);
-      documentsQuery = documentsQuery.order('created_at', { ascending: false });
+    // Les dossiers sont communs à toutes les copropriétés du syndic : seuls ceux qui
+    // contiennent (directement ou non) un document de celle-ci sont montrés.
+    const byId = new Map(dossiers.map((d) => [d.id, d]));
+    const withDocs = new Set<string>();
+    for (const doc of allDocs) {
+      let folder = doc.dossier_id ? byId.get(doc.dossier_id) : undefined;
+      while (folder && !withDocs.has(folder.id)) {
+        withDocs.add(folder.id);
+        folder = folder.parent_id ? byId.get(folder.parent_id) : undefined;
+      }
     }
 
-    const [{ data: docCounts }, { data: documents }] = await Promise.all([
-      docCountsQuery,
-      documentsQuery ?? Promise.resolve({ data: null }),
-    ]);
-    const countByDossier = (docCounts ?? []).reduce<Record<string, number>>((acc, doc) => {
-      if (doc.dossier_id) acc[doc.dossier_id] = (acc[doc.dossier_id] ?? 0) + 1;
-      return acc;
-    }, {});
-
-    // Dossiers visibles dans la vue courante
-    const parentId = dossierId ?? null;
-    const visibleDossiersBase = parentId
-      ? dossiers.filter((d) => d.parent_id === parentId)
-      : sortRootDossiers(dossiers.filter((d) => !d.parent_id));
-    const visibleDossiers = visibleDossiersBase.filter((d) => {
-      const hasChildFolders = dossiers.some((x) => x.parent_id === d.id);
-      const docCount = countByDossier[d.id] ?? 0;
-      return hasChildFolders || docCount > 0;
-    });
-
-    const breadcrumb = dossierId ? buildBreadcrumb(dossiers, dossierId) : [];
-    const currentDossier = dossierId ? dossiers.find((d) => d.id === dossierId) : null;
+    const currentDossier = dossierId && withDocs.has(dossierId) ? byId.get(dossierId) : null;
     if (dossierId && !currentDossier) redirect('/documents');
 
-    const totalItems = visibleDossiers.length + (documents?.length ?? 0);
+    // Dossiers visibles dans la vue courante
+    const shared = dossiers.filter((d) => withDocs.has(d.id));
+    const visibleDossiers = dossierId
+      ? shared.filter((d) => d.parent_id === dossierId)
+      : sortRootDossiers(shared.filter((d) => !d.parent_id));
+    const documents = documentsIn(allDocs, dossiers, dossierId);
+
+    const breadcrumb = dossierId ? buildBreadcrumb(dossiers, dossierId) : [];
+    const totalItems = visibleDossiers.length + documents.length;
 
     return (
       <div className="max-w-5xl mx-auto space-y-4">
@@ -210,12 +216,8 @@ export default async function DocumentsPage({ searchParams }: Props) {
           <>
             <div className="space-y-2 md:hidden">
               {visibleDossiers.map((d) => {
-                const subCount = dossiers.filter((x) => x.parent_id === d.id).length;
-                const docCount = countByDossier[d.id] ?? 0;
-                const count = subCount > 0 ? subCount : docCount;
-                const countLabel = subCount > 0
-                  ? `${count} dossier${count !== 1 ? 's' : ''}`
-                  : `${count} document${count !== 1 ? 's' : ''}`;
+                const subCount = shared.filter((x) => x.parent_id === d.id).length;
+                const countLabel = folderCountLabel(subCount, countByDossier[d.id] ?? 0);
                 return (
                   <Card key={d.id}>
                     <Link href={`/documents?dossier=${d.id}`} className="flex items-start gap-3">
@@ -230,7 +232,7 @@ export default async function DocumentsPage({ searchParams }: Props) {
                 );
               })}
 
-              {sortDocs((documents ?? []) as Doc[], sort, dir).map((doc) => (
+              {sortDocs(documents, sort, dir).map((doc) => (
                 <Card key={doc.id}>
                   <div className="flex items-start gap-3">
                     <FileText size={18} className="text-gray-400 mt-0.5 shrink-0" />
@@ -277,12 +279,8 @@ export default async function DocumentsPage({ searchParams }: Props) {
                   <tbody>
                     {/* Dossiers en premier */}
                     {visibleDossiers.map((d) => {
-                      const subCount = dossiers.filter((x) => x.parent_id === d.id).length;
-                      const docCount = countByDossier[d.id] ?? 0;
-                      const count = subCount > 0 ? subCount : docCount;
-                      const countLabel = subCount > 0
-                        ? `${count} dossier${count !== 1 ? 's' : ''}`
-                        : `${count} document${count !== 1 ? 's' : ''}`;
+                      const subCount = shared.filter((x) => x.parent_id === d.id).length;
+                      const countLabel = folderCountLabel(subCount, countByDossier[d.id] ?? 0);
                       return (
                         <tr key={d.id} className="border-b border-gray-100 hover:bg-gray-50 transition-colors">
                           <td className="px-4 py-3">
@@ -299,7 +297,7 @@ export default async function DocumentsPage({ searchParams }: Props) {
                       );
                     })}
                     {/* Fichiers ensuite */}
-                    {sortDocs((documents ?? []) as Doc[], sort, dir).map((doc) => (
+                    {sortDocs(documents, sort, dir).map((doc) => (
                       <tr key={doc.id} className="border-b border-gray-100 hover:bg-gray-50 transition-colors">
                         <td className="px-4 py-3">
                           <div className="flex items-center gap-3">
@@ -311,7 +309,7 @@ export default async function DocumentsPage({ searchParams }: Props) {
                         <td className="px-4 py-3 text-right text-gray-500 hidden md:table-cell">{formatTaille(doc.taille)}</td>
                         <td className="px-4 py-3">
                           <div className="flex items-center justify-center">
-                            <DocumentMenu doc={{ id: doc.id, nom: doc.nom }} dossiers={dossiers} readOnly />
+                            <DocumentMenu doc={{ id: doc.id, nom: doc.nom }} dossiers={[]} readOnly />
                           </div>
                         </td>
                       </tr>
@@ -332,36 +330,25 @@ export default async function DocumentsPage({ searchParams }: Props) {
   const coproprietes = copropriete ? [{ id: copropriete.id, nom: copropriete.nom }] : [];
   const canWrite = isSubscribed(copropriete?.plan);
 
-  // ---- Lecture des dossiers, comptages et documents du dossier courant (en parallèle) ----
-  // Les documents du dossier sont lus d'emblée ; ils ne servent que si le dossier n'a pas de sous-dossiers.
-  const [{ data: rawDossiers }, { data: docCounts }, { data: dossierDocuments }] = await Promise.all([
+  // ---- Lecture des dossiers et des documents de la copropriété (en parallèle) ----
+  const [{ data: rawDossiers }, { data: allDocs }] = await Promise.all([
     supabase
       .from('document_dossiers')
       .select('id, nom, is_default, created_at, parent_id' as 'id, nom, is_default, created_at')
       .eq('syndic_id', user.id)
       .order('is_default', { ascending: false })
       .order('created_at'),
-    supabase
+    selectAll<Doc>((from, to) => supabase
       .from('documents')
-      .select('dossier_id')
-      .eq('copropriete_id', selectedCoproId ?? 'none'),
-    dossierId
-      ? supabase
-          .from('documents')
-          .select('id, nom, type, taille, created_at')
-          .eq('copropriete_id', selectedCoproId ?? 'none')
-          .eq('dossier_id', dossierId)
-          .order('created_at', { ascending: false })
-      : Promise.resolve({ data: null }),
+      .select(DOC_COLUMNS)
+      .eq('copropriete_id', selectedCoproId ?? 'none')
+      .order('created_at', { ascending: false })
+      .order('id')
+      .range(from, to)),
   ]);
 
   const dossiers: Dossier[] = (rawDossiers ?? []) as unknown as Dossier[];
-
-  // Comptage documents par dossier
-  const countByDossier = (docCounts ?? []).reduce<Record<string, number>>((acc, doc) => {
-    if (doc.dossier_id) acc[doc.dossier_id] = (acc[doc.dossier_id] ?? 0) + 1;
-    return acc;
-  }, {});
+  const countByDossier = countByFolder(allDocs);
 
   // ================================================================
   // Données de la vue courante
@@ -380,12 +367,10 @@ export default async function DocumentsPage({ searchParams }: Props) {
       })()
     : sortRootDossiers(dossiers.filter((d) => !d.parent_id));
 
-  const hasSubs = dossierId ? dossiers.some((d) => d.parent_id === dossierId) : false;
-
-  const documents = dossierId && !hasSubs ? dossierDocuments : null;
+  const documents = documentsIn(allDocs, dossiers, dossierId);
 
   const breadcrumb = dossierId ? buildBreadcrumb(dossiers, dossierId) : [];
-  const totalItems = visibleDossiers.length + (documents?.length ?? 0);
+  const totalItems = visibleDossiers.length + documents.length;
 
   // ================================================================
   // RENDU — vue Drive unifiée
@@ -421,7 +406,7 @@ export default async function DocumentsPage({ searchParams }: Props) {
           {!dossierId && canWrite && <DossierActions />}
           {/* Créer sous-dossier (dans n'importe quel dossier) */}
           {dossierId && canWrite && (
-            <SubDossierActions mode="create" parentId={dossierId} />
+            <SubDossierActions parentId={dossierId} />
           )}
           {/* Importer un document — masqué si dossier vide (bouton centré suffit) */}
           {totalItems > 0 && (
@@ -469,10 +454,7 @@ export default async function DocumentsPage({ searchParams }: Props) {
             {visibleDossiers.map((d) => {
               const subCount = dossiers.filter((x) => x.parent_id === d.id).length;
               const docCount = countByDossier[d.id] ?? 0;
-              const count = subCount > 0 ? subCount : docCount;
-              const countLabel = subCount > 0
-                ? `${count} dossier${count !== 1 ? 's' : ''}`
-                : `${count} document${count !== 1 ? 's' : ''}`;
+              const countLabel = folderCountLabel(subCount, docCount);
               return (
                 <Card key={d.id}>
                   <div className="flex items-start gap-3">
@@ -486,6 +468,7 @@ export default async function DocumentsPage({ searchParams }: Props) {
                     {canWrite && !d.is_default ? (
                       <FolderMenu
                         dossier={{ id: d.id, nom: d.nom, parent_id: d.parent_id }}
+                        coproId={selectedCoproId ?? ''}
                         hasDocuments={docCount > 0}
                         hasSubs={subCount > 0}
                       />
@@ -497,7 +480,7 @@ export default async function DocumentsPage({ searchParams }: Props) {
               );
             })}
 
-            {sortDocs((documents ?? []) as Doc[], sort, dir).map((doc) => (
+            {sortDocs(documents, sort, dir).map((doc) => (
               <DocumentCardItem
                 key={doc.id}
                 doc={{ id: doc.id, nom: doc.nom }}
@@ -535,10 +518,7 @@ export default async function DocumentsPage({ searchParams }: Props) {
                   {visibleDossiers.map((d) => {
                     const subCount = dossiers.filter((x) => x.parent_id === d.id).length;
                     const docCount = countByDossier[d.id] ?? 0;
-                    const count = subCount > 0 ? subCount : docCount;
-                    const countLabel = subCount > 0
-                      ? `${count} dossier${count !== 1 ? 's' : ''}`
-                      : `${count} document${count !== 1 ? 's' : ''}`;
+                    const countLabel = folderCountLabel(subCount, docCount);
                     return (
                       <tr key={d.id} className="border-b border-gray-100 hover:bg-gray-50 transition-colors group">
                         <td className="px-4 py-3">
@@ -555,6 +535,7 @@ export default async function DocumentsPage({ searchParams }: Props) {
                             <div className="flex items-center justify-center">
                               <FolderMenu
                                 dossier={{ id: d.id, nom: d.nom, parent_id: d.parent_id }}
+                                coproId={selectedCoproId ?? ''}
                                 hasDocuments={docCount > 0}
                                 hasSubs={subCount > 0}
                               />
@@ -566,7 +547,7 @@ export default async function DocumentsPage({ searchParams }: Props) {
                   })}
 
                   {/* ── Fichiers ensuite ── */}
-                  {sortDocs((documents ?? []) as Doc[], sort, dir).map((doc) => (
+                  {sortDocs(documents, sort, dir).map((doc) => (
                     <DocumentTableRowItem
                       key={doc.id}
                       doc={{ id: doc.id, nom: doc.nom }}

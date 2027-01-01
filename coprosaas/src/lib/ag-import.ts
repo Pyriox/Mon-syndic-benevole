@@ -1,6 +1,7 @@
 // ============================================================
 // Import des résolutions votées en AG dans les appels de fonds
 // ============================================================
+import { exerciceResolution } from '@/lib/exercice';
 
 export interface BudgetResolution {
   id: string;
@@ -9,11 +10,47 @@ export interface BudgetResolution {
   budget_postes: {
     libelle: string;
     montant: number;
+    categorie?: string | null;
     repartition_type?: 'generale' | 'groupe' | null;
     repartition_cible?: string | null;
   }[] | null;
   fonds_travaux_montant: number | null;
   montant_travaux: number | null;
+}
+
+export interface BudgetVote {
+  resolutionIds: string[];
+  dateAg: string;
+  budget: number;
+  fondsTravaux: number;
+}
+
+/**
+ * Dernier budget voté en AG pour un exercice (avec son fonds de travaux), ou null.
+ * Les résolutions fournies doivent être approuvées.
+ */
+export function budgetVotePourExercice(
+  ags: { id: string; date_ag: string }[],
+  resolutions: (BudgetResolution & { ag_id: string })[],
+  annee: number,
+): BudgetVote | null {
+  const recentes = [...ags].sort((a, b) => b.date_ag.localeCompare(a.date_ag));
+  for (const ag of recentes) {
+    const votees = resolutions.filter((r) => r.ag_id === ag.id && exerciceResolution(r.titre, ag.date_ag) === annee);
+    const budgets = votees.filter((r) => r.type_resolution === 'budget_previsionnel' || r.type_resolution === 'revision_budget');
+    if (budgets.length === 0) continue;
+    const fonds = votees.filter((r) => r.type_resolution === 'fonds_travaux' || r.type_resolution === 'revision_fonds_travaux');
+    // Une révision remplace le budget initial.
+    const budget = budgets.find((r) => r.type_resolution === 'revision_budget') ?? budgets[0];
+    const fondsRetenu = fonds.find((r) => r.type_resolution === 'revision_fonds_travaux') ?? fonds[0];
+    return {
+      resolutionIds: [...budgets, ...fonds].map((r) => r.id),
+      dateAg: ag.date_ag,
+      budget: (budget.budget_postes ?? []).reduce((sum, poste) => sum + Math.round(poste.montant * 100), 0) / 100,
+      fondsTravaux: fondsRetenu?.fonds_travaux_montant ?? 0,
+    };
+  }
+  return null;
 }
 
 export interface EntreeImport {
@@ -78,7 +115,7 @@ export function postesTravaux(resolution: BudgetResolution) {
   if (details.length > 0 && Math.abs(total - montant) < 0.01) {
     return details.map((p) => ({
       libelle: p.libelle,
-      categorie: 'travaux',
+      categorie: p.categorie && p.categorie !== 'autre' ? p.categorie : 'travaux',
       montant: String(p.montant),
       repartition_type: p.repartition_type ?? 'generale',
       repartition_cible: p.repartition_cible ?? null,

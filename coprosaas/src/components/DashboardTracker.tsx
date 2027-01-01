@@ -29,8 +29,8 @@ export default function DashboardTracker({ userRole }: Props) {
     const url = new URL(window.location.href);
     url.searchParams.delete('copro_cree');
     window.history.replaceState({}, '', url.toString());
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  // Le layout est déjà monté à la redirection : suivre les paramètres d'URL.
+  }, [searchParams, userRole]);
 
   return null;
 }

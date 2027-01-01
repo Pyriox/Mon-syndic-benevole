@@ -8,6 +8,7 @@ import {
   type StripeSubscriptionAddonSnapshot,
   type StripeSubscriptionSnapshot,
 } from '@/lib/stripe';
+import { FOREIGN_CUSTOMER_ERROR, isForeignCustomer } from '@/lib/stripe-subscriptions';
 import type { CoproAddonKey } from '@/lib/subscription';
 
 export const KNOWN_ADDON_KEYS = ['charges_speciales'] as const;
@@ -71,11 +72,12 @@ export async function syncCoproAddonsToDb(
 ) {
   const admin = createAdminClient();
   const nowIso = new Date().toISOString();
-  const { data: existingRows } = await admin
+  const { data: existingRows, error: readError } = await admin
     .from('copro_addons')
     .select('addon_key, status, current_period_end, cancel_at_period_end, stripe_subscription_id, stripe_subscription_item_id, stripe_price_id')
     .eq('copropriete_id', coproId)
     .in('addon_key', [...KNOWN_ADDON_KEYS]);
+  if (readError) throw new Error(`[copro_addons] ${readError.message}`);
 
   const existingByKey = new Map<string, ExistingAddonRow>(
     (existingRows ?? []).map((row) => [row.addon_key, row as ExistingAddonRow]),
@@ -85,7 +87,7 @@ export async function syncCoproAddonsToDb(
 
   for (const addon of addons) {
     seenKeys.add(addon.addonKey);
-    await admin
+    const { error } = await admin
       .from('copro_addons')
       .upsert({
         copropriete_id: coproId,
@@ -97,6 +99,7 @@ export async function syncCoproAddonsToDb(
         current_period_end: addon.currentPeriodEnd ?? fallbackCurrentPeriodEnd ?? null,
         cancel_at_period_end: addon.cancelAtPeriodEnd ?? false,
       }, { onConflict: 'copropriete_id,addon_key' });
+    if (error) throw new Error(`[copro_addons] ${error.message}`);
   }
 
   for (const addonKey of KNOWN_ADDON_KEYS) {
@@ -109,7 +112,7 @@ export async function syncCoproAddonsToDb(
       && hasFuturePeriodEnd(existing.current_period_end, nowIso),
     );
 
-    await admin
+    const { error } = await admin
       .from('copro_addons')
       .upsert({
         copropriete_id: coproId,
@@ -123,6 +126,7 @@ export async function syncCoproAddonsToDb(
           : fallbackCurrentPeriodEnd ?? null,
         cancel_at_period_end: keepScheduledAccess,
       }, { onConflict: 'copropriete_id,addon_key' });
+    if (error) throw new Error(`[copro_addons] ${error.message}`);
   }
 }
 
@@ -141,6 +145,10 @@ async function loadAddonContext(coproprieteId: string, syndicId: string, addonKe
 
   if (!copro.stripe_subscription_id || !copro.stripe_customer_id) {
     return { ok: false, status: 409, error: 'Activez d’abord un abonnement principal pour cette copropriété.' } as const;
+  }
+
+  if (isForeignCustomer(await stripe.customers.retrieve(copro.stripe_customer_id), syndicId)) {
+    return { ok: false, status: 403, error: FOREIGN_CUSTOMER_ERROR } as const;
   }
 
   const addonPriceId = STRIPE_ADDON_PRICES[addonKey];
@@ -242,7 +250,7 @@ export async function disableCoproAddonAtPeriodEnd(coproprieteId: string, syndic
     proration_behavior: 'none',
   });
 
-  await admin
+  const { error: upsertError } = await admin
     .from('copro_addons')
     .upsert({
       copropriete_id: copro.id,
@@ -254,6 +262,7 @@ export async function disableCoproAddonAtPeriodEnd(coproprieteId: string, syndic
       current_period_end: snapshotBefore.currentPeriodEnd,
       cancel_at_period_end: true,
     }, { onConflict: 'copropriete_id,addon_key' });
+  if (upsertError) console.error('[copro_addons] Résiliation d’option non enregistrée', upsertError.message);
 
   const updatedSubscription = await stripe.subscriptions.retrieve(subscription.id, {
     expand: ['items.data.price.product'],

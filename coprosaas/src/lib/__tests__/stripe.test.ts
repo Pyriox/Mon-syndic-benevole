@@ -30,4 +30,15 @@ describe('extractStripeSubscriptionSnapshot', () => {
 
     expect(snapshot.currentPeriodEnd).toBe('2025-04-10T00:00:00.000Z');
   });
+
+  it('suit le prix facturé quand le portail a changé l’offre sans mettre à jour la métadonnée', () => {
+    const snapshot = extractStripeSubscriptionSnapshot({
+      id: 'sub_123',
+      status: 'active',
+      metadata: { plan_id: 'essentiel' },
+      items: { data: [{ id: 'si_1', price: { id: 'price_x', metadata: { plan_id: 'confort' } } }] },
+    });
+
+    expect(snapshot.planId).toBe('confort');
+  });
 });

@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import { invalidateDashboardCache } from '@/lib/cached-queries';
+import { isSubscribed } from '@/lib/subscription';
 import type { NatureIncident, PrioriteIncident, TypeIncident } from '@/types';
 
 const VALID_NATURES: NatureIncident[] = ['incident', 'travaux'];
@@ -78,13 +79,16 @@ export async function POST(req: NextRequest) {
   const admin = createAdminClient();
   const { data: copro } = await admin
     .from('coproprietes')
-    .select('id')
+    .select('id, plan')
     .eq('id', coproprieteId)
     .eq('syndic_id', user.id)
     .maybeSingle();
 
   if (!copro) {
     return NextResponse.json({ error: 'Accès refusé' }, { status: 403 });
+  }
+  if (!isSubscribed(copro.plan)) {
+    return NextResponse.json({ error: 'Abonnement requis pour ajouter un suivi.' }, { status: 403 });
   }
 
   const { data: incident, error } = await admin

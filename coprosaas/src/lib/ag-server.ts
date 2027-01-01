@@ -7,6 +7,7 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { isSubscribed } from '@/lib/subscription';
+import { selectAll } from '@/lib/admin-query';
 import { buildVotingContext, type PresenceLike, type ResultatVote, type VoteValue } from '@/lib/ag-votes';
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -44,7 +45,7 @@ export interface ResolutionRecord {
   voix_pour: number | null;
   voix_contre: number | null;
   voix_abstention: number | null;
-  budget_postes: { libelle: string; montant: number; repartition_type?: string | null; repartition_cible?: string | null }[] | null;
+  budget_postes: { libelle: string; montant: number; categorie?: string | null; repartition_type?: string | null; repartition_cible?: string | null }[] | null;
   fonds_travaux_montant: number | null;
   montant_travaux: number | null;
   designation_resultats: { id: string; nom: string; prenom: string }[] | null;
@@ -95,7 +96,13 @@ export async function loadAgContext(admin: Admin, agId: string): Promise<AgConte
 
   const resolutionIds = (resolutions.data ?? []).map((r) => r.id as string);
   const votes = resolutionIds.length > 0
-    ? await admin.from('votes_coproprietaires').select('resolution_id, coproprietaire_id, vote').in('resolution_id', resolutionIds)
+    ? await selectAll<AgContext['votes'][number]>((from, to) => admin
+      .from('votes_coproprietaires')
+      .select('resolution_id, coproprietaire_id, vote')
+      .in('resolution_id', resolutionIds)
+      .order('resolution_id')
+      .order('coproprietaire_id')
+      .range(from, to))
     : { data: [], error: null };
   if (votes.error) throw new Error(`Lecture des votes impossible : ${votes.error.message}`);
 
@@ -105,7 +112,7 @@ export async function loadAgContext(admin: Admin, agId: string): Promise<AgConte
     resolutions: (resolutions.data ?? []) as unknown as ResolutionRecord[],
     membres: (membres.data ?? []).map((m) => ({ id: m.id, nom: nomCoproprietaire(m), email: m.email, user_id: m.user_id })),
     presences: (presences.data ?? []) as PresenceLike[],
-    votes: (votes.data ?? []) as AgContext['votes'],
+    votes: votes.data,
     voting: buildVotingContext(lots.data ?? []),
   };
 }

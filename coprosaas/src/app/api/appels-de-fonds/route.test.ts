@@ -72,6 +72,15 @@ describe('POST /api/appels-de-fonds', () => {
     expect(appelsEnvoyes()[1].lignes).toBeUndefined();
   });
 
+  it('ne transmet l’exercice que s’il diffère de l’année de l’échéance', async () => {
+    await post({ ...body, exercice: 2027, versements: [{ date: '2026-12-15', montant: 50 }, { date: '2027-05-01', montant: 50 }] });
+
+    const [premier, second] = rpc.mock.calls[0][1].p_appels as Array<{ exercice?: number }>;
+    expect(premier.exercice).toBe(2027);
+    expect(second).not.toHaveProperty('exercice');
+    expect((await post({ ...body, exercice: 2030 })).status).toBe(400);
+  });
+
   it('refuse sans abonnement ou avec un échéancier incohérent', async () => {
     expect((await post({ ...body, versements: [{ date: '2099-01-01', montant: 90 }] })).status).toBe(400);
     plan = 'resilie';

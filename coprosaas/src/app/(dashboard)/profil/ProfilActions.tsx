@@ -15,6 +15,7 @@ import Modal from '@/components/ui/Modal';
 import { PASSWORD_HINT, PASSWORD_MIN_LENGTH, getPasswordPolicyError } from '@/lib/password-policy';
 import { ACCOUNT_DELETION_GRACE_DAYS } from '@/lib/pending-deletion';
 import { Pencil, Home, Mail, Lock, Check, X, Trash2, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { saveMyIdentity } from './actions';
 
 /** Normalise un numéro de téléphone français au format XX XX XX XX XX */
 function normalizePhone(raw: string): string {
@@ -77,7 +78,6 @@ export function ProfilEditActions({
   fiche,
   selectedCoproId,
   selectedCoproNom,
-  userEmail,
   fullName,
   inline = false,
 }: {
@@ -112,47 +112,41 @@ export function ProfilEditActions({
     const { data: { user } } = await supabase.auth.getUser();
     if (!user || !selectedCoproId) { setLoading(false); return; }
 
+    const result = await saveMyIdentity({
+      ficheId: fiche?.id,
+      coproprieteId: selectedCoproId,
+      values: {
+        nom,
+        prenom,
+        raison_sociale: isSci ? raisonSociale : null,
+        telephone: normalizePhone(telephone),
+        adresse,
+        complement_adresse: complementAdresse,
+        code_postal: codePostal,
+        ville,
+      },
+    });
+    if (result.error) {
+      setError(result.error);
+      setLoading(false);
+      return;
+    }
+
     // Mettre à jour les métadonnées Auth (nom global)
     const newFullName = isSci ? raisonSociale.trim() : `${prenom.trim()} ${nom.trim()}`.trim();
-    await supabase.auth.updateUser({ data: { full_name: newFullName } });
+    const { error: authError } = await supabase.auth.updateUser({ data: { full_name: newFullName } });
+    if (authError) console.warn('[profil] nom du compte non mis à jour:', authError.message);
 
     // Synchroniser profiles.prenom pour les e-mails automatiques
     if (!isSci && prenom.trim()) {
-      await supabase.from('profiles').update({ prenom: prenom.trim() }).eq('id', user.id);
+      const { error: profileError } = await supabase.from('profiles').update({ prenom: prenom.trim() }).eq('id', user.id);
+      if (profileError) console.warn('[profil] prénom des e-mails non mis à jour:', profileError.message);
     }
 
-    if (fiche) {
-      await supabase.from('coproprietaires').update({
-        nom: nom.trim() || null,
-        prenom: prenom.trim() || null,
-        raison_sociale: isSci ? raisonSociale.trim() || null : null,
-        telephone: normalizePhone(telephone) || null,
-        adresse: adresse.trim() || null,
-        complement_adresse: complementAdresse.trim() || null,
-        code_postal: codePostal.trim() || null,
-        ville: ville.trim() || null,
-      }).eq('id', fiche.id);
-    } else {
-      // Créer une fiche pour cette copropriété si elle n'existe pas
-      await supabase.from('coproprietaires').insert({
-        copropriete_id: selectedCoproId,
-        user_id: user.id,
-        email: userEmail,
-        nom: nom.trim() || null,
-        prenom: prenom.trim() || null,
-        raison_sociale: isSci ? raisonSociale.trim() || null : null,
-        telephone: normalizePhone(telephone) || null,
-        adresse: adresse.trim() || null,
-        complement_adresse: complementAdresse.trim() || null,
-        code_postal: codePostal.trim() || null,
-        ville: ville.trim() || null,
-        solde: 0,
-        lot_id: null,
-      });
-    }
-
+    setLoading(false);
     setIsOpen(false);
     router.replace('/profil');
+    router.refresh();
   };
 
   const formContent = (inModal: boolean) => (
@@ -231,17 +225,33 @@ export function ProfilIdentiteEditor({
   userEmail: string;
   fullName: string;
 }) {
-  const supabase = createClient();
-  const router = useRouter();
   const [fiche, setFiche] = useState<FicheSelectionnee | null>(initialFiche);
   const [editingField, setEditingField] = useState<EditableField | null>(null);
   const [tempValue, setTempValue] = useState('');
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
   const isSci = !!fiche?.raison_sociale;
 
   const startEdit = (field: EditableField) => {
     setTempValue(fiche?.[field] ?? '');
+    setSaveError('');
     setEditingField(field);
+  };
+
+  // L'affichage n'est mis à jour qu'après confirmation du serveur
+  const persist = async (values: Partial<Record<EditableField, string | null>>) => {
+    if (!fiche) return false;
+    setSaving(true);
+    setSaveError('');
+    const result = await saveMyIdentity({ ficheId: fiche.id, values })
+      .catch(() => ({ error: 'Enregistrement impossible. Vérifiez votre connexion.' }));
+    setSaving(false);
+    if (result.error) {
+      setSaveError(result.error);
+      return false;
+    }
+    setFiche((prev) => (prev ? { ...prev, ...values } : prev));
+    return true;
   };
 
   const saveField = async (field: EditableField) => {
@@ -251,20 +261,13 @@ export function ProfilIdentiteEditor({
     // Champs obligatoires : empêcher de vider
     const requiredFields: EditableField[] = ['prenom', 'nom', 'raison_sociale', 'telephone', 'adresse', 'code_postal', 'ville'];
     if (requiredFields.includes(field) && !val) return;
-    setSaving(true);
-    await supabase.from('coproprietaires').update({ [field]: val }).eq('id', fiche.id);
-    setFiche((prev) => (prev ? { ...prev, [field]: val } : prev));
-    setEditingField(null);
-    setSaving(false);
+    if (await persist({ [field]: val })) setEditingField(null);
   };
 
   const toggleSci = async () => {
     if (!fiche) return;
     if (isSci) {
-      setSaving(true);
-      await supabase.from('coproprietaires').update({ raison_sociale: null }).eq('id', fiche.id);
-      setFiche((prev) => (prev ? { ...prev, raison_sociale: null } : prev));
-      setSaving(false);
+      await persist({ raison_sociale: null });
     } else {
       setTempValue('');
       setEditingField('raison_sociale');
@@ -291,6 +294,7 @@ export function ProfilIdentiteEditor({
             <input
               className={`flex-1 text-sm border rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 min-w-0 ${isRequiredEmpty ? 'border-red-300 focus:ring-red-300' : 'border-blue-300 focus:ring-blue-500'}`}
               type={inputType}
+              aria-label={label}
               value={tempValue}
               onChange={(e) => setTempValue(e.target.value)}
               autoFocus
@@ -322,10 +326,10 @@ export function ProfilIdentiteEditor({
           <button
             type="button"
             onClick={() => fiche && startEdit(field)}
-            className="w-full text-left group flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-gray-200 bg-gray-50 hover:border-blue-300 hover:bg-white transition-colors"
+            className="w-full min-h-9 text-left group flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-gray-200 bg-gray-50 hover:border-blue-300 hover:bg-white transition-colors"
             title={`Modifier ${label}`}
           >
-            <span className="text-sm font-medium text-gray-900 truncate">
+            <span className="text-sm font-medium text-gray-900 break-words min-w-0">
               {value || <span className="text-gray-500 italic text-sm font-normal">Non renseigné</span>}
             </span>
             <Pencil size={12} className="shrink-0 text-gray-500 group-hover:text-blue-600 transition-colors" />
@@ -350,6 +354,7 @@ export function ProfilIdentiteEditor({
 
   return (
     <div className="space-y-5">
+      {saveError && <p role="alert" className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{saveError}</p>}
       {/* ── Type de personne ── */}
       <div className="pb-4 border-b border-gray-100">
         <p className="text-xs text-gray-400 mb-1">Type de personne</p>
@@ -386,7 +391,7 @@ export function ProfilIdentiteEditor({
               {isSci ? 'Personne morale / SCI' : 'Personne physique'}
             </span>
             <button type="button" onClick={toggleSci} disabled={saving}
-              className="text-xs text-gray-500 hover:text-blue-600 hover:underline transition-colors disabled:opacity-50"
+              className="min-h-8 px-2 text-xs text-gray-500 hover:text-blue-600 hover:underline transition-colors disabled:opacity-50"
               title={isSci ? 'Passer en personne physique' : 'Passer en personne morale / SCI'}>
               Changer
             </button>
@@ -607,7 +612,7 @@ export function LotsActions({ copropriete, ficheSyndic, userEmail, fullName = ''
     setError('');
 
     const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return;
+    if (!user) { setError('Votre session a expiré. Reconnectez-vous.'); setLoading(false); return; }
 
     let copro = ficheSyndic;
 
@@ -636,14 +641,21 @@ export function LotsActions({ copropriete, ficheSyndic, userEmail, fullName = ''
     }
 
     const toRemove = currentLotIds.filter((id) => !selectedLotIds.includes(id));
-    if (toRemove.length) {
-      await supabase.from('lots').update({ coproprietaire_id: null }).in('id', toRemove);
-    }
-    if (selectedLotIds.length) {
-      await supabase.from('lots').update({ coproprietaire_id: copro.id }).in('id', selectedLotIds);
+    const { error: removeError } = toRemove.length
+      ? await supabase.from('lots').update({ coproprietaire_id: null }).in('id', toRemove)
+      : { error: null };
+    const { error: addError } = !removeError && selectedLotIds.length
+      ? await supabase.from('lots').update({ coproprietaire_id: copro.id }).in('id', selectedLotIds)
+      : { error: null };
+    if (removeError || addError) {
+      setError('Les lots n’ont pas pu être enregistrés. Réessayez.');
+      setLoading(false);
+      router.refresh();
+      return;
     }
 
     setCurrentLotIds(selectedLotIds);
+    setLoading(false);
     setIsOpen(false);
     router.refresh();
   };
@@ -652,7 +664,7 @@ export function LotsActions({ copropriete, ficheSyndic, userEmail, fullName = ''
     <>
       <button
         onClick={() => { setSelectedLotIds(currentLotIds); setIsOpen(true); }}
-        className="flex items-center gap-1.5 text-sm text-blue-600 hover:underline"
+        className="flex min-h-8 items-center gap-1.5 text-sm text-blue-600 hover:underline"
       >
         <Pencil size={13} />
         {currentLotIds.length > 0
@@ -783,7 +795,7 @@ export function DeleteAccountSection() {
     <>
       <button
         onClick={() => { setIsOpen(true); setConfirmText(''); setPassword(''); setError(''); }}
-        className="flex items-center gap-1.5 text-xs text-gray-400 hover:text-red-600 transition-colors duration-150 shrink-0"
+        className="flex min-h-8 items-center gap-1.5 text-xs text-gray-500 hover:text-red-600 transition-colors duration-150 shrink-0"
       >
         <Trash2 size={12} />
         Supprimer le compte
@@ -899,8 +911,10 @@ export function EmailPreferencesToggle({ initialValue }: { initialValue: boolean
           aria-checked={!checked}
           onClick={toggle}
           disabled={saving}
-          className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-1 disabled:opacity-50 ${checked ? 'bg-gray-200' : 'bg-blue-600'}`}
+          // La zone cliquable (::before) dépasse le dessin de l'interrupteur.
+          className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors before:absolute before:-inset-x-1 before:-inset-y-2 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-1 disabled:opacity-50 ${checked ? 'bg-gray-200' : 'bg-blue-600'}`}
           title={checked ? 'Recevoir à nouveau ces e-mails' : 'Ne plus recevoir ces e-mails'}
+          aria-label="E-mails de conseils et d'offres"
         >
           <span className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${checked ? 'translate-x-1' : 'translate-x-4'}`} />
         </button>

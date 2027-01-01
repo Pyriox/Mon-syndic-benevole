@@ -138,6 +138,7 @@ export default async function ProfilPage() {
               <p className="text-xs text-gray-500 mt-0.5">{selectedCoproNomAffiche}</p>
             </div>
             <ProfilIdentiteEditor
+              key={ficheSelectionnee?.id ?? 'new'}
               fiche={ficheSelectionnee}
               selectedCoproId={selectedCoproId}
               selectedCoproNom={selectedCoproNomAffiche ?? ''}

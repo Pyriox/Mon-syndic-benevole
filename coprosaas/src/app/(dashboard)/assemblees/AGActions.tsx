@@ -17,8 +17,11 @@ import {
   collectAvailableRepartitionGroups,
   formatEuros,
   getDefaultFundingCallDate,
+  getParisDateInputValue,
   toParisISOString,
 } from '@/lib/utils';
+import { DELAI_CONVOCATION_JOURS, joursAvantAg } from '@/lib/ag-votes';
+import CategorieSelect from './CategorieSelect';
 import {
   Plus, AlertTriangle, Video, Calendar, Zap,
   ChevronDown, ChevronUp, Trash2, Users, Check,
@@ -35,6 +38,7 @@ type WizardStep = 1 | 2;
 type WizardBudgetPoste = {
   libelle: string;
   montant: string;
+  categorie: string;
   repartition_type?: 'generale' | 'groupe';
   repartition_cible?: string;
 };
@@ -42,9 +46,13 @@ type WizardBudgetPoste = {
 const EMPTY_BUDGET_POSTE: WizardBudgetPoste = {
   libelle: '',
   montant: '',
+  categorie: 'autre',
   repartition_type: 'generale',
   repartition_cible: '',
 };
+
+const emptyPoste = (type: string | null): WizardBudgetPoste =>
+  (type === 'travaux' ? { ...EMPTY_BUDGET_POSTE, categorie: 'travaux' } : { ...EMPTY_BUDGET_POSTE });
 
 interface WizardResolution {
   id: string;
@@ -128,7 +136,7 @@ function initResolutions(type: 'ordinaire' | 'exceptionnelle', referenceYear: nu
   return templates.map((t) => ({
     ...t,
     inclure: !t.optional || t.type_resolution === 'designation_syndic',
-    budgetPostes: t.hasBudget ? [{ ...EMPTY_BUDGET_POSTE }] : [],
+    budgetPostes: t.hasBudget ? [emptyPoste(t.type_resolution)] : [],
     fondsTravaux: '',
     echeancierDates: t.hasEcheancier ? [''] : [],
     expanded: t.hasBudget || t.hasFondsTravaux || !!t.hasEcheancier,
@@ -139,6 +147,7 @@ const MAJORITE_CHIPS: Record<string, string> = {
   article_24: 'Art. 24',
   article_25: 'Art. 25 + 25-1',
   article_26: 'Art. 26',
+  unanimite: 'Unanimité',
 };
 
 // -------------------------------------------------------
@@ -195,10 +204,11 @@ export default function AGActions({ coproprietes, showLabel, specialChargesEnabl
   const updateDateTime = (d: string, h: string, m: string) =>
     setFormData((p) => ({ ...p, date_ag: d ? `${d}T${h}:${m}` : '' }));
 
-  const joursAvantAG = formData.date_ag
-    ? Math.ceil((new Date(formData.date_ag).getTime() - Date.now()) / 86400000)
+  const joursAvantAG = dateVal
+    ? joursAvantAg(dateVal, getParisDateInputValue(new Date().toISOString()))
     : null;
-  const avertissementDelai = joursAvantAG !== null && joursAvantAG >= 0 && joursAvantAG < 21;
+  const joursFrancs = joursAvantAG === null ? null : Math.max(joursAvantAG - 1, 0);
+  const avertissementDelai = joursAvantAG !== null && joursAvantAG >= 0 && joursFrancs! < DELAI_CONVOCATION_JOURS;
   const datePassee = joursAvantAG !== null && joursAvantAG < 0;
   const dateInvalide = false; // input type=date natif garantit une valeur valide
   const titreFinal = typeAG === 'ordinaire'
@@ -283,6 +293,7 @@ export default function AGActions({ coproprietes, showLabel, specialChargesEnabl
               .map((p) => ({
                 libelle: p.libelle.trim(),
                 montant: parseFloat(p.montant) || 0,
+                categorie: p.categorie,
                 repartition_type: p.repartition_type === 'groupe' ? 'groupe' : 'generale',
                 repartition_cible: p.repartition_type === 'groupe' ? (p.repartition_cible || null) : null,
               }))
@@ -453,8 +464,8 @@ export default function AGActions({ coproprietes, showLabel, specialChargesEnabl
                 <div className="mt-2 flex items-start gap-2 p-3 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-800">
                   <AlertTriangle size={15} className="shrink-0 mt-0.5 text-amber-700" />
                   <span>
-                    <strong>Délai insuffisant :</strong> la convocation doit être envoyée au moins 21 jours avant l’AG (art. 9 décret 17/03/1967).
-                    Actuellement : <strong>{joursAvantAG} jour{joursAvantAG! > 1 ? 's' : ''}</strong> restant{joursAvantAG! > 1 ? 's' : ''}.
+                    <strong>Délai insuffisant :</strong> la convocation doit être notifiée au moins 21 jours francs avant l’AG (art. 9 décret 17/03/1967).
+                    Actuellement : <strong>{joursFrancs} jour{joursFrancs! > 1 ? 's' : ''} franc{joursFrancs! > 1 ? 's' : ''}</strong>.
                   </span>
                 </div>
               )}
@@ -674,7 +685,7 @@ export default function AGActions({ coproprietes, showLabel, specialChargesEnabl
                           Postes du budget <span className="text-gray-400 font-normal">(vous pouvez compléter plus tard)</span>
                         </label>
                         <button type="button"
-                          onClick={() => updateResolution(r.id, { budgetPostes: [...r.budgetPostes, { ...EMPTY_BUDGET_POSTE }] })}
+                          onClick={() => updateResolution(r.id, { budgetPostes: [...r.budgetPostes, emptyPoste(r.type_resolution)] })}
                           className="text-xs text-indigo-600 hover:text-indigo-800 flex items-center gap-1 font-medium">
                           <Plus size={12} /> Ajouter un poste
                         </button>
@@ -698,19 +709,24 @@ export default function AGActions({ coproprietes, showLabel, specialChargesEnabl
                           <p className="text-xs text-gray-400 text-center py-2">Aucun poste — cliquez sur &quot;Ajouter un poste&quot;</p>
                         )}
                         {r.budgetPostes.map((p, i) => (
-                          <div key={i} className="grid grid-cols-[1fr_6rem_9rem_auto] gap-1.5 items-center">
+                          <div key={i} className="grid grid-cols-2 sm:grid-cols-[minmax(0,1fr)_6rem_8rem_8rem_auto] gap-1.5 items-center">
                             <input type="text" placeholder="Ex : Gardiennage, Entretien ascenseur..."
                               value={p.libelle}
                               onChange={(e) => updateResolution(r.id, {
                                 budgetPostes: r.budgetPostes.map((x, idx) => idx === i ? { ...x, libelle: e.target.value } : x),
                               })}
-                              className="text-xs rounded-lg border border-indigo-200 bg-white px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                              className="col-span-2 sm:col-span-1 text-xs rounded-lg border border-indigo-200 bg-white px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
                             <input type="number" placeholder="0.00" min="0" step="0.01"
                               value={p.montant}
                               onChange={(e) => updateResolution(r.id, {
                                 budgetPostes: r.budgetPostes.map((x, idx) => idx === i ? { ...x, montant: e.target.value } : x),
                               })}
                               className="w-full text-xs rounded-lg border border-indigo-200 bg-white px-2 py-1.5 text-right focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                            <CategorieSelect value={p.categorie}
+                              onChange={(categorie) => updateResolution(r.id, {
+                                budgetPostes: r.budgetPostes.map((x, idx) => idx === i ? { ...x, categorie } : x),
+                              })}
+                              className="w-full text-xs rounded-lg border border-indigo-200 bg-white px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
                             {((specialChargesEnabled && availableRepartitionGroups.length > 0) || (p.repartition_type === 'groupe' && p.repartition_cible)) ? (
                               <select
                                 value={p.repartition_type === 'groupe' && p.repartition_cible ? `groupe:${p.repartition_cible}` : 'generale'}

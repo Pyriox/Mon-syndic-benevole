@@ -73,7 +73,7 @@ describe('PATCH /api/incidents/[incidentId]/statut', () => {
             select: vi.fn().mockReturnValue({
               eq: vi.fn().mockReturnValue({
                 eq: vi.fn().mockReturnValue({
-                  maybeSingle: vi.fn().mockResolvedValue({ data: { id: 'copro_1', nom: 'Résidence' } }),
+                  maybeSingle: vi.fn().mockResolvedValue({ data: { id: 'copro_1', nom: 'Résidence', plan: 'actif' } }),
                 }),
               }),
             }),

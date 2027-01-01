@@ -182,11 +182,16 @@ export function extractStripeSubscriptionSnapshot(subscription: Stripe.Subscript
       })()
     : null;
 
+  // Le prix facturé prime : le portail Stripe change l'offre sans toucher aux métadonnées,
+  // qui ne servent que si aucun prix n'est reconnu.
   const metadata = (raw.metadata as Record<string, string> | undefined) ?? {};
-  const metadataPlanId = isBasePlanId(metadata.plan_id) ? metadata.plan_id : null;
-  const planId = metadataPlanId
-    ?? rawItems.map((item) => getPlanIdFromPrice(item.price as PriceLike | undefined)).find(Boolean)
-    ?? null;
+  const pricePlanId = rawItems
+    .map((item) => item.price as PriceLike | undefined)
+    .filter((price) => !getAddonKeyFromPrice(price))
+    .map((price) => getPlanIdFromPrice(price))
+    .find(Boolean);
+  const planId = pricePlanId
+    ?? (isBasePlanId(metadata.plan_id) ? metadata.plan_id : null);
 
   const addons = rawItems
     .map((item) => {

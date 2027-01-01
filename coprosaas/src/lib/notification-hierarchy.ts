@@ -1,5 +1,6 @@
 import type { AppNotification, AppNotificationCategory } from '@/types';
 import { formatEuros } from '@/lib/utils';
+import { aujourdhuiParis } from '@/lib/exercice';
 
 export const NOTIFICATION_CATEGORY_META: Record<AppNotificationCategory, {
   title: string;
@@ -80,6 +81,7 @@ export interface SyndicBellSnapshot {
   agUrgente: boolean;
   prochaineAG: { id: string; titre: string; date_ag: string; statut: string } | null;
   joursAvantAG: number | null;
+  echeancesACreer?: Array<{ date: string; annee: number; jours: number }>;
 }
 
 export interface CoproBellSnapshot {
@@ -109,6 +111,22 @@ export function buildSyndicBellNotifications(snapshot: SyndicBellSnapshot, now =
   const notifications: AppNotification[] = [];
   const nowTs = now.getTime();
   const oneDayMs = 24 * 60 * 60 * 1000;
+
+  const echeance = snapshot.echeancesACreer?.[0];
+  if (echeance) {
+    const date = new Date(`${echeance.date}T12:00:00`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
+    const isUrgent = echeance.jours <= 7;
+    notifications.push({
+      id: `syndic-appel-a-creer-${echeance.date}`,
+      type: 'appel_fonds',
+      title: `Appel de fonds du ${date} à créer`,
+      body: 'Cette échéance a été votée en AG et aucun appel de fonds ne la couvre encore.',
+      href: `/appels-de-fonds?annee=${echeance.annee}&new=1`,
+      severity: isUrgent ? 'danger' : 'warning',
+      category: isUrgent ? 'urgent' : 'action',
+      priorityRank: 15,
+    });
+  }
 
   if (snapshot.totalMontantImpaye > 0 && snapshot.nbLignesImpayees > 0) {
     notifications.push({
@@ -234,12 +252,12 @@ export function buildSyndicBellNotifications(snapshot: SyndicBellSnapshot, now =
 
 export function buildCoproBellNotifications(snapshot: CoproBellSnapshot, now = new Date()): AppNotification[] {
   const notifications: AppNotification[] = [];
-  const nowTs = now.getTime();
-  const oneDayMs = 24 * 60 * 60 * 1000;
+  const aujourdhui = aujourdhuiParis(now);
 
+  // Une échéance du jour n'est pas encore dépassée.
   const overdueCharges = snapshot.chargesImpayees.filter((ligne) => {
     if (!ligne.appel?.date_echeance) return false;
-    return new Date(`${ligne.appel.date_echeance}T00:00:00`).getTime() < nowTs;
+    return ligne.appel.date_echeance < aujourdhui;
   });
   const overdueTotal = overdueCharges.reduce((sum, ligne) => sum + ligne.montant_du, 0);
 

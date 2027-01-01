@@ -1,9 +1,11 @@
-﻿// ============================================================
+// ============================================================
 // API Route : Upload de document vers Supabase Storage
 // Utilise le client admin (service role) pour contourner la RLS
 // du bucket storage tout en vérifiant l'authentification.
 // POST /api/upload-document
-// Body: FormData { file, copropriete_id, nom, type, dossier_id? }
+// - FormData { file, copropriete_id, nom, type, dossier_id?, coproprietaire_id? } (jusqu'à 4 Mo)
+// - Au-delà, en JSON : { action: 'prepare', ... } donne un envoi direct signé,
+//   puis { action: 'finalize', path, ... } vérifie le fichier et l'enregistre.
 // ============================================================
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
@@ -12,179 +14,148 @@ import { logEventForEmail } from '@/lib/user-event-log';
 import { isSubscribed } from '@/lib/subscription';
 import { rateLimit, getClientIp } from '@/lib/rate-limit';
 import { hasMagicBytes } from '@/lib/utils-file';
-import { buildCoproStorageDownloadHref } from '@/lib/storage-path';
+import { buildCoproStorageDownloadHref, isCoproStoragePath } from '@/lib/storage-path';
+import { DOCUMENT_MAX_BYTES, DOCUMENT_MIME_TO_EXT } from '@/lib/document-upload';
+import { removeUnreferencedFiles } from '@/lib/document-storage';
 
-export async function POST(req: NextRequest) {
-  // 1. Vérification de l'authentification
-  const supabase = await createClient();
-  const { data: { user }, error: authError } = await supabase.auth.getUser();
-  if (authError || !user) {
-    return NextResponse.json({ error: 'Non authentifié' }, { status: 401 });
-  }
+type Admin = ReturnType<typeof createAdminClient>;
 
-  // 1b. Rate limiting : 10 uploads/minute par utilisateur
-  const ip = getClientIp(req);
-  const allowed = await rateLimit(`upload:${user.id}:${ip}`, 10, 60_000);
-  if (!allowed) {
-    return NextResponse.json({ error: 'Trop de requêtes. Veuillez patienter.' }, { status: 429 });
-  }
+interface Fields {
+  copropriete_id: string;
+  nom: string;
+  type: string;
+  dossier_id: string | null;
+  coproprietaire_id: string | null;
+}
 
-  // 2. Lecture du FormData
-  const formData = await req.formData();
-  const file = formData.get('file') as File | null;
-  const copropriete_id = formData.get('copropriete_id') as string | null;
-  const nom = formData.get('nom') as string | null;
-  const type = formData.get('type') as string | null;
-  const dossier_id = formData.get('dossier_id') as string | null;
+const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
 
-  const coproprietaire_id = formData.get('coproprietaire_id') as string | null;
+const text = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : null);
 
-  if (!file || !copropriete_id || !nom || !type) {
-    return NextResponse.json({ error: 'Paramètres manquants' }, { status: 400 });
-  }
+function readFields(source: Record<string, unknown>): Fields | null {
+  const copropriete_id = text(source.copropriete_id);
+  const nom = text(source.nom);
+  const type = text(source.type);
+  if (!copropriete_id || !nom || !type) return null;
+  return {
+    copropriete_id,
+    nom,
+    type,
+    dossier_id: text(source.dossier_id),
+    coproprietaire_id: text(source.coproprietaire_id),
+  };
+}
 
-  // 2b. Validation du type et de la taille du fichier
-  const ALLOWED_TYPES = [
-    'application/pdf',
-    'image/jpeg', 'image/png', 'image/gif', 'image/webp',
-    'application/msword',
-    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    'application/vnd.ms-excel',
-    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    'text/plain', 'text/csv',
-  ];
-  const MAX_SIZE = 20 * 1024 * 1024; // 20 Mo
-  if (!ALLOWED_TYPES.includes(file.type)) {
-    return NextResponse.json({ error: 'Type de fichier non autorisé' }, { status: 400 });
-  }
-  if (file.size > MAX_SIZE) {
-    return NextResponse.json({ error: 'Fichier trop volumineux (max 20 Mo)' }, { status: 413 });
-  }
+function fileError(fileType: string, size: number): NextResponse | null {
+  if (!Object.hasOwn(DOCUMENT_MIME_TO_EXT, fileType)) return fail('Type de fichier non autorisé');
+  if (!(size >= 0) || size > DOCUMENT_MAX_BYTES) return fail('Fichier trop volumineux (max 20 Mo)', 413);
+  return null;
+}
 
-  // 3. Vérification que l'utilisateur possède bien cette copropriété
+/** Copropriété du syndic, dossier et copropriétaire cohérents, abonnement actif. */
+async function checkTarget(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  admin: Admin,
+  userId: string,
+  fields: Fields,
+): Promise<NextResponse | null> {
   const { data: copro } = await supabase
     .from('coproprietes')
     .select('id, plan')
-    .eq('id', copropriete_id)
-    .eq('syndic_id', user.id)
+    .eq('id', fields.copropriete_id)
+    .eq('syndic_id', userId)
     .maybeSingle();
 
-  if (!copro) {
-    return NextResponse.json({ error: 'Accès refusé' }, { status: 403 });
-  }
+  if (!copro) return fail('Accès refusé', 403);
 
-  const admin = createAdminClient();
-
-  if (dossier_id) {
+  if (fields.dossier_id) {
     const { data: dossier } = await admin
       .from('document_dossiers')
       .select('id')
-      .eq('id', dossier_id)
-      .eq('syndic_id', user.id)
+      .eq('id', fields.dossier_id)
+      .eq('syndic_id', userId)
       .maybeSingle();
 
-    if (!dossier) {
-      return NextResponse.json({ error: 'Dossier invalide pour cette copropriété.' }, { status: 400 });
-    }
+    if (!dossier) return fail('Dossier invalide pour cette copropriété.');
   }
 
-  if (coproprietaire_id) {
+  if (fields.coproprietaire_id) {
     const { data: coproprietaire } = await admin
       .from('coproprietaires')
       .select('id')
-      .eq('id', coproprietaire_id)
-      .eq('copropriete_id', copropriete_id)
+      .eq('id', fields.coproprietaire_id)
+      .eq('copropriete_id', fields.copropriete_id)
       .maybeSingle();
 
-    if (!coproprietaire) {
-      return NextResponse.json({ error: 'Copropriétaire invalide pour ce document.' }, { status: 400 });
-    }
+    if (!coproprietaire) return fail('Copropriétaire invalide pour ce document.');
   }
 
-  // 3b. Vérification de l'abonnement actif
-  if (!isSubscribed((copro as { id: string; plan: string | null }).plan)) {
-    return NextResponse.json({ error: 'Abonnement requis pour uploader des documents' }, { status: 403 });
+  if (!isSubscribed((copro as { plan: string | null }).plan)) {
+    return fail('Abonnement requis pour uploader des documents', 403);
   }
+  return null;
+}
 
-  // 4. Upload via le client admin (bypasse la RLS du storage)
+function buildPath(fields: Fields, fileType: string): string {
   // Extension issue du MIME type (pas du nom de fichier) pour éviter le spoofing
-  const MIME_TO_EXT: Record<string, string> = {
-    'application/pdf': 'pdf',
-    'image/jpeg': 'jpg',
-    'image/png': 'png',
-    'image/gif': 'gif',
-    'image/webp': 'webp',
-    'application/msword': 'doc',
-    'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
-    'application/vnd.ms-excel': 'xls',
-    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
-    'text/plain': 'txt',
-    'text/csv': 'csv',
-  };
-  const fileExt = MIME_TO_EXT[file.type] ?? 'bin';
-  const safeName = (nom
+  const safeName = (fields.nom
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/\s+/g, '-')
     .replace(/[^a-zA-Z0-9-_]/g, '')
+    .slice(0, 100)
     || 'document');
-  const fileName = `${copropriete_id}/${Date.now()}-${safeName}.${fileExt}`;
-  const arrayBuffer = await file.arrayBuffer();
+  return `${fields.copropriete_id}/${Date.now()}-${safeName}.${DOCUMENT_MIME_TO_EXT[fileType]}`;
+}
 
-  // 4b. Validation des magic bytes (contenu réel vs type déclaré)
-  if (!hasMagicBytes(arrayBuffer, file.type)) {
-    return NextResponse.json({ error: 'Le contenu du fichier ne correspond pas au type déclaré' }, { status: 400 });
-  }
-
-  const { data: uploadData, error: uploadError } = await admin.storage
-    .from('documents')
-    .upload(fileName, arrayBuffer, {
-      contentType: file.type,
-      cacheControl: '3600',
-      upsert: false,
-    });
-
-  if (uploadError) {
-    console.error('[upload-document] Storage error:', uploadError.message);
-    return NextResponse.json({ error: "Erreur lors de l'upload du fichier." }, { status: 500 });
-  }
-
-  // 5. Suppression de l'éventuel document existant avec le même nom dans le même dossier (évite les doublons)
-  if (dossier_id) {
-    const { data: existingDocs } = await admin
+/** Enregistre la fiche, puis seulement retire l'ancien document homonyme du même dossier. */
+async function register(
+  admin: Admin,
+  user: { id: string; email?: string },
+  fields: Fields,
+  path: string,
+  size: number,
+): Promise<NextResponse> {
+  let previous: { id: string; url: string | null }[] = [];
+  if (fields.dossier_id) {
+    const query = admin
       .from('documents')
       .select('id, url')
-      .eq('copropriete_id', copropriete_id)
-      .eq('dossier_id', dossier_id)
-      .eq('nom', nom.trim());
-    if (existingDocs && existingDocs.length > 0) {
-      const oldPaths = existingDocs.map((d: { id: string; url: string }) => d.url).filter(Boolean);
-      const oldIds = existingDocs.map((d: { id: string; url: string }) => d.id);
-      await admin.from('documents').delete().in('id', oldIds);
-      if (oldPaths.length > 0) {
-        await admin.storage.from('documents').remove(oldPaths).catch(() => undefined);
-      }
-    }
+      .eq('copropriete_id', fields.copropriete_id)
+      .eq('dossier_id', fields.dossier_id)
+      .eq('nom', fields.nom);
+    const { data } = await (fields.coproprietaire_id
+      ? query.eq('coproprietaire_id', fields.coproprietaire_id)
+      : query.is('coproprietaire_id', null));
+    previous = data ?? [];
   }
 
-  // 6. Enregistrement en base via le client admin
   const { error: dbError } = await admin.from('documents').insert({
-    copropriete_id,
-    dossier_id: dossier_id || null,
-    nom: nom.trim(),
-    type,
-    url: uploadData.path,
-    taille: file.size,
+    copropriete_id: fields.copropriete_id,
+    dossier_id: fields.dossier_id,
+    nom: fields.nom,
+    type: fields.type,
+    url: path,
+    taille: size,
     uploaded_by: user.id,
-    ...(coproprietaire_id ? { coproprietaire_id } : {}),
+    ...(fields.coproprietaire_id ? { coproprietaire_id: fields.coproprietaire_id } : {}),
   });
 
   if (dbError) {
     console.error('[upload-document] DB error:', dbError.message);
-    await admin.storage.from('documents').remove([uploadData.path]).catch((cleanupError) => {
+    await admin.storage.from('documents').remove([path]).catch((cleanupError) => {
       console.error('[upload-document] cleanup error:', cleanupError);
     });
-    return NextResponse.json({ error: "Erreur lors de l'enregistrement du document." }, { status: 500 });
+    return fail("Erreur lors de l'enregistrement du document.", 500);
+  }
+
+  if (previous.length > 0) {
+    const { error } = await admin.from('documents').delete().in('id', previous.map((d) => d.id));
+    if (error) console.error('[upload-document] ancien document conservé:', error.message);
+    else {
+      await removeUnreferencedFiles(admin, fields.copropriete_id, previous.map((d) => d.url))
+        .catch((cleanupError) => console.error('[upload-document] ancien fichier conservé:', cleanupError));
+    }
   }
 
   if (user.email) {
@@ -192,21 +163,109 @@ export async function POST(req: NextRequest) {
       email: user.email,
       userId: user.id,
       eventType: 'document_added',
-      label: `Document ajouté : ${nom.trim()}`,
-      coproprieteId: copropriete_id,
+      label: `Document ajouté : ${fields.nom}`,
+      coproprieteId: fields.copropriete_id,
       metadata: {
-        copropriete_id,
-        dossier_id: dossier_id || null,
-        coproprietaire_id: coproprietaire_id || null,
-        storagePath: uploadData.path,
-        taille: file.size,
+        copropriete_id: fields.copropriete_id,
+        dossier_id: fields.dossier_id,
+        coproprietaire_id: fields.coproprietaire_id,
+        storagePath: path,
+        taille: size,
       },
     });
   }
 
   return NextResponse.json({
-    url: buildCoproStorageDownloadHref(copropriete_id, uploadData.path),
-    storagePath: uploadData.path,
+    url: buildCoproStorageDownloadHref(fields.copropriete_id, path),
+    storagePath: path,
   });
 }
 
+export async function POST(req: NextRequest) {
+  // 1. Vérification de l'authentification
+  const supabase = await createClient();
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user) return fail('Non authentifié', 401);
+
+  const isJson = req.headers.get('content-type')?.includes('application/json') ?? false;
+  const source = isJson
+    ? await req.json().catch(() => null) as Record<string, unknown> | null
+    : await req.formData().then((form) => Object.fromEntries(form.entries()) as Record<string, unknown>).catch(() => null);
+  if (!source) return fail('Requête invalide');
+  const action = isJson ? source.action : 'upload';
+
+  // 2. Rate limiting : 10 imports/minute par utilisateur
+  const key = action === 'finalize' ? 'upload-finalize' : 'upload';
+  if (!await rateLimit(`${key}:${user.id}:${getClientIp(req)}`, 10, 60_000)) {
+    return fail('Trop de requêtes. Veuillez patienter.', 429);
+  }
+
+  const fields = readFields(source);
+  if (!fields) return fail('Paramètres manquants');
+  const admin = createAdminClient();
+  const fileType = String(source.fileType ?? '');
+
+  if (action === 'prepare') {
+    const refused = fileError(fileType, Number(source.fileSize))
+      ?? await checkTarget(supabase, admin, user.id, fields);
+    if (refused) return refused;
+
+    const { data, error } = await admin.storage.from('documents').createSignedUploadUrl(buildPath(fields, fileType));
+    if (error || !data) {
+      console.error('[upload-document] signed upload error:', error?.message);
+      return fail("Erreur lors de la préparation de l'envoi.", 500);
+    }
+    return NextResponse.json({ path: data.path, token: data.token });
+  }
+
+  if (action === 'finalize') {
+    const path = String(source.path ?? '');
+    const refused = fileError(fileType, 0) ?? await checkTarget(supabase, admin, user.id, fields);
+    if (refused) return refused;
+    if (!isCoproStoragePath(path, fields.copropriete_id) || !path.endsWith(`.${DOCUMENT_MIME_TO_EXT[fileType]}`)) {
+      return fail('Chemin invalide');
+    }
+    const { data: existing } = await admin.from('documents').select('id').eq('url', path).limit(1);
+    if (existing?.length) return fail('Ce fichier est déjà enregistré.', 409);
+
+    const { data: blob, error } = await admin.storage.from('documents').download(path);
+    if (error || !blob) return fail("Le fichier n'a pas été reçu. Réessayez.", 422);
+
+    // Le type servi au téléchargement est celui annoncé par le navigateur à l'envoi : il doit concorder.
+    let invalid = fileError(fileType, blob.size)
+      ?? (blob.type && blob.type.split(';')[0] !== fileType ? fail('Type de fichier non autorisé') : null);
+    if (!invalid && !hasMagicBytes(await blob.arrayBuffer(), fileType)) {
+      invalid = fail('Le contenu du fichier ne correspond pas au type déclaré');
+    }
+    if (invalid) {
+      await admin.storage.from('documents').remove([path]);
+      return invalid;
+    }
+    return register(admin, user, fields, path, blob.size);
+  }
+
+  if (action !== 'upload') return fail('Action inconnue');
+
+  const file = source.file;
+  if (!(file instanceof Blob)) return fail('Paramètres manquants');
+  const refused = fileError(file.type, file.size) ?? await checkTarget(supabase, admin, user.id, fields);
+  if (refused) return refused;
+
+  const arrayBuffer = await file.arrayBuffer();
+
+  // Validation des magic bytes (contenu réel vs type déclaré)
+  if (!hasMagicBytes(arrayBuffer, file.type)) {
+    return fail('Le contenu du fichier ne correspond pas au type déclaré');
+  }
+
+  const { data: uploadData, error: uploadError } = await admin.storage
+    .from('documents')
+    .upload(buildPath(fields, file.type), arrayBuffer, { contentType: file.type, cacheControl: '3600', upsert: false });
+
+  if (uploadError) {
+    console.error('[upload-document] Storage error:', uploadError.message);
+    return fail("Erreur lors de l'upload du fichier.", 500);
+  }
+
+  return register(admin, user, fields, uploadData.path, file.size);
+}

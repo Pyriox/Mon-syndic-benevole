@@ -14,8 +14,14 @@ import Input from '@/components/ui/Input';
 import Select from '@/components/ui/Select';
 import Textarea from '@/components/ui/Textarea';
 import { setCoproprietaireBalanceManually } from '@/lib/coproprietaire-balance';
-import { Plus, Mail, UserPlus, Pencil, Trash2 } from 'lucide-react';
+import { libelleSolde, sensDuSolde, soldeDepuisSaisie, type SensSolde } from '@/lib/balance';
+import { Mail, UserPlus, Pencil, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
+
+const SENS_OPTIONS = [
+  { value: 'du', label: 'Il doit de l’argent' },
+  { value: 'avoir', label: 'Il a un avoir' },
+];
 
 interface Copropriete {
   id: string;
@@ -66,6 +72,7 @@ export default function CoproprietaireActions({ coproprietes, showLabel, onAdded
     ville: '',
     raison_sociale: '',
     solde_reprise: '',
+    solde_sens: 'du',
     solde_reason: '',
   });
 
@@ -94,7 +101,7 @@ export default function CoproprietaireActions({ coproprietes, showLabel, onAdded
     setLoading(true);
     setError('');
 
-    const initialBalance = parseFloat(formData.solde_reprise) || 0;
+    const initialBalance = soldeDepuisSaisie(parseFloat(formData.solde_reprise) || 0, formData.solde_sens as SensSolde);
     if (Math.abs(initialBalance) > 0.004 && !formData.solde_reason.trim()) {
       setError('Indiquez un motif pour enregistrer un solde de reprise non nul.');
       setLoading(false);
@@ -134,15 +141,22 @@ export default function CoproprietaireActions({ coproprietes, showLabel, onAdded
       });
 
       if (balanceError) {
-        await supabase.from('coproprietaires').delete().eq('id', cp.id);
-        setError(balanceError.message);
+        const { error: rollbackError } = await supabase.from('coproprietaires').delete().eq('id', cp.id);
+        setError(rollbackError
+          ? `Fiche créée, mais le solde de reprise n’a pas été enregistré (${balanceError.message}). Actualisez la page puis modifiez la fiche.`
+          : balanceError.message);
         setLoading(false);
         return;
       }
     }
 
+    let assignedLots = selectedLotIds;
     if (selectedLotIds.length) {
-      await supabase.from('lots').update({ coproprietaire_id: cp.id }).in('id', selectedLotIds);
+      const { error: lotsError } = await supabase.from('lots').update({ coproprietaire_id: cp.id }).in('id', selectedLotIds);
+      if (lotsError) {
+        assignedLots = [];
+        toast.error('Copropriétaire ajouté, mais ses lots n’ont pas été associés. Modifiez la fiche pour réessayer.');
+      }
     }
     await revalidateCoproFinance(formData.copropriete_id);
     // Log événement (fire-and-forget via action serveur)
@@ -185,12 +199,12 @@ export default function CoproprietaireActions({ coproprietes, showLabel, onAdded
 
     setIsOpen(false);
     setLoading(false);
-    setFormData({ copropriete_id: coproprietes[0]?.id ?? '', nom: '', prenom: '', email: '', telephone: '', adresse: '', complement_adresse: '', code_postal: '', ville: '', raison_sociale: '', solde_reprise: '', solde_reason: '' });
+    setFormData({ copropriete_id: coproprietes[0]?.id ?? '', nom: '', prenom: '', email: '', telephone: '', adresse: '', complement_adresse: '', code_postal: '', ville: '', raison_sociale: '', solde_reprise: '', solde_sens: 'du', solde_reason: '' });
     setIsSci(false);
     setSelectedLotIds([]);
     toast.success('Copropriétaire ajouté.');
     if (onAdded) {
-      onAdded(nextCoproprietaire, selectedLotIds);
+      onAdded(nextCoproprietaire, assignedLots);
     } else {
       router.refresh();
     }
@@ -201,7 +215,7 @@ export default function CoproprietaireActions({ coproprietes, showLabel, onAdded
     setError('');
     setSelectedLotIds([]);
     setIsSci(false);
-    setFormData({ copropriete_id: coproprietes[0]?.id ?? '', nom: '', prenom: '', email: '', telephone: '', adresse: '', complement_adresse: '', code_postal: '', ville: '', raison_sociale: '', solde_reprise: '', solde_reason: '' });
+    setFormData({ copropriete_id: coproprietes[0]?.id ?? '', nom: '', prenom: '', email: '', telephone: '', adresse: '', complement_adresse: '', code_postal: '', ville: '', raison_sociale: '', solde_reprise: '', solde_sens: 'du', solde_reason: '' });
   };
 
   return (
@@ -270,7 +284,10 @@ export default function CoproprietaireActions({ coproprietes, showLabel, onAdded
             <Input label="Code postal" name="code_postal" value={formData.code_postal} onChange={handleChange} required placeholder="75001" />
             <Input label="Ville" name="ville" value={formData.ville} onChange={handleChange} required />
           </div>
-          <Input label="Solde à la reprise (€)" name="solde_reprise" type="number" step="0.01" value={formData.solde_reprise} onChange={handleChange} placeholder="0.00 — facultatif" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Input label="Solde à la reprise (€)" name="solde_reprise" type="number" min="0" step="0.01" value={formData.solde_reprise} onChange={handleChange} placeholder="0.00 — facultatif" />
+            <Select label="Sens du solde" name="solde_sens" value={formData.solde_sens} onChange={handleChange} options={SENS_OPTIONS} />
+          </div>
           {Math.abs(parseFloat(formData.solde_reprise) || 0) > 0.004 && (
             <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 space-y-3">
               <p className="text-sm font-semibold text-slate-900">Traçabilité du solde de reprise</p>
@@ -297,68 +314,59 @@ export default function CoproprietaireActions({ coproprietes, showLabel, onAdded
 interface CoproprietaireInviteProps {
   coproprietaireId: string;
   displayName: string;
+  /** Une invitation est déjà en attente : le bouton la renvoie. */
+  resend?: boolean;
 }
 
-export function CoproprietaireInvite({ coproprietaireId, displayName }: CoproprietaireInviteProps) {
+export function CoproprietaireInvite({ coproprietaireId, displayName, resend = false }: CoproprietaireInviteProps) {
   const [state, setState] = useState<'idle' | 'loading' | 'sent' | 'error'>('idle');
   const [errorMsg, setErrorMsg] = useState('');
-  const [warningMsg, setWarningMsg] = useState('');
-  const [fallbackLink, setFallbackLink] = useState('');
 
   const handleInvite = async () => {
     setState('loading');
     setErrorMsg('');
-    setWarningMsg('');
-    setFallbackLink('');
-    const res = await fetch('/api/invitations', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ coproprietaire_id: coproprietaireId }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setErrorMsg(data.error ?? "Erreur d'envoi");
-      setState('error');
-    } else {
-      setWarningMsg(data.emailWarning ?? '');
-      setFallbackLink(data.link ?? '');
+    try {
+      const res = await fetch('/api/invitations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ coproprietaire_id: coproprietaireId }),
+      });
+      const data = await res.json().catch(() => ({})) as { error?: string; emailSent?: boolean; emailWarning?: string };
+      if (!res.ok || !data.emailSent) {
+        setErrorMsg(data.error ?? data.emailWarning ?? "Erreur d'envoi");
+        setState('error');
+        return;
+      }
       setState('sent');
+    } catch {
+      setErrorMsg('Erreur réseau.');
+      setState('error');
     }
   };
 
   if (state === 'sent') {
     return (
-      <div className="flex flex-col gap-0.5">
-        <span className="inline-flex items-center gap-1 text-xs text-green-600 font-medium px-2 py-1">
-          ✓ {warningMsg ? 'Lien généré' : 'Invitation envoyée'}
-        </span>
-        {warningMsg && <p className="text-[10px] text-amber-600 leading-tight max-w-[170px]">{warningMsg}</p>}
-        {fallbackLink && (
-          <a
-            href={fallbackLink}
-            target="_blank"
-            rel="noreferrer"
-            className="text-[10px] text-blue-600 hover:text-blue-700 underline break-all max-w-[170px]"
-          >
-            Ouvrir le lien d&apos;invitation
-          </a>
-        )}
-      </div>
+      <span role="status" className="inline-flex min-h-8 items-center gap-1 text-xs text-green-600 font-medium px-2">
+        ✓ Invitation envoyée
+      </span>
     );
   }
+
+  const label = state === 'error' ? 'Réessayer' : resend ? 'Renvoyer' : 'Inviter';
 
   return (
     <div className="flex flex-col gap-0.5">
       <button
+        type="button"
         onClick={handleInvite}
         disabled={state === 'loading'}
-        title={`Inviter ${displayName} par email`}
-        className="flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-600 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors disabled:opacity-60"
+        title={resend ? `Renvoyer l’invitation à ${displayName}` : `Inviter ${displayName} par email`}
+        className="inline-flex min-h-8 items-center gap-1 px-2.5 text-xs font-medium text-blue-600 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors disabled:opacity-60"
       >
         <Mail size={12} />
-        {state === 'loading' ? 'Envoi…' : 'Inviter'}
+        {state === 'loading' ? 'Envoi…' : label}
       </button>
-      {state === 'error' && <p className="text-[10px] text-red-500 leading-tight max-w-[130px]">{errorMsg}</p>}
+      {state === 'error' && <p role="alert" className="text-xs text-red-600 leading-tight max-w-[220px]">{errorMsg}</p>}
     </div>
   );
 }
@@ -394,6 +402,11 @@ export function CoproprietaireEdit({ coproprieteId, coproprietaire, lots, assign
   const [error, setError] = useState('');
   const [isSci, setIsSci] = useState(!!coproprietaire.raison_sociale);
 
+  const initialSoldeFields = () => ({
+    soldeMontant: Math.abs(coproprietaire.solde) > 0.004 ? String(Math.abs(coproprietaire.solde)) : '0',
+    soldeSens: (sensDuSolde(coproprietaire.solde) === 'avoir' ? 'avoir' : 'du') as string,
+  });
+
   const [formData, setFormData] = useState({
     nom: coproprietaire.nom ?? '',
     prenom: coproprietaire.prenom ?? '',
@@ -403,14 +416,15 @@ export function CoproprietaireEdit({ coproprieteId, coproprietaire, lots, assign
     adresse: coproprietaire.adresse ?? '',
     code_postal: coproprietaire.code_postal ?? '',
     ville: coproprietaire.ville ?? '',
-    solde: coproprietaire.solde,
+    ...initialSoldeFields(),
     solde_reason: '',
   });
   const [selectedLotIds, setSelectedLotIds] = useState<string[]>(assignedLotIds);
+  const nextSolde = soldeDepuisSaisie(parseFloat(formData.soldeMontant) || 0, formData.soldeSens as SensSolde);
+  const soldeChanged = Math.abs(nextSolde - coproprietaire.solde) > 0.004;
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
-    const value = e.target.name === 'solde' ? parseFloat(e.target.value) || 0 : e.target.value;
-    setFormData((prev) => ({ ...prev, [e.target.name]: value }));
+    setFormData((prev) => ({ ...prev, [e.target.name]: e.target.value }));
   };
 
   const toggleLot = (lotId: string) => {
@@ -424,7 +438,6 @@ export function CoproprietaireEdit({ coproprieteId, coproprietaire, lots, assign
     setLoading(true);
     setError('');
 
-    const soldeChanged = Math.abs(formData.solde - coproprietaire.solde) > 0.004;
     if (soldeChanged && !formData.solde_reason.trim()) {
       setError('Indiquez un motif pour toute modification manuelle du solde.');
       setLoading(false);
@@ -450,7 +463,7 @@ export function CoproprietaireEdit({ coproprieteId, coproprietaire, lots, assign
     if (soldeChanged) {
       const { error: balanceError } = await setCoproprietaireBalanceManually(supabase, {
         coproprietaireId: coproprietaire.id,
-        newBalance: formData.solde,
+        newBalance: nextSolde,
         reason: formData.solde_reason,
         label: 'Ajustement manuel du solde',
         sourceType: 'manual_adjustment',
@@ -465,9 +478,16 @@ export function CoproprietaireEdit({ coproprieteId, coproprietaire, lots, assign
     }
 
     // Désassigner les anciens lots, réassigner les nouveaux
-    await supabase.from('lots').update({ coproprietaire_id: null }).eq('coproprietaire_id', coproprietaire.id);
-    if (selectedLotIds.length) {
-      await supabase.from('lots').update({ coproprietaire_id: coproprietaire.id }).in('id', selectedLotIds);
+    const { error: unassignError } = await supabase.from('lots').update({ coproprietaire_id: null }).eq('coproprietaire_id', coproprietaire.id);
+    const { error: assignError } = !unassignError && selectedLotIds.length
+      ? await supabase.from('lots').update({ coproprietaire_id: coproprietaire.id }).in('id', selectedLotIds)
+      : { error: null };
+    if (unassignError || assignError) {
+      setError('La fiche est enregistrée, mais les lots n’ont pas pu être mis à jour. Réessayez.');
+      setLoading(false);
+      await revalidateCoproFinance(coproprieteId);
+      router.refresh();
+      return;
     }
 
     await revalidateCoproFinance(coproprieteId);
@@ -501,7 +521,7 @@ export function CoproprietaireEdit({ coproprieteId, coproprietaire, lots, assign
           adresse: formData.adresse.trim() || null,
           code_postal: formData.code_postal.trim() || null,
           ville: formData.ville.trim() || null,
-          solde: formData.solde,
+          solde: nextSolde,
           lotIds: selectedLotIds,
         },
       },
@@ -517,7 +537,7 @@ export function CoproprietaireEdit({ coproprieteId, coproprietaire, lots, assign
       adresse: formData.adresse.trim() || null,
       code_postal: formData.code_postal.trim() || null,
       ville: formData.ville.trim() || null,
-      solde: formData.solde,
+      solde: nextSolde,
       user_id: coproprietaire.user_id ?? null,
     };
 
@@ -547,15 +567,16 @@ export function CoproprietaireEdit({ coproprieteId, coproprietaire, lots, assign
             adresse: coproprietaire.adresse ?? '',
             code_postal: coproprietaire.code_postal ?? '',
             ville: coproprietaire.ville ?? '',
-            solde: coproprietaire.solde,
+            ...initialSoldeFields(),
             solde_reason: '',
           });
           setIsOpen(true);
         }}
-        className="p-1.5 rounded-lg text-gray-400 hover:text-blue-600 hover:bg-blue-50 transition-colors"
+        className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 hover:text-blue-600 hover:bg-blue-50 transition-colors"
         title="Modifier"
+        aria-label={`Modifier ${coproprietaire.raison_sociale || `${coproprietaire.prenom ?? ''} ${coproprietaire.nom ?? ''}`.trim()}`}
       >
-        <Pencil size={15} />
+        <Pencil size={16} />
       </button>
 
       <Modal isOpen={isOpen} onClose={() => setIsOpen(false)} title="Modifier le copropriétaire" size="lg">
@@ -616,12 +637,15 @@ export function CoproprietaireEdit({ coproprieteId, coproprietaire, lots, assign
             <Input label="Code postal" name="code_postal" value={formData.code_postal} onChange={handleChange} placeholder="75001" />
             <Input label="Ville" name="ville" value={formData.ville} onChange={handleChange} />
           </div>
-          <Input label="Solde (€)" name="solde" type="number" step="0.01" value={String(formData.solde)} onChange={handleChange} />
-          {Math.abs(formData.solde - coproprietaire.solde) > 0.004 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Input label="Solde (€)" name="soldeMontant" type="number" min="0" step="0.01" value={formData.soldeMontant} onChange={handleChange} />
+            <Select label="Sens du solde" name="soldeSens" value={formData.soldeSens} onChange={handleChange} options={SENS_OPTIONS} />
+          </div>
+          {soldeChanged && (
             <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 space-y-3">
               <p className="text-sm font-semibold text-slate-900">Justifier la modification du solde</p>
               <p className="text-xs text-slate-600">
-                Toute modification manuelle du solde est conservée dans l&apos;historique financier du copropriétaire et datée automatiquement du jour.
+                Nouveau solde : {libelleSolde(nextSolde)}. Toute modification manuelle du solde est conservée dans l&apos;historique financier du copropriétaire et datée automatiquement du jour.
               </p>
               <Textarea label="Motif" name="solde_reason" value={formData.solde_reason} onChange={handleChange} required placeholder="Ex. correction suite au relevé bancaire, régularisation manuelle, reprise de l’ancien syndic…" />
             </div>
@@ -645,24 +669,39 @@ export function CoproprietaireDelete({
   id,
   coproprieteId,
   nom,
+  solde = 0,
   assignedLotIds = [],
   onDeleted,
 }: {
   id: string;
   coproprieteId?: string | null;
   nom: string;
+  solde?: number;
   assignedLotIds?: string[];
   onDeleted?: (id: string, freedLotIds: string[]) => void;
 }) {
   const router = useRouter();
-  const supabase = createClient();
   const [isOpen, setIsOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const soldeNonNul = sensDuSolde(solde) !== 'solde';
 
   const handleDelete = async () => {
     setLoading(true);
-    await supabase.from('lots').update({ coproprietaire_id: null }).eq('coproprietaire_id', id);
-    await supabase.from('coproprietaires').delete().eq('id', id);
+    setError('');
+    try {
+      const res = await fetch(`/api/coproprietaires/${id}`, { method: 'DELETE' });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({})) as { error?: string };
+        setError(data.error ?? 'La suppression a échoué.');
+        return;
+      }
+    } catch {
+      setError('Erreur réseau. La suppression n’a pas été confirmée, actualisez la page.');
+      return;
+    } finally {
+      setLoading(false);
+    }
     void logCurrentUserEvent({
       eventType: 'coproprietaire_deleted',
       label: `Copropriétaire supprimé — ${nom}`,
@@ -674,7 +713,6 @@ export function CoproprietaireDelete({
       severity: 'warning',
     }).catch(() => undefined);
     setIsOpen(false);
-    setLoading(false);
     toast.success('Copropriétaire supprimé.');
     if (onDeleted) {
       onDeleted(id, assignedLotIds);
@@ -686,18 +724,27 @@ export function CoproprietaireDelete({
   return (
     <>
       <button
-        onClick={() => setIsOpen(true)}
-        className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors"
+        type="button"
+        onClick={() => { setError(''); setIsOpen(true); }}
+        className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors"
         title="Supprimer"
+        aria-label={`Supprimer ${nom}`}
       >
-        <Trash2 size={15} />
+        <Trash2 size={16} />
       </button>
 
       <Modal isOpen={isOpen} onClose={() => setIsOpen(false)} title="Supprimer le copropriétaire">
         <p className="text-gray-700 mb-1">Supprimer <strong>{nom}</strong> ?</p>
-        <p className="text-sm text-gray-500 mb-5">Ses lots seront libérés. Cette action est irréversible.</p>
+        {soldeNonNul ? (
+          <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-5">
+            Suppression impossible : le solde n&apos;est pas nul ({libelleSolde(solde)}). Enregistrez le paiement, le remboursement ou un ajustement motivé avant de supprimer la fiche.
+          </p>
+        ) : (
+          <p className="text-sm text-gray-500 mb-5">Ses lots seront libérés et son historique de solde effacé. Cette action est irréversible.</p>
+        )}
+        {error && <p role="alert" className="text-sm text-red-600 mb-4">{error}</p>}
         <div className="flex gap-3">
-          <Button variant="danger" loading={loading} onClick={handleDelete}>Supprimer</Button>
+          <Button variant="danger" loading={loading} onClick={handleDelete} disabled={soldeNonNul}>Supprimer</Button>
           <Button variant="secondary" onClick={() => setIsOpen(false)}>Annuler</Button>
         </div>
       </Modal>

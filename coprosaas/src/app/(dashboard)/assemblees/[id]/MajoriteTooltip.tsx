@@ -45,6 +45,15 @@ const MAJORITE_INFO: Record<string, MajoriteInfo> = {
       'Réservée aux décisions les plus importantes : modification du règlement de copropriété, aliénation de parties communes, travaux affectant la structure de l\'immeuble.',
     ],
   },
+  unanimite: {
+    label: 'Unanimité',
+    badge: 'bg-purple-100 text-purple-700',
+    titre: 'Unanimité des copropriétaires',
+    lignes: [
+      'La décision n\'est adoptée que si TOUS les copropriétaires du syndicat votent pour : une abstention, un vote contre ou un absent suffit à la rejeter.',
+      'Réservée aux cas prévus par la loi, par exemple la modification de la répartition des charges ou l\'aliénation de parties communes nécessaires à la destination de l\'immeuble.',
+    ],
+  },
 };
 
 export default function MajoriteTooltip({ majorite }: { majorite: string | null }) {
@@ -62,10 +71,11 @@ export default function MajoriteTooltip({ majorite }: { majorite: string | null 
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="text-gray-400 hover:text-blue-600 transition-colors"
+        className="inline-flex h-8 w-8 -my-1 items-center justify-center rounded-full text-gray-400 hover:text-blue-600 transition-colors"
         title="En savoir plus sur ce type de majorité"
+        aria-label="En savoir plus sur ce type de majorité"
       >
-        <HelpCircle size={14} />
+        <HelpCircle size={16} />
       </button>
 
       <Modal isOpen={open} onClose={() => setOpen(false)} title={info.titre}>

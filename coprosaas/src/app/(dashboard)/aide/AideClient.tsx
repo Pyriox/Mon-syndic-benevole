@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo, useRef, useCallback, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { createClient } from '@/lib/supabase/lazy-client';
 import { SUPPORT_AUTOCLOSE_DAYS } from '@/lib/admin-support-types';
 import Card from '@/components/ui/Card';
@@ -89,19 +90,19 @@ const FAQ: FaqEntry[] = [
     category: 'demarrage',
     slug: 'demarrage-etapes',
     question: 'Quelles sont les étapes pour configurer ma copropriété et émettre mon premier appel de fonds ?',
-    answer: 'Commencez par renseigner vos Lots, ajoutez les Copropriétaires, configurez le Paramétrage, préparez votre première AG, puis émettez vos Appels de fonds.',
+    answer: 'Commencez par créer vos lots, ajoutez les Copropriétaires, saisissez les tantièmes dans Paramétrage, préparez votre première AG, puis émettez vos Appels de fonds.',
   },
   {
     category: 'demarrage',
     slug: 'demarrage-reprise',
     question: "Je prends la gestion en cours d'année — que faire des appels de fonds déjà émis ?",
-    answer: "Ressaisissez les appels de fonds de l'année en cours (même un seul appel global couvrant les trimestres passés) et marquez directement comme payés les versements déjà encaissés après publication. Le tableau de bord affichera ainsi les bons soldes et impayés dès le premier jour. Pour les copropriétaires qui avaient un solde sur l'ancien outil, utilisez le champ « Solde à la reprise » lors de leur ajout.",
+    answer: "Ressaisissez les appels de fonds de l'année en cours (même un seul appel global couvrant les trimestres passés) et marquez directement comme payés les versements déjà encaissés après publication. Le tableau de bord affichera ainsi les bons soldes et impayés dès le premier jour. Pour les copropriétaires qui avaient un solde sur l'ancien outil, utilisez le champ « Solde à la reprise » lors de leur ajout, en précisant s'ils doivent de l'argent ou s'ils ont un avoir.",
   },
   {
     category: 'demarrage',
     slug: 'inviter-coproprietaires',
     question: "Comment inviter mes copropriétaires sur la plateforme ?",
-    answer: "Depuis la page Copropriétaires, cliquez sur le bouton « Inviter » en face de chaque copropriétaire. Un e-mail leur sera envoyé avec un lien d'accès à leur espace personnel (solde, documents, convocations AG). L'invitation est facultative : la plateforme fonctionne pleinement sans que les copropriétaires soient connectés.",
+    answer: "Depuis la page Copropriétaires, cliquez sur le bouton « Inviter » en face de chaque copropriétaire. Un e-mail leur sera envoyé avec un lien d'accès à leur espace personnel (solde, documents, convocations AG). Le lien est valable 7 jours ; le bouton « Renvoyer » en envoie un nouveau. L'invitation est facultative : la plateforme fonctionne pleinement sans que les copropriétaires soient connectés.",
   },
   {
     category: 'demarrage',
@@ -123,13 +124,13 @@ const FAQ: FaqEntry[] = [
   {
     category: 'finances',
     question: "Comment suivre les impayés ?",
-    answer: "Le tableau de bord affiche un récapitulatif des impayés avec un indicateur d'alerte. Chaque copropriétaire dispose d'un solde mis à jour en temps réel. Depuis la page Appels de fonds, vous pouvez voir le statut de paiement de chaque ligne et envoyer un rappel si nécessaire.",
+    answer: "Le tableau de bord affiche un récapitulatif des impayés avec un indicateur d'alerte. Chaque copropriétaire dispose d'un solde mis à jour en temps réel. Depuis la page Appels de fonds, vous voyez le statut de paiement de chaque ligne ; des rappels automatiques par e-mail accompagnent les échéances.",
   },
   {
     category: 'finances',
     slug: 'regularisation-annuelle',
     question: "Comment fonctionne la régularisation annuelle des charges ?",
-    answer: "En fin d'exercice, depuis la page « Régularisation », l'application compare les provisions appelées et les dépenses réelles pour calculer automatiquement le solde de chaque copropriétaire (complément à payer ou trop-perçu à rembourser). La régularisation est disponible à partir du 1er janvier de l'année suivante.",
+    answer: "En fin d'exercice, depuis la page « Régularisation », l'application compare les provisions appelées et les dépenses réelles pour calculer la régularisation de chaque copropriétaire. La régularisation est disponible à partir du 1er janvier de l'année suivante. À la clôture, le résultat est reporté sur les soldes (somme due ou avoir) : n'émettez pas en plus un appel pour ce même montant.",
   },
   {
     category: 'ag',
@@ -140,12 +141,12 @@ const FAQ: FaqEntry[] = [
   {
     category: 'ag',
     question: "Les appels de fonds votés en AG sont-ils générés automatiquement ?",
-    answer: "Non, il faut les créer manuellement depuis « Appels de fonds » — mais c'est très rapide : l'application importe automatiquement le budget et le calendrier approuvés, pré-remplit les montants et propose le 1er janvier de l'année suivante comme date par défaut. Il suffit de vérifier et de publier.",
+    answer: "Non, il faut les créer manuellement depuis « Appels de fonds » — mais c'est très rapide : l'application importe le budget et le calendrier approuvés et pré-remplit les montants (à défaut de calendrier voté, elle propose un échéancier trimestriel). Il suffit de vérifier et de publier.",
   },
   {
     category: 'app',
     question: "Comment modifier ou supprimer un élément créé par erreur ?",
-    answer: "La plupart des éléments (copropriétaires, lots, dépenses, appels de fonds en préparation, résolutions) sont modifiables ou supprimables depuis leur liste. Les appels de fonds déjà émis ne peuvent plus être supprimés directement pour conserver l'historique comptable : contactez le support si vous avez besoin d'une correction.",
+    answer: "La plupart des éléments se modifient ou se suppriment depuis leur liste. Un copropriétaire ne peut être supprimé que si son solde est nul et qu'il ne figure dans aucun appel de fonds émis. Un appel de fonds émis ne se supprime pas : vous pouvez l'annuler depuis la page « Appels de fonds », il reste alors visible dans l'historique.",
   },
   {
     category: 'app',
@@ -164,7 +165,7 @@ const FAQ_COPRO: FaqEntry[] = [
   {
     category: 'finances',
     question: 'Comment consulter mon solde et mes appels de fonds ?',
-    answer: 'Le tableau de bord affiche votre solde en temps réel et les charges à régler. La page « Appels de fonds » vous permet de consulter vos échéances, leur statut et les montants déjà réglés ou encore dus.',
+    answer: 'Le tableau de bord affiche votre solde en temps réel et les charges à régler. La page « Mes charges » vous permet de consulter vos échéances, leur statut et les montants déjà réglés ou encore dus.',
   },
   {
     category: 'finances',
@@ -184,7 +185,7 @@ const FAQ_COPRO: FaqEntry[] = [
   {
     category: 'finances',
     question: 'À quoi correspond la régularisation annuelle ?',
-    answer: 'En fin d’exercice, le syndic compare les provisions appelées et les dépenses réelles. Si le résultat est négatif, un complément reste à payer ; s’il est positif, un crédit est enregistré en votre faveur.',
+    answer: 'En fin d’exercice, le syndic compare les provisions appelées et les dépenses réelles. Si les dépenses dépassent vos provisions, un complément reste à payer ; dans le cas contraire, un avoir est enregistré en votre faveur.',
   },
   {
     category: 'app',
@@ -233,9 +234,9 @@ function FaqItem({ question, answer, category, links, slug, defaultOpen = false 
               {links.map((link, index) => (
                 <span key={link.href}>
                   {index > 0 ? (index === links.length - 1 ? ' et ' : ', ') : ''}
-                  <a href={link.href} className="font-medium text-blue-700 underline underline-offset-2 hover:text-blue-800">
+                  <Link href={link.href} className="font-medium text-blue-700 underline underline-offset-2 hover:text-blue-800">
                     {link.label}
-                  </a>
+                  </Link>
                 </span>
               ))}
               .
@@ -455,6 +456,8 @@ export default function AideClient({ initial, requestedTicketId = null }: { init
   const faqItems = useMemo(() => {
     if (isCoproView) return FAQ_COPRO;
     const parametrageHref = selectedCoproId ? `/coproprietes/${selectedCoproId}/parametrage` : '/coproprietes';
+    // La page /lots est en lecture seule : le syndic gère les lots depuis la copropriété
+    const lotsHref = selectedCoproId ? `/coproprietes/${selectedCoproId}` : '/coproprietes';
     return FAQ.map((item, i) => {
       if (i !== 0) return item;
       return {
@@ -462,11 +465,11 @@ export default function AideClient({ initial, requestedTicketId = null }: { init
         answer: (
           <ol className="space-y-2 list-none">
             {[
-              { n: 1, c: (<>Renseignez vos <a href="/lots" className="font-medium text-blue-700 underline underline-offset-2 hover:text-blue-800">Lots</a> : numéros, types et tantièmes.</>) },
-              { n: 2, c: (<>Ajoutez les <a href="/coproprietaires" className="font-medium text-blue-700 underline underline-offset-2 hover:text-blue-800">Copropriétaires</a> en les associant à leurs lots.</>) },
-              { n: 3, c: (<>Dans <a href={parametrageHref} className="font-medium text-blue-700 underline underline-offset-2 hover:text-blue-800">Paramétrage → Répartition des charges</a>, vérifiez les tantièmes et ajoutez vos clés spéciales si nécessaire.</>) },
-              { n: 4, c: (<>Préparez votre première <a href="/assemblees" className="font-medium text-blue-700 underline underline-offset-2 hover:text-blue-800">Assemblée Générale</a> et faites voter le budget prévisionnel.</>) },
-              { n: 5, c: (<>Émettez vos <a href="/appels-de-fonds" className="font-medium text-blue-700 underline underline-offset-2 hover:text-blue-800">Appels de fonds</a> — la quote-part par tantièmes est calculée automatiquement.</>) },
+              { n: 1, c: (<>Créez vos <Link href={lotsHref} className="font-medium text-blue-700 underline underline-offset-2 hover:text-blue-800">Lots</Link> : numéro et type de chacun.</>) },
+              { n: 2, c: (<>Ajoutez les <Link href="/coproprietaires" className="font-medium text-blue-700 underline underline-offset-2 hover:text-blue-800">Copropriétaires</Link> en les associant à leurs lots.</>) },
+              { n: 3, c: (<>Dans <Link href={parametrageHref} className="font-medium text-blue-700 underline underline-offset-2 hover:text-blue-800">Paramétrage → Répartition des charges</Link>, saisissez les tantièmes et ajoutez vos clés spéciales si nécessaire.</>) },
+              { n: 4, c: (<>Préparez votre première <Link href="/assemblees" className="font-medium text-blue-700 underline underline-offset-2 hover:text-blue-800">Assemblée Générale</Link> et faites voter le budget prévisionnel.</>) },
+              { n: 5, c: (<>Émettez vos <Link href="/appels-de-fonds" className="font-medium text-blue-700 underline underline-offset-2 hover:text-blue-800">Appels de fonds</Link> — la quote-part par tantièmes est calculée automatiquement.</>) },
             ].map(({ n, c }) => (
               <li key={n} className="flex items-start gap-2.5">
                 <span className="shrink-0 w-5 h-5 bg-blue-100 text-blue-700 rounded-full text-[11px] font-bold flex items-center justify-center mt-0.5">{n}</span>
@@ -534,19 +537,19 @@ export default function AideClient({ initial, requestedTicketId = null }: { init
           num: '3',
           color: 'bg-amber-100 text-amber-700',
           title: 'Publiez et notifiez les copropriétaires',
-          body: "À la publication, chaque copropriétaire reçoit son avis de paiement par email. Son solde est débité automatiquement. Marquez chaque paiement reçu pour mettre à jour les soldes en temps réel.",
+          body: "À la publication, chaque copropriétaire reçoit son avis de paiement par email. Le montant est ajouté automatiquement à son solde dû. Marquez chaque paiement reçu pour mettre à jour les soldes en temps réel.",
         },
         {
           num: '4',
           color: 'bg-green-100 text-green-700',
           title: "Le dashboard reflète l'exercice en cours",
-          body: `Les provisions ${year + 1}, les dépenses réelles et l'écart prévisionnel s'affichent automatiquement dès que les données sont saisies. Le solde impayé correspond aux appels de fonds échus dont les lignes ne sont pas marquées comme payées.`,
+          body: "Les provisions appelées, les dépenses réelles et l'écart prévisionnel s'affichent automatiquement dès que les données sont saisies. Le solde impayé correspond aux appels de fonds échus dont les lignes ne sont pas marquées comme payées.",
         },
         {
           num: '5',
           color: 'bg-orange-100 text-orange-700',
           title: "Régularisation en fin d'exercice",
-          body: "En fin d'année, comparez les provisions appelées aux dépenses réelles. Si écart positif → trop-perçu à rembourser ou reporter. Si négatif → appel complémentaire à émettre.",
+          body: "Après le 31 décembre, comparez les provisions appelées aux dépenses réelles. À la clôture, l'écart est reporté sur les soldes : un trop-perçu devient un avoir, une insuffisance devient une somme due.",
         },
       ];
 
@@ -1026,7 +1029,7 @@ export default function AideClient({ initial, requestedTicketId = null }: { init
               <div>
                 <p className="text-xs font-semibold text-amber-800">Première année sur Mon Syndic Bénévole ?</p>
                 <p className="text-xs text-amber-700 mt-0.5 leading-relaxed">
-                  Les appels de fonds de l'exercice en cours ont probablement été gérés sur une autre plateforme.
+                  Les appels de fonds de l&apos;exercice en cours ont probablement été gérés sur une autre plateforme.
                   Vous pouvez les re-saisir manuellement (même sous la forme d’un seul appel global annuel) pour que le tableau de bord
                   affiche les bonnes provisions et les bons impayés. Les T1/T2 déjà réglés peuvent être marqués comme payés
                   directement après publication.

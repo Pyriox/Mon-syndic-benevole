@@ -55,7 +55,6 @@ export default async function CoproprietairesPage({ searchParams }: { searchPara
   const coproprietes = copropriete ? [{ id: copropriete.id, nom: copropriete.nom }] : [];
 
   // Copropriétaires + tous les lots de la copropriété, en parallèle
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [coproResult, { data: allLots }, { data: balanceEventsRows }, { data: invitationRows }] = await Promise.all([
     isSyndic
       ? supabase.from('coproprietaires').select('id, nom, prenom, raison_sociale, email, telephone, adresse, code_postal, ville, solde, user_id').eq('copropriete_id', selectedCoproId ?? 'none').order('position', { ascending: true, nullsFirst: false })

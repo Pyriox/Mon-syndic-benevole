@@ -7,6 +7,7 @@ import {
   CalendarDays, AlertTriangle, MoreHorizontal,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useHrefExercice } from './use-href-exercice';
 
 interface BottomNavProps {
   userRole: 'syndic' | 'copropriétaire';
@@ -15,6 +16,7 @@ interface BottomNavProps {
 
 export default function BottomNav({ userRole, onMenuOpen }: BottomNavProps) {
   const pathname = usePathname();
+  const hrefExercice = useHrefExercice();
 
   const syndicItems = [
     { href: '/dashboard',         label: 'Accueil',   icon: LayoutDashboard },
@@ -37,7 +39,8 @@ export default function BottomNav({ userRole, onMenuOpen }: BottomNavProps) {
 
   return (
     <nav
-      className="md:hidden fixed bottom-0 left-0 right-0 z-20 bg-white border-t border-gray-200"
+      aria-label="Navigation rapide"
+      className="lg:hidden fixed bottom-0 left-0 right-0 z-20 bg-white border-t border-gray-200"
       style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
     >
       <div className="flex items-stretch h-16">
@@ -46,7 +49,7 @@ export default function BottomNav({ userRole, onMenuOpen }: BottomNavProps) {
           return (
             <Link
               key={href}
-              href={href}
+              href={hrefExercice(href)}
               aria-current={active ? 'page' : undefined}
               aria-label={label}
               className={cn(

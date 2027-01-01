@@ -16,9 +16,11 @@ import AGStatusActions from './AGStatusActions';
 import { AGDelete, AGAnnuler, AGEnvoyerPV, AGEnvoyerConvocation, AGEditInfos, AGRecommande } from './AGStatusActions';
 import PresencePanel from './PresencePanel';
 import { formatDate, formatTime, LABELS_STATUT_AG } from '@/lib/utils';
-import { ArrowLeft as _ArrowLeft, MapPin, CalendarDays, Video, ChevronRight, Download } from 'lucide-react';
+import { MapPin, CalendarDays, Video, ChevronRight, Download } from 'lucide-react';
 import { hasChargesSpecialesAddon, isSubscribed } from '@/lib/subscription';
 import ReadOnlyBanner from '@/components/ui/ReadOnlyBanner';
+import { selectAll } from '@/lib/admin-query';
+import type { ResultatVote } from '@/lib/ag-votes';
 
 interface Props {
   params: Promise<{ id: string }>;
@@ -109,16 +111,32 @@ export default async function AGDetailPage({ params }: Props) {
     }
   }
 
-  // Votes individuels — chargés après les résolutions (dépend de leurs IDs)
+  // Votes individuels — chargés après les résolutions (dépend de leurs IDs), pour le syndic seul.
   const resolutionIds = (resolutions ?? []).map((r) => r.id);
   let votesCopro: { resolution_id: string; coproprietaire_id: string; vote: string }[] = [];
-  if (resolutionIds.length > 0) {
-    const { data } = await db
+  if (isSyndic && resolutionIds.length > 0) {
+    const { data } = await selectAll<(typeof votesCopro)[number]>((from, to) => db
       .from('votes_coproprietaires')
       .select('resolution_id, coproprietaire_id, vote')
-      .in('resolution_id', resolutionIds);
-    votesCopro = data ?? [];
+      .in('resolution_id', resolutionIds)
+      .order('resolution_id')
+      .order('coproprietaire_id')
+      .range(from, to));
+    votesCopro = data;
   }
+
+  // Les votes nominatifs ne partent pas vers le navigateur des copropriétaires.
+  const resolutionsAffichees = isSyndic ? resolutions : (resolutions ?? []).map((r) => {
+    const resultat = r.resultat as ResultatVote | null;
+    return {
+      ...r,
+      resultat: resultat && {
+        totalVoix: resultat.totalVoix,
+        nbMembres: resultat.nbMembres,
+        tours: resultat.tours.map((tour) => ({ ...tour, votants: [] })),
+      },
+    };
+  });
 
   const isVisio = ag.lieu === 'Visioconférence';
   const specialChargesEnabled = hasChargesSpecialesAddon(coproAddons ?? []);
@@ -345,7 +363,7 @@ export default async function AGDetailPage({ params }: Props) {
                 </p>
               </div>
               <p className="text-xs text-amber-700">
-                La loi impose une notification par lettre recommandée (papier ou électronique) au moins 21 jours avant l&apos;assemblée.
+                La loi impose une notification par lettre recommandée (papier ou électronique) au moins 21 jours francs avant l&apos;assemblée.
                 Joignez-y les documents nécessaires aux votes (comptes, budget prévisionnel, contrats, devis).
               </p>
             </div>
@@ -433,7 +451,7 @@ export default async function AGDetailPage({ params }: Props) {
         {resolutions && resolutions.length > 0 ? (
           <ResolutionList
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            resolutions={resolutions as any[]}
+            resolutions={resolutionsAffichees as any[]}
             agStatut={ag.statut}
             agId={id}
             canEdit={canEdit}

@@ -22,10 +22,20 @@ import {
   repartitionParPostes,
 } from '@/lib/utils';
 import { grouperResolutionsAg, postesTravaux, type BudgetResolution, type EntreeImport } from '@/lib/ag-import';
+import { anneeCourante, exerciceResolution } from '@/lib/exercice';
+import { repartirVersements } from '@/lib/appel-repartition';
 import { Plus, Trash2, AlertTriangle, CheckCircle, ChevronDown, ChevronUp, Calendar } from 'lucide-react';
 
 interface Copropriete { id: string; nom: string; }
-interface AppelFondsActionsProps { coproprietes: Copropriete[]; showLabel?: boolean; specialChargesEnabled?: boolean; autoOpen?: boolean; }
+interface AppelFondsActionsProps {
+  coproprietes: Copropriete[];
+  showLabel?: boolean;
+  label?: string;
+  specialChargesEnabled?: boolean;
+  autoOpen?: boolean;
+  /** Résolutions du budget à pré-importer à l'ouverture. */
+  budgetResolutionIds?: string[];
+}
 
 interface Poste {
   libelle: string;
@@ -81,7 +91,7 @@ function detectPeriodicite(dates: string[]): 'mensuel' | 'trimestriel' | 'semest
   return 'annuel';
 }
 
-export default function AppelFondsActions({ coproprietes, showLabel, specialChargesEnabled = true, autoOpen }: AppelFondsActionsProps) {
+export default function AppelFondsActions({ coproprietes, showLabel, label, specialChargesEnabled = true, autoOpen, budgetResolutionIds }: AppelFondsActionsProps) {
   const router = useRouter();
   const supabase = createClient();
 
@@ -118,6 +128,8 @@ export default function AppelFondsActions({ coproprietes, showLabel, specialChar
 
   // Étape 2 : données du formulaire
   const [titre, setTitre] = useState('');
+  // Vide = année de l'échéance.
+  const [exercice, setExercice] = useState('');
   const [postes, setPostes] = useState<Poste[]>([{ ...POSTE_VIDE }]);
   const [postesExpanded, setPostesExpanded] = useState(false);
   const [repartitionExpanded, setRepartitionExpanded] = useState(false);
@@ -214,7 +226,7 @@ export default function AppelFondsActions({ coproprietes, showLabel, specialChar
         if (res.budget_postes?.length) {
           newPostes.push(...res.budget_postes.map((p) => ({
             libelle: p.libelle,
-            categorie: 'autre',
+            categorie: p.categorie ?? 'autre',
             montant: String(p.montant),
             repartition_type: p.repartition_type ?? 'generale',
             repartition_cible: p.repartition_cible ?? null,
@@ -234,17 +246,12 @@ export default function AppelFondsActions({ coproprietes, showLabel, specialChar
     setPostes(newPostes.length > 0 ? newPostes : [{ ...POSTE_VIDE }]);
     setResolutionLieeId(primaryResId);
 
-    // Extraire l'année depuis le titre de la résolution budget (ex : "Budget prévisionnel 2026" → 2026)
-    // Fallback sur agYear+1 si aucune année trouvée dans le titre
-    let budgetYear = nextYear;
-    let hasTravaux = false;
-    for (const res of ag.resolutions) {
-      if (res.type_resolution === 'budget_previsionnel' || res.type_resolution === 'revision_budget') {
-        const match = res.titre.match(/\b(20\d{2})\b/);
-        if (match) { budgetYear = parseInt(match[1], 10); break; }
-      }
-      if (res.type_resolution === 'travaux') hasTravaux = true;
-    }
+    // Exercice du budget : l'année citée dans son titre, sinon l'année suivant l'AG.
+    const budgetRes = ag.resolutions.find((r) => r.type_resolution === 'budget_previsionnel' || r.type_resolution === 'revision_budget')
+      ?? ag.resolutions.find((r) => r.type_resolution === 'fonds_travaux' || r.type_resolution === 'revision_fonds_travaux');
+    const budgetYear = budgetRes ? exerciceResolution(budgetRes.titre, agDateISO) : nextYear;
+    const hasTravaux = ag.resolutions.some((r) => r.type_resolution === 'travaux');
+    setExercice(budgetRes ? String(budgetYear) : '');
     if (hasBudgetPrev) {
       setTitre(`Calendrier de financement du budget prévisionnel et du fonds travaux ${budgetYear}`);
     } else if (hasTravaux && ag.resolutions.length === 1) {
@@ -262,10 +269,10 @@ export default function AppelFondsActions({ coproprietes, showLabel, specialChar
 
     // Échéancier voté en AG
     if (ag.votedDates.length >= 2) {
-      const montantParVersAG = localTotalAvecFT > 0
-        ? Math.round((localTotalAvecFT / ag.votedDates.length) * 100) / 100
-        : 0;
-      setEditableVersements(ag.votedDates.map((d) => ({ date: d, montant: String(montantParVersAG) })));
+      const montants = localTotalAvecFT > 0
+        ? repartirVersements(localTotalAvecFT, ag.votedDates.length)
+        : ag.votedDates.map(() => 0);
+      setEditableVersements(ag.votedDates.map((d, i) => ({ date: d, montant: String(montants[i]) })));
       setFromAGDates(true);
       setUseEcheancier(true);
       setDateSingle(ag.votedDates[0]);
@@ -284,11 +291,11 @@ export default function AppelFondsActions({ coproprietes, showLabel, specialChar
       const hasSource = hasBudgetPrev || fondsTravauxTotal > 0 || hasTravaux;
       if (hasAmount && hasSource) {
         const nb = PERIODICITE_NB['trimestriel'];
-        const baseAmount = Math.round((localTotalAvecFT / nb) * 100) / 100;
+        const montants = repartirVersements(localTotalAvecFT, nb);
         setEditableVersements(
           Array.from({ length: nb }, (_, i) => ({
             date: addMonths(yearStart, i * PERIODICITE_MOIS['trimestriel']),
-            montant: String(baseAmount),
+            montant: String(montants[i]),
           }))
         );
         setFromAGDates(false);
@@ -337,13 +344,16 @@ export default function AppelFondsActions({ coproprietes, showLabel, specialChar
       setAgsDisponibles(grouped);
       setLoadingAGs(false);
 
-      if (grouped.length === 1) {
-        selectAG(grouped[0]);
+      const voulu = budgetResolutionIds
+        ? grouped.find((entree) => entree.resolutions.some((r) => budgetResolutionIds.includes(r.id)))
+        : undefined;
+      if (voulu || grouped.length === 1) {
+        selectAG(voulu ?? grouped[0]);
       }
     };
 
     fetchAGs();
-  }, [isOpen, coproprieteId, supabase]);
+  }, [isOpen, coproprieteId, supabase]); // eslint-disable-line react-hooks/exhaustive-deps -- présélection lue à l'ouverture seulement
 
   // -- Réinitialiser le choix d'AG -----------------------------
   const resetAG = () => {
@@ -360,6 +370,7 @@ export default function AppelFondsActions({ coproprietes, showLabel, specialChar
     setGenDateDebut('');
     setGenPeriodicite('trimestriel');
     setTitre('');
+    setExercice('');
     setPostesExpanded(false);
     setImportPastAsPaid(false);
   };
@@ -412,10 +423,10 @@ export default function AppelFondsActions({ coproprietes, showLabel, specialChar
   const genererEcheancier = () => {
     if (!genDateDebut) return;
     const nb = PERIODICITE_NB[genPeriodicite] ?? 4;
-    const baseAmount = totalBudgetAvecFT > 0 ? Math.round((totalBudgetAvecFT / nb) * 100) / 100 : 0;
+    const montants = totalBudgetAvecFT > 0 ? repartirVersements(totalBudgetAvecFT, nb) : Array<number>(nb).fill(0);
     setEditableVersements(Array.from({ length: nb }, (_, i) => ({
       date: addMonths(genDateDebut, i * PERIODICITE_MOIS[genPeriodicite]),
-      montant: String(baseAmount),
+      montant: String(montants[i]),
     })));
     setFromAGDates(false);
   };
@@ -483,8 +494,11 @@ export default function AppelFondsActions({ coproprietes, showLabel, specialChar
 
   const finalDatesCount = useEcheancier ? editableVersements.length : 1;
   const today = getParisDateInputValue(new Date().toISOString());
-  const pastCount = (useEcheancier ? editableVersements.map((v) => v.date) : [dateSingle])
-    .filter((date) => date && date < today).length;
+  const dates = (useEcheancier ? editableVersements.map((v) => v.date) : [dateSingle]).filter(Boolean);
+  const pastCount = dates.filter((date) => date < today).length;
+  const anneeEcheance = Number(dates[0]?.slice(0, 4)) || anneeCourante();
+  const exerciceOptions = [...new Set([anneeEcheance - 1, anneeEcheance, anneeEcheance + 1, ...(exercice ? [Number(exercice)] : [])])].sort();
+  const lotsSansProprietaire = lots.filter((lot) => !lot.coproprietaire_id).length;
   const hasLockedSpecialScopes = !specialChargesEnabled && postesPourRepartition.some((poste) => poste.repartition_type === 'groupe');
 
   // -- Soumission ----------------------------------------------
@@ -567,6 +581,7 @@ export default function AppelFondsActions({ coproprietes, showLabel, specialChar
           postes: postesValides,
           versements: finalVersements.map((v) => ({ date: v.date, montant: parseFloat(v.montant) || 0 })),
           importPastAsPaid,
+          ...(exercice ? { exercice: Number(exercice) } : {}),
         }),
       });
       if (!res.ok) {
@@ -610,7 +625,7 @@ export default function AppelFondsActions({ coproprietes, showLabel, specialChar
   return (
     <>
       <Button onClick={() => setIsOpen(true)} size={showLabel ? 'md' : 'sm'}>
-        <Plus size={16} /> {showLabel ? 'Créer un appel de fonds' : 'Créer'}
+        <Plus size={16} /> {showLabel ? (label ?? 'Créer un appel de fonds') : 'Créer'}
       </Button>
 
       <Modal isOpen={isOpen} onClose={close} title="Nouvel appel de fonds" size="xl">
@@ -753,9 +768,24 @@ export default function AppelFondsActions({ coproprietes, showLabel, specialChar
                 label="Titre de l'appel de fonds"
                 value={titre}
                 onChange={(e) => setTitre(e.target.value)}
-                placeholder={`Appel de fonds ${new Date().getFullYear()}`}
+                placeholder={`Appel de fonds ${anneeCourante()}`}
                 required
               />
+
+              <label className="flex flex-wrap items-center gap-2 text-xs text-gray-600">
+                <span className="font-semibold uppercase tracking-wide text-gray-500">Exercice</span>
+                <select
+                  value={exercice}
+                  onChange={(e) => setExercice(e.target.value)}
+                  className="min-h-8 rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  <option value="">Année de l&apos;échéance</option>
+                  {exerciceOptions.map((year) => (
+                    <option key={year} value={year}>{year}</option>
+                  ))}
+                </select>
+                <span className="text-gray-400">Utilisé pour la régularisation.</span>
+              </label>
 
               {/* ── Budget ──────────────────────────────────── */}
               <div className="border border-gray-200 rounded-xl overflow-hidden">
@@ -794,14 +824,14 @@ export default function AppelFondsActions({ coproprietes, showLabel, specialChar
                           : 'Les répartitions spéciales sont réservées à l’option payante Charges spéciales. Vous pouvez néanmoins conserver des charges communes.'}
                       </p>
                     </div>
-                    <div className="grid grid-cols-[1fr_6rem_9rem_auto] gap-2 text-xs text-gray-400 px-1">
+                    <div className="hidden sm:grid grid-cols-[1fr_6rem_9rem_2rem] gap-2 text-xs text-gray-400 px-1">
                       <span>Libellé</span>
                       <span className="text-right">Montant (€)</span>
                       <span>Répartition</span>
                       <span />
                     </div>
                     {postes.map((poste, idx) => (
-                      <div key={idx} className="grid grid-cols-[1fr_6rem_9rem_auto] items-center gap-2">
+                      <div key={idx} className="grid grid-cols-[minmax(0,1fr)_6rem] sm:grid-cols-[minmax(0,1fr)_6rem_9rem_2rem] items-center gap-2">
                         <input type="text" placeholder="Ex : Entretien ascenseur" value={poste.libelle}
                           onChange={(e) => setPostes((p) => p.map((x, i) => i === idx ? { ...x, libelle: e.target.value } : x))}
                           className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
@@ -837,7 +867,8 @@ export default function AppelFondsActions({ coproprietes, showLabel, specialChar
                         )}
                         {postes.length > 1 && (
                           <button type="button" onClick={() => setPostes((p) => p.filter((_, i) => i !== idx))}
-                            className="p-1.5 text-gray-400 hover:text-red-500 transition-colors">
+                            aria-label="Supprimer le poste"
+                            className="inline-flex h-8 w-8 items-center justify-center text-gray-400 hover:text-red-500 transition-colors">
                             <Trash2 size={14} />
                           </button>
                         )}
@@ -899,8 +930,8 @@ export default function AppelFondsActions({ coproprietes, showLabel, specialChar
                             <span /><span>Date</span><span className="text-right">Montant (€)</span><span />
                           </div>
                           {editableVersements.map((v, i) => (
-                            <div key={i} className="flex items-center gap-2">
-                              <span className="text-xs text-gray-500 shrink-0 w-24">Versement {i + 1}</span>
+                            <div key={i} className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                              <span className="text-xs text-gray-500 shrink-0 w-full sm:w-24">Versement {i + 1}</span>
                               <input
                                 type="date"
                                 value={v.date}
@@ -922,7 +953,8 @@ export default function AppelFondsActions({ coproprietes, showLabel, specialChar
                               {editableVersements.length > 1 && (
                                 <button type="button"
                                   onClick={() => setEditableVersements((prev) => prev.filter((_, j) => j !== i))}
-                                  className="p-1 text-gray-400 hover:text-red-500 transition-colors">
+                                  aria-label={`Supprimer le versement ${i + 1}`}
+                                  className="inline-flex h-8 w-8 items-center justify-center text-gray-400 hover:text-red-500 transition-colors">
                                   <Trash2 size={14} />
                                 </button>
                               )}
@@ -1046,6 +1078,11 @@ export default function AppelFondsActions({ coproprietes, showLabel, specialChar
 
               {error && <p className="text-sm text-red-600">{error}</p>}
 
+              {lotsSansProprietaire > 0 && (
+                <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
+                  {lotsSansProprietaire} lot{lotsSansProprietaire > 1 ? 's' : ''} sans copropriétaire : leur quote-part sera répartie sur les autres.
+                </p>
+              )}
               {/* ── Récap avant enregistrement ──────────────── */}
               {totalBudgetAvecFT > 0 && repartition.length > 0 && (
                 <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm">

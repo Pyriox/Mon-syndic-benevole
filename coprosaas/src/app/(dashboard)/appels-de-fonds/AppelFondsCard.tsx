@@ -7,11 +7,13 @@ import Badge from '@/components/ui/Badge';
 import {
   formatEuros,
   formatDate,
+  formatTime,
   formatRepartitionScope,
   LABELS_CATEGORIE,
   repartitionParPostesDetailed,
 } from '@/lib/utils';
-import { buildAppelPostes, isFondsTravauxPoste } from '@/lib/appel-repartition';
+import { buildAppelPostes, estEnRetard, isFondsTravauxPoste } from '@/lib/appel-repartition';
+import { anneeCourante, aujourdhuiParis, exerciceAppel } from '@/lib/exercice';
 import { createClient } from '@/lib/supabase/lazy-client';
 import { revalidateCoproFinance } from '@/lib/actions/revalidate-copro-finance';
 import { buildAvisAppelFondsPdfDisplayName, buildAvisAppelFondsPdfFileName } from '@/lib/pdf-filenames';
@@ -51,6 +53,7 @@ interface AppelCardProps {
     statut?: string | null;
     coproprietes?: { nom: string } | null;
     montant_fonds_travaux?: number | null;
+    exercice?: number | null;
   };
   lignes: Ligne[];
   postes: Poste[] | null;
@@ -84,6 +87,7 @@ export default function AppelFondsCard({ appel, lignes, postes, isSyndic, canWri
   const currentStatut = statut ?? appel.statut;
   const isCancelled = currentStatut === 'annulee';
   const canEditCall = isSyndic && canWrite && !isCancelled;
+  const exercice = exerciceAppel(appel);
 
   // Nouvelles données serveur (router.refresh) : réaligner l'état local pendant le rendu.
   const [serverProps, setServerProps] = useState({ appel, lignes, emailStatusByEmail });
@@ -100,15 +104,9 @@ export default function AppelFondsCard({ appel, lignes, postes, isSyndic, canWri
     setLocalLignes(lignes);
   }
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const echeance = new Date(appel.date_echeance);
-  echeance.setHours(0, 0, 0, 0);
-  const echeancePlusGrace = new Date(echeance);
-  echeancePlusGrace.setDate(echeancePlusGrace.getDate() + 15);
   const displayedNbPayes = localLignes.filter((ligne) => ligne.paye).length;
   const nbNonPayes = localLignes.length - displayedNbPayes;
-  const displayedNbImpayes = !isCancelled && today > echeancePlusGrace ? nbNonPayes : 0;
+  const displayedNbImpayes = !isCancelled && estEnRetard(appel.date_echeance, aujourdhuiParis()) ? nbNonPayes : 0;
   // Avancement en montant : une petite quote-part ne pèse pas autant qu'une grande.
   const totalLignes = localLignes.reduce((sum, ligne) => sum + ligne.montant_du, 0);
   const totalPaye = localLignes.reduce((sum, ligne) => sum + (ligne.paye ? ligne.montant_du : 0), 0);
@@ -231,9 +229,7 @@ export default function AppelFondsCard({ appel, lignes, postes, isSyndic, canWri
       }
 
       // Trouver ou créer le sous-dossier de l'année (ex: "2026")
-      const annee = appel.date_echeance
-        ? String(new Date(appel.date_echeance).getFullYear())
-        : String(new Date().getFullYear());
+      const annee = appel.date_echeance?.slice(0, 4) || String(anneeCourante());
 
       let targetDossierId: string | null = dossier?.id ?? null;
       if (dossier?.id) {
@@ -387,8 +383,13 @@ export default function AppelFondsCard({ appel, lignes, postes, isSyndic, canWri
           {/* Infos principales */}
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2 flex-wrap mb-1">
-              <span className="font-semibold text-gray-900 truncate">{appel.titre}</span>
+              <span className="font-semibold text-gray-900 break-words min-w-0">{appel.titre}</span>
 
+              {exercice !== null && exercice !== Number(appel.date_echeance.slice(0, 4)) && (
+                <span className="inline-flex text-[11px] px-2 py-0.5 rounded-full font-medium shrink-0 bg-slate-100 text-slate-700">
+                  Exercice {exercice}
+                </span>
+              )}
               {typeAppel && (
                 <span className={`inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full font-medium shrink-0 ${
                   typeAppel === 'exceptionnel' ? 'bg-amber-100 text-amber-700' : 'bg-blue-100 text-blue-700'
@@ -437,7 +438,7 @@ export default function AppelFondsCard({ appel, lignes, postes, isSyndic, canWri
                   onClick={handlePublish}
                   disabled={publishing}
                   title="Générer la répartition et envoyer les avis aux copropriétaires"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-green-600 text-white hover:bg-green-700 transition-colors disabled:opacity-50"
+                  className="inline-flex min-h-8 items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-green-600 text-white hover:bg-green-700 transition-colors disabled:opacity-50"
                 >
                   {publishing ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
                   <span>{publishing ? 'Émission…' : 'Émettre'}</span>
@@ -447,8 +448,8 @@ export default function AppelFondsCard({ appel, lignes, postes, isSyndic, canWri
                   type="button"
                   onClick={() => setShowEmailConfirm(true)}
                   disabled={sending}
-                  title={emailedAt ? `Renvoyer (envoyé le ${new Date(emailedAt).toLocaleDateString('fr-FR')})` : 'Envoyer les avis par e-mail'}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors disabled:opacity-50 ${
+                  title={emailedAt ? `Renvoyer (envoyé le ${formatDate(emailedAt)})` : 'Envoyer les avis par e-mail'}
+                  className={`inline-flex min-h-8 items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors disabled:opacity-50 ${
                     emailedAt
                       ? 'bg-indigo-50 text-indigo-600 hover:bg-indigo-100 border border-indigo-200'
                       : 'bg-blue-50 text-blue-600 hover:bg-blue-100 border border-blue-200'
@@ -467,7 +468,7 @@ export default function AppelFondsCard({ appel, lignes, postes, isSyndic, canWri
                 type="button"
                 onClick={() => { setShowDeleteConfirm(true); setDeleteMsg(''); }}
                 title={currentStatut === 'brouillon' ? 'Supprimer cet appel de fonds' : 'Annuler cet appel de fonds'}
-                className="p-1.5 text-gray-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors"
+                className="inline-flex h-8 w-8 items-center justify-center text-gray-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors"
               >
                 <Trash2 size={15} />
               </button>
@@ -475,7 +476,7 @@ export default function AppelFondsCard({ appel, lignes, postes, isSyndic, canWri
             <button
               type="button"
               onClick={() => setOpen((v) => !v)}
-              className="flex items-center gap-1 text-xs font-medium text-gray-400 hover:text-gray-700 px-2 py-1.5 rounded-lg hover:bg-gray-50 transition-colors"
+              className="flex min-h-8 items-center gap-1 text-xs font-medium text-gray-400 hover:text-gray-700 px-2 py-1.5 rounded-lg hover:bg-gray-50 transition-colors"
             >
               {open ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
               {open ? 'Réduire' : 'Détail'}
@@ -486,12 +487,12 @@ export default function AppelFondsCard({ appel, lignes, postes, isSyndic, canWri
 
       {/* ── Confirmation suppression ──────────────────────── */}
       {showDeleteConfirm && (
-        <div className="mx-5 mb-3 flex flex-wrap items-center justify-between gap-3 bg-red-50 border border-red-200 rounded-xl px-4 py-3">
+        <div className="mx-5 mb-3 flex flex-wrap items-center justify-between gap-3 bg-red-50 border border-red-200 rounded-xl px-4 py-3 [&_button]:min-h-8">
           <div className="flex items-center gap-2 text-sm text-red-800">
             <Trash2 size={15} className="shrink-0 text-red-500" />
             <span>
               {currentStatut === 'publie' || currentStatut === 'confirme'
-                ? <>Annuler « <strong>{appel.titre}</strong> » ? Les sommes encore impayées seront retirées des soldes, les paiements déjà enregistrés sont conservés et l&apos;appel reste dans l&apos;historique.</>
+                ? <>Annuler « <strong>{appel.titre}</strong> » ? Les sommes impayées sont retirées des soldes, les paiements déjà enregistrés deviennent un avoir (imputé sur le prochain appel) et l&apos;appel reste dans l&apos;historique.</>
                 : <>Supprimer l&apos;appel en préparation « <strong>{appel.titre}</strong> » ? Cette action est irréversible.</>
               }
             </span>
@@ -533,7 +534,7 @@ export default function AppelFondsCard({ appel, lignes, postes, isSyndic, canWri
       )}
 
       {showPublishEmailPrompt && !sending && (
-        <div className="mx-5 mb-3 flex flex-wrap items-center justify-between gap-3 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">
+        <div className="mx-5 mb-3 flex flex-wrap items-center justify-between gap-3 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 [&_button]:min-h-8">
           <div className="flex items-center gap-2 text-sm text-amber-900">
             <CalendarCheck2 size={15} className="shrink-0 text-amber-600" />
             <span>
@@ -564,7 +565,7 @@ export default function AppelFondsCard({ appel, lignes, postes, isSyndic, canWri
 
       {/* ── Confirmation envoi email ─────────────────────────── */}
       {showEmailConfirm && !sending && (
-        <div className="mx-5 mb-3 flex flex-wrap items-center justify-between gap-3 bg-blue-50 border border-blue-200 rounded-xl px-4 py-3">
+        <div className="mx-5 mb-3 flex flex-wrap items-center justify-between gap-3 bg-blue-50 border border-blue-200 rounded-xl px-4 py-3 [&_button]:min-h-8">
           <div className="flex items-center gap-2 text-sm text-blue-800">
             <Mail size={15} className="shrink-0 text-blue-600" />
             <span>
@@ -600,7 +601,7 @@ export default function AppelFondsCard({ appel, lignes, postes, isSyndic, canWri
       {emailedAt && !sendMsg && (
         <div className="mx-5 mb-3 flex items-center gap-1.5 text-xs text-indigo-500">
           <CalendarCheck2 size={12} className="shrink-0" />
-          <span>Envoyé le {new Date(emailedAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })} à {new Date(emailedAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</span>
+          <span>Envoyé le {formatDate(emailedAt)} à {formatTime(emailedAt)}</span>
         </div>
       )}
 
@@ -616,7 +617,7 @@ export default function AppelFondsCard({ appel, lignes, postes, isSyndic, canWri
                   <div key={i} className={`flex items-center justify-between px-3 py-2 text-xs ${i > 0 ? 'border-t border-gray-100' : ''} bg-white`}>
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 min-w-0">
-                        <span className="font-medium text-gray-800 truncate">{p.libelle}</span>
+                        <span className="font-medium text-gray-800 break-words min-w-0">{p.libelle}</span>
                         <span className="text-gray-400 shrink-0">
                           {LABELS_CATEGORIE[p.categorie as keyof typeof LABELS_CATEGORIE] ?? p.categorie}
                         </span>

@@ -6,7 +6,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAgSyndic } from '@/lib/ag-server';
 import { archiveAgDocument, resumeEnvoi, sendAgEmails } from '@/lib/ag-emails-send';
-import { DELAI_CONVOCATION_JOURS, joursAvantAg } from '@/lib/ag-votes';
+import { DELAI_CONVOCATION_JOURS, joursAvantAg, joursFrancsAvantAg } from '@/lib/ag-votes';
 import { pushNotification } from '@/lib/notification-center';
 import { getParisDateInputValue } from '@/lib/utils';
 
@@ -33,9 +33,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
   const jours = joursAvantAg(getParisDateInputValue(ag.date_ag), getParisDateInputValue(new Date().toISOString()));
   if (jours < 0) return NextResponse.json({ message: "La date de l'assemblée est passée." }, { status: 409 });
-  if (jours < DELAI_CONVOCATION_JOURS && body?.confirmerDelaiCourt !== true) {
+  const joursFrancs = joursFrancsAvantAg(getParisDateInputValue(ag.date_ag), getParisDateInputValue(new Date().toISOString()));
+  if (joursFrancs < DELAI_CONVOCATION_JOURS && body?.confirmerDelaiCourt !== true) {
     return NextResponse.json({
-      message: `Il reste ${jours} jour(s) avant l'assemblée, moins que le délai légal de ${DELAI_CONVOCATION_JOURS} jours. Hors urgence, les décisions pourront être annulées.`,
+      message: `Il reste ${Math.max(joursFrancs, 0)} jour(s) franc(s) avant l'assemblée, moins que le délai légal de ${DELAI_CONVOCATION_JOURS} jours francs. Hors urgence, les décisions pourront être annulées.`,
       delaiCourt: true,
     }, { status: 409 });
   }

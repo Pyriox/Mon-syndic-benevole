@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useTransition, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, usePathname } from 'next/navigation';
 import Link from 'next/link';
 import { Building2, ChevronDown, Check, Crown, User, Plus } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -16,15 +16,16 @@ interface CoproSelectorProps {
 
 export default function CoproSelector({ coproprietes, selectedId, userRole }: CoproSelectorProps) {
   const router = useRouter();
+  const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const [pending, startTransition] = useTransition();
 
-  // Au 1er rendu : si le layout a calculé un défaut mais que le cookie n'est pas encore posé,
-  // on le persiste silencieusement puis on rafraîchit les pages modules.
+  // Au 1er rendu : persiste la copropriété retenue par le layout si le cookie est absent ou périmé
+  // (accès retiré, autre compte), pour que les pages affichent la même que la barre latérale.
   useEffect(() => {
     if (!selectedId) return;
-    const hasCookie = document.cookie.split(';').some((c) => c.trim().startsWith('selected_copro_id='));
-    if (!hasCookie) {
+    const aJour = document.cookie.split(';').some((c) => c.trim() === `selected_copro_id=${selectedId}`);
+    if (!aJour) {
       startTransition(async () => {
         await selectCopropriete(selectedId);
       });
@@ -40,6 +41,13 @@ export default function CoproSelector({ coproprietes, selectedId, userRole }: Co
     if (copro.id === selectedId) return;
     startTransition(async () => {
       await selectCopropriete(copro.id);
+      // Une fiche ouverte par identifiant resterait celle de l'ancienne copropriété.
+      const fiche = pathname.match(/^\/coproprietes\/(?!nouvelle)[^/]+(\/parametrage)?$/);
+      if (fiche) {
+        router.push(copro.role === 'syndic' ? `/coproprietes/${copro.id}${fiche[1] ?? ''}` : '/dashboard');
+      } else if (/^\/assemblees\/[^/]+/.test(pathname)) {
+        router.push('/assemblees');
+      }
       router.refresh();
     });
   };
@@ -75,6 +83,8 @@ export default function CoproSelector({ coproprietes, selectedId, userRole }: Co
       {/* Bouton principal */}
       <button
         onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-haspopup="true"
         disabled={pending}
         className={cn(
           'w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl border text-left transition-all',

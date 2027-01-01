@@ -12,10 +12,10 @@ import Badge from '@/components/ui/Badge';
 import EmptyState from '@/components/ui/EmptyState';
 import EarlierYearLink from '@/components/ui/EarlierYearLink';
 import { hasRowsBefore } from '@/lib/earlier-year';
+import { anneeCourante, lireAnnee } from '@/lib/exercice';
 import DepenseActions, { DepenseDelete } from './DepenseActions';
 import AnneeSelector from '@/components/ui/AnneeSelector';
 import {
-  repartirMontant,
   filterLotsByRepartitionScope,
   formatEuros,
   formatDate,
@@ -23,6 +23,12 @@ import {
   getLotTantiemesForRepartitionScope,
   LABELS_CATEGORIE,
 } from '@/lib/utils';
+import {
+  computeExpensePartsByOwner,
+  repartirDepenseParLot,
+  repartitionCouvre,
+  type RepartitionDepenseRow,
+} from '@/lib/depense-repartition';
 import { Receipt, ChevronLeft, ChevronRight } from 'lucide-react';
 import Link from 'next/link';
 import { hasChargesSpecialesAddon, isSubscribed } from '@/lib/subscription';
@@ -76,12 +82,6 @@ type LotScopeLike = {
   tantiemes_groupes?: Record<string, number> | null;
 };
 
-type RepartitionDepenseRow = {
-  depense_id: string;
-  coproprietaire_id: string;
-  montant_du: number | null;
-};
-
 function roundEuros(value: number): number {
   return Math.round(value * 100) / 100;
 }
@@ -130,48 +130,6 @@ function getScopeWeights(
   return { weightByOwner, totalWeight };
 }
 
-function computeExpensePartsByOwner(
-  depenses: DepenseScopeLike[],
-  lots: LotScopeLike[],
-  repartitionsDepenses: RepartitionDepenseRow[],
-) {
-  const totals: Record<string, number> = {};
-  const explicitByDepense = new Map<string, RepartitionDepenseRow[]>();
-
-  for (const row of repartitionsDepenses) {
-    if (!row.depense_id || !row.coproprietaire_id) continue;
-    explicitByDepense.set(row.depense_id, [...(explicitByDepense.get(row.depense_id) ?? []), row]);
-  }
-
-  for (const depense of depenses) {
-    const explicitRows = explicitByDepense.get(depense.id) ?? [];
-
-    if (explicitRows.length > 0) {
-      for (const row of explicitRows) {
-        totals[row.coproprietaire_id] = roundEuros((totals[row.coproprietaire_id] ?? 0) + Number(row.montant_du ?? 0));
-      }
-      continue;
-    }
-
-    const scopedLots = filterLotsByRepartitionScope(lots, depense.repartition_type, depense.repartition_cible)
-      .filter((lot) => lot.coproprietaire_id)
-      .map((lot) => ({
-        ...lot,
-        tantiemes: getLotTantiemesForRepartitionScope(lot, depense.repartition_type, depense.repartition_cible),
-      }))
-      .filter((lot) => lot.tantiemes > 0);
-
-    if (scopedLots.length === 0) continue;
-
-    for (const item of repartirMontant(depense.montant, scopedLots)) {
-      if (!item.coproprietaire_id) continue;
-      totals[item.coproprietaire_id] = roundEuros((totals[item.coproprietaire_id] ?? 0) + item.montant);
-    }
-  }
-
-  return totals;
-}
-
 function computeExpenseBreakdownByScope(
   depenses: DepenseScopeLike[],
   lots: LotScopeLike[],
@@ -209,28 +167,11 @@ function computeExpenseBreakdownByScope(
     }
 
     const explicitRows = explicitByDepense.get(depense.id) ?? [];
-    if (explicitRows.length > 0) {
-      for (const row of explicitRows) {
-        entry.ownerAmounts[row.coproprietaire_id] = roundEuros((entry.ownerAmounts[row.coproprietaire_id] ?? 0) + Number(row.montant_du ?? 0));
-      }
-      breakdown.set(label, entry);
-      continue;
-    }
+    const parts = repartitionCouvre(depense, explicitRows)
+      ? explicitRows.map((row) => ({ coproprietaire_id: row.coproprietaire_id as string, montant: Number(row.montant_du ?? 0) }))
+      : repartirDepenseParLot(depense, lots);
 
-    const scopedLots = filterLotsByRepartitionScope(lots, depense.repartition_type, depense.repartition_cible)
-      .filter((lot) => lot.coproprietaire_id)
-      .map((lot) => ({
-        ...lot,
-        tantiemes: getLotTantiemesForRepartitionScope(lot, depense.repartition_type, depense.repartition_cible),
-      }))
-      .filter((lot) => lot.tantiemes > 0);
-
-    if (scopedLots.length === 0) {
-      breakdown.set(label, entry);
-      continue;
-    }
-
-    for (const item of repartirMontant(depense.montant, scopedLots)) {
+    for (const item of parts) {
       if (!item.coproprietaire_id) continue;
       entry.ownerAmounts[item.coproprietaire_id] = roundEuros((entry.ownerAmounts[item.coproprietaire_id] ?? 0) + item.montant);
     }
@@ -243,7 +184,7 @@ function computeExpenseBreakdownByScope(
 
 export default async function DepensesPage({ searchParams }: { searchParams: Promise<{ annee?: string; page?: string }> }) {
   const { annee: anneeParam, page: pageParam } = await searchParams;
-  const annee = parseInt(anneeParam ?? String(new Date().getFullYear()));
+  const annee = lireAnnee(anneeParam) ?? anneeCourante();
   const PAGE_SIZE = 25;
   const currentPage = Math.max(1, parseInt(pageParam ?? '1') || 1);
 
@@ -257,7 +198,7 @@ export default async function DepensesPage({ searchParams }: { searchParams: Pro
     const admin = supabase; // Les RLS policies autorisent la lecture pour les deux rôles
     const scopeId = selectedCoproId ?? 'none';
 
-    const [{ data: depenses }, { data: lots }, { data: coproprietaires }] = await Promise.all([
+    const [{ data: depenses, error: depensesError }, { data: lots, error: lotsError }, { data: coproprietaires }] = await Promise.all([
       admin
         .from('depenses')
         .select('id, titre, description, montant, date_depense, categorie, piece_jointe_url, repartition_type, repartition_cible')
@@ -281,12 +222,13 @@ export default async function DepensesPage({ searchParams }: { searchParams: Pro
 
     const depenseIds = (depenses ?? []).map((depense) => depense.id);
     const hasEarlier = depenseIds.length === 0 && await hasRowsBefore(admin, 'depenses', 'date_depense', scopeId, annee);
-    const { data: repartitionsDepenses } = depenseIds.length > 0
+    const { data: repartitionsDepenses, error: repartitionsError } = depenseIds.length > 0
       ? await admin
           .from('repartitions_depenses')
           .select('depense_id, coproprietaire_id, montant_du')
           .in('depense_id', depenseIds)
-      : { data: [] as RepartitionDepenseRow[] };
+      : { data: [] as RepartitionDepenseRow[], error: null };
+    const loadFailed = Boolean(depensesError || lotsError || repartitionsError);
 
     const totalDepenses = depenses?.reduce((sum, d) => sum + d.montant, 0) ?? 0;
 
@@ -441,16 +383,22 @@ export default async function DepensesPage({ searchParams }: { searchParams: Pro
           </div>
         )}
 
+        {loadFailed && (
+          <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+            Les dépenses n&apos;ont pas pu être chargées en totalité. Rechargez la page.
+          </p>
+        )}
+
         {depenses && depenses.length > 0 ? (
           <>
             {/* Mobile cards */}
-            <div className="md:hidden space-y-2">
+            <div className="lg:hidden space-y-2">
               {depenses.map((d) => (
                 <Card key={d.id}>
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0 flex-1">
-                      <p className="font-medium text-gray-900 truncate">{d.titre}</p>
-                      {d.description && <p className="text-xs text-gray-400 truncate">{d.description}</p>}
+                      <p className="font-medium text-gray-900 break-words">{d.titre}</p>
+                      {d.description && <p className="text-xs text-gray-400 break-words">{d.description}</p>}
                       <div className="mt-1.5 flex items-center gap-2 flex-wrap">
                         <Badge variant={couleurCategorie(d.categorie)}>
                           {LABELS_CATEGORIE[d.categorie] ?? d.categorie}
@@ -462,7 +410,7 @@ export default async function DepensesPage({ searchParams }: { searchParams: Pro
                       <p className="font-semibold text-gray-900">{formatEuros(d.montant)}</p>
                       {d.piece_jointe_url && (
                         <a href={buildCoproStorageDownloadHref(selectedCoproId ?? 'none', d.piece_jointe_url)} target="_blank" rel="noopener noreferrer"
-                          className="text-xs text-blue-600 hover:underline">P.J.</a>
+                          className="inline-flex min-h-8 min-w-8 items-center justify-end text-xs text-blue-600 hover:underline">P.J.</a>
                       )}
                     </div>
                   </div>
@@ -473,36 +421,36 @@ export default async function DepensesPage({ searchParams }: { searchParams: Pro
               </p>
             </div>
             {/* Desktop table */}
-            <Card padding="none" className="hidden md:block">
+            <Card padding="none" className="hidden lg:block">
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead className="bg-gray-50 border-b border-gray-200">
                     <tr>
-                      <th className="text-left px-5 py-3 font-medium text-gray-500">Date</th>
-                      <th className="text-left px-5 py-3 font-medium text-gray-500">Titre</th>
-                      <th className="text-left px-5 py-3 font-medium text-gray-500">Catégorie</th>
-                      <th className="text-right px-5 py-3 font-medium text-gray-500">Montant</th>
-                      <th className="text-center px-5 py-3 font-medium text-gray-500">P.J.</th>
+                      <th className="text-left px-3 py-3 font-medium text-gray-500">Date</th>
+                      <th className="text-left px-3 py-3 font-medium text-gray-500">Titre</th>
+                      <th className="text-left px-3 py-3 font-medium text-gray-500">Catégorie</th>
+                      <th className="text-right px-3 py-3 font-medium text-gray-500">Montant</th>
+                      <th className="text-center px-3 py-3 font-medium text-gray-500">P.J.</th>
                     </tr>
                   </thead>
                   <tbody>
                     {depenses.map((d) => (
                       <tr key={d.id} className="border-b border-gray-100 hover:bg-gray-50 transition-colors">
-                        <td className="px-5 py-3 text-gray-500 whitespace-nowrap">{formatDate(d.date_depense)}</td>
-                        <td className="px-5 py-3">
-                          <p className="font-medium text-gray-900">{d.titre}</p>
-                          {d.description && <p className="text-xs text-gray-400 truncate max-w-xs">{d.description}</p>}
+                        <td className="px-3 py-3 text-gray-500 whitespace-nowrap">{formatDate(d.date_depense)}</td>
+                        <td className="px-3 py-3">
+                          <p className="font-medium text-gray-900 break-words">{d.titre}</p>
+                          {d.description && <p className="text-xs text-gray-400 break-words max-w-xs">{d.description}</p>}
                         </td>
-                        <td className="px-5 py-3">
+                        <td className="px-3 py-3">
                           <Badge variant={couleurCategorie(d.categorie)}>
                             {LABELS_CATEGORIE[d.categorie] ?? d.categorie}
                           </Badge>
                         </td>
-                        <td className="px-5 py-3 text-right font-semibold text-gray-900">{formatEuros(d.montant)}</td>
-                        <td className="px-5 py-3 text-center">
+                        <td className="px-3 py-3 text-right font-semibold text-gray-900 whitespace-nowrap">{formatEuros(d.montant)}</td>
+                        <td className="px-3 py-3 text-center">
                           {d.piece_jointe_url ? (
                             <a href={buildCoproStorageDownloadHref(selectedCoproId ?? 'none', d.piece_jointe_url)} target="_blank" rel="noopener noreferrer"
-                              className="text-blue-600 hover:underline text-xs">Voir</a>
+                              className="inline-flex min-h-8 min-w-8 items-center justify-center text-blue-600 hover:underline text-xs">Voir</a>
                           ) : (
                             <span className="text-gray-300">—</span>
                           )}
@@ -512,8 +460,8 @@ export default async function DepensesPage({ searchParams }: { searchParams: Pro
                   </tbody>
                   <tfoot className="bg-gray-50 border-t-2 border-gray-200">
                     <tr>
-                      <td colSpan={3} className="px-5 py-3 font-semibold text-gray-700">Total</td>
-                      <td className="px-5 py-3 text-right font-bold text-gray-900">{formatEuros(totalDepenses)}</td>
+                      <td colSpan={3} className="px-3 py-3 font-semibold text-gray-700">Total</td>
+                      <td className="px-3 py-3 text-right font-bold text-gray-900">{formatEuros(totalDepenses)}</td>
                       <td />
                     </tr>
                   </tfoot>
@@ -521,7 +469,7 @@ export default async function DepensesPage({ searchParams }: { searchParams: Pro
               </div>
             </Card>
           </>
-        ) : (
+        ) : !loadFailed && (
           <>
             <EmptyState
               icon={<Receipt size={48} strokeWidth={1.5} />}
@@ -543,7 +491,7 @@ export default async function DepensesPage({ searchParams }: { searchParams: Pro
 
   // Toutes les données syndic en parallèle
   const scopeId = selectedCoproId ?? 'none';
-  const [{ data: depDossierRaw }, { data: depenses }, { data: lots }, { data: coproprietaires }, { data: coproAddons }] = await Promise.all([
+  const [{ data: depDossierRaw }, { data: depenses, error: depensesError }, { data: lots, error: lotsError }, { data: coproprietaires }, { data: coproAddons }] = await Promise.all([
     // Dossier "Dépenses" pour lier les pièces jointes
     supabase
       .from('document_dossiers')
@@ -590,12 +538,13 @@ export default async function DepensesPage({ searchParams }: { searchParams: Pro
 
   const depenseIds = (depenses ?? []).map((depense) => depense.id);
   const hasEarlier = depenseIds.length === 0 && await hasRowsBefore(supabase, 'depenses', 'date_depense', scopeId, annee);
-  const { data: repartitionsDepenses } = depenseIds.length > 0
+  const { data: repartitionsDepenses, error: repartitionsError } = depenseIds.length > 0
     ? await supabase
         .from('repartitions_depenses')
         .select('depense_id, coproprietaire_id, montant_du')
         .in('depense_id', depenseIds)
-    : { data: [] as RepartitionDepenseRow[] };
+    : { data: [] as RepartitionDepenseRow[], error: null };
+  const loadFailed = Boolean(depensesError || lotsError || repartitionsError);
 
   // Calcul du total
   const totalDepenses = depenses?.reduce((sum, d) => sum + d.montant, 0) ?? 0;
@@ -665,16 +614,22 @@ export default async function DepensesPage({ searchParams }: { searchParams: Pro
         Enregistrez ici les factures et charges réellement payées par la copropriété pour suivre l’exécution du budget et préparer la régularisation annuelle.
       </PageHelp>
 
+      {loadFailed && (
+        <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          Les dépenses n&apos;ont pas pu être chargées en totalité. Rechargez la page.
+        </p>
+      )}
+
       {depenses && depenses.length > 0 ? (
         <>
           {/* Mobile cards */}
-          <div className="md:hidden space-y-2">
+          <div className="lg:hidden space-y-2">
             {depensesPage.map((d) => (
               <Card key={d.id}>
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0 flex-1">
-                    <p className="font-medium text-gray-900 truncate">{d.titre}</p>
-                    {d.description && <p className="text-xs text-gray-400 truncate">{d.description}</p>}
+                    <p className="font-medium text-gray-900 break-words">{d.titre}</p>
+                    {d.description && <p className="text-xs text-gray-400 break-words">{d.description}</p>}
                     <div className="mt-1.5 flex items-center gap-2 flex-wrap">
                       <Badge variant={couleurCategorie(d.categorie)}>
                         {LABELS_CATEGORIE[d.categorie] ?? d.categorie}
@@ -682,7 +637,7 @@ export default async function DepensesPage({ searchParams }: { searchParams: Pro
                       <span className="text-xs text-gray-500">{formatDate(d.date_depense)}</span>
                       {d.piece_jointe_url && (
                         <a href={buildCoproStorageDownloadHref(d.copropriete_id, d.piece_jointe_url)} target="_blank" rel="noopener noreferrer"
-                          className="text-xs text-blue-600 hover:underline">P.J.</a>
+                          className="inline-flex min-h-8 min-w-8 items-center text-xs text-blue-600 hover:underline">P.J.</a>
                       )}
                     </div>
                   </div>
@@ -719,44 +674,44 @@ export default async function DepensesPage({ searchParams }: { searchParams: Pro
             </p>
           </div>
           {/* Desktop table */}
-          <Card padding="none" className="hidden md:block">
+          <Card padding="none" className="hidden lg:block">
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="bg-gray-50 border-b border-gray-200">
                   <tr>
-                    <th className="text-left px-5 py-3 font-medium text-gray-500">Date</th>
-                    <th className="text-left px-5 py-3 font-medium text-gray-500">Titre</th>
-                    <th className="text-left px-5 py-3 font-medium text-gray-500">Catégorie</th>
-                    <th className="text-right px-5 py-3 font-medium text-gray-500">Montant</th>
-                    <th className="text-center px-5 py-3 font-medium text-gray-500">P.J.</th>
-                    <th className="text-center px-5 py-3 font-medium text-gray-500">Actions</th>
+                    <th className="text-left px-3 py-3 font-medium text-gray-500">Date</th>
+                    <th className="text-left px-3 py-3 font-medium text-gray-500">Titre</th>
+                    <th className="text-left px-3 py-3 font-medium text-gray-500">Catégorie</th>
+                    <th className="text-right px-3 py-3 font-medium text-gray-500">Montant</th>
+                    <th className="text-center px-3 py-3 font-medium text-gray-500">P.J.</th>
+                    <th className="text-center px-3 py-3 font-medium text-gray-500">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   {depensesPage.map((d) => (
                     <tr key={d.id} className="border-b border-gray-100 hover:bg-gray-50 transition-colors">
-                      <td className="px-5 py-3 text-gray-500 whitespace-nowrap">{formatDate(d.date_depense)}</td>
-                      <td className="px-5 py-3">
-                        <p className="font-medium text-gray-900">{d.titre}</p>
+                      <td className="px-3 py-3 text-gray-500 whitespace-nowrap">{formatDate(d.date_depense)}</td>
+                      <td className="px-3 py-3">
+                        <p className="font-medium text-gray-900 break-words">{d.titre}</p>
                         {d.description && (
-                          <p className="text-xs text-gray-400 truncate max-w-xs">{d.description}</p>
+                          <p className="text-xs text-gray-400 break-words max-w-xs">{d.description}</p>
                         )}
                       </td>
-                      <td className="px-5 py-3">
+                      <td className="px-3 py-3">
                         <Badge variant={couleurCategorie(d.categorie)}>
                           {LABELS_CATEGORIE[d.categorie] ?? d.categorie}
                         </Badge>
                       </td>
-                      <td className="px-5 py-3 text-right font-semibold text-gray-900">
+                      <td className="px-3 py-3 text-right font-semibold text-gray-900 whitespace-nowrap">
                         {formatEuros(d.montant)}
                       </td>
-                      <td className="px-5 py-3 text-center">
+                      <td className="px-3 py-3 text-center">
                         {d.piece_jointe_url ? (
                           <a
                             href={buildCoproStorageDownloadHref(d.copropriete_id, d.piece_jointe_url)}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="text-blue-600 hover:underline text-xs"
+                            className="inline-flex min-h-8 min-w-8 items-center justify-center text-blue-600 hover:underline text-xs"
                           >
                             Voir
                           </a>
@@ -764,7 +719,7 @@ export default async function DepensesPage({ searchParams }: { searchParams: Pro
                           <span className="text-gray-300">—</span>
                         )}
                       </td>
-                      <td className="px-5 py-3 text-center">
+                      <td className="px-3 py-3 text-center">
                         <div className="flex items-center justify-center gap-1">
                           {canWrite && (
                             <DepenseActions
@@ -794,9 +749,8 @@ export default async function DepensesPage({ searchParams }: { searchParams: Pro
                 {/* Ligne de total */}
                 <tfoot className="bg-gray-50 border-t-2 border-gray-200">
                   <tr>
-                    <td colSpan={3} className="px-5 py-3 font-semibold text-gray-700">Total</td>
-                    <td className="px-5 py-3 text-right font-bold text-gray-900">{formatEuros(totalDepenses)}</td>
-                    <td /><td />
+                    <td colSpan={3} className="px-3 py-3 font-semibold text-gray-700">Total</td>
+                    <td className="px-3 py-3 text-right font-bold text-gray-900">{formatEuros(totalDepenses)}</td>
                   </tr>
                 </tfoot>
               </table>
@@ -808,7 +762,7 @@ export default async function DepensesPage({ searchParams }: { searchParams: Pro
               {currentPage > 1 ? (
                 <Link
                   href={`?annee=${annee}&page=${currentPage - 1}`}
-                  className="flex items-center gap-1 text-sm text-blue-600 hover:text-blue-800 font-medium"
+                  className="flex min-h-8 items-center gap-1 text-sm text-blue-600 hover:text-blue-800 font-medium"
                 >
                   <ChevronLeft size={16} /> Précédent
                 </Link>
@@ -821,7 +775,7 @@ export default async function DepensesPage({ searchParams }: { searchParams: Pro
               {currentPage < totalPages ? (
                 <Link
                   href={`?annee=${annee}&page=${currentPage + 1}`}
-                  className="flex items-center gap-1 text-sm text-blue-600 hover:text-blue-800 font-medium"
+                  className="flex min-h-8 items-center gap-1 text-sm text-blue-600 hover:text-blue-800 font-medium"
                 >
                   Suivant <ChevronRight size={16} />
                 </Link>
@@ -831,7 +785,7 @@ export default async function DepensesPage({ searchParams }: { searchParams: Pro
             </div>
           )}
         </>
-      ) : (
+      ) : !loadFailed && (
         <>
           <EmptyState
             icon={<Receipt size={48} strokeWidth={1.5} />}

@@ -52,7 +52,7 @@ export default function AppelFondsSerieCard({
 
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap mb-1">
-            <span className="text-sm font-bold text-gray-900 truncate">{serieTitre}</span>
+            <span className="text-sm font-bold text-gray-900 break-words min-w-0">{serieTitre}</span>
             <span className="text-[11px] bg-blue-50 text-blue-700 border border-blue-200 px-2 py-0.5 rounded-full font-semibold shrink-0">
               Série · {nbTotal < nbVersements ? `${nbTotal} versements sur ${nbVersements} cette année` : `${nbTotal} versements`}
             </span>
