@@ -8,7 +8,7 @@ import { createClient } from '@/lib/supabase/server';
 import { requireCoproAccess } from '@/lib/supabase/require-copro-access';
 import EmptyState from '@/components/ui/EmptyState';
 import EarlierYearLink from '@/components/ui/EarlierYearLink';
-import { hasRowsBefore } from '@/lib/earlier-year';
+import { hasRowsBefore, premiereAnnee } from '@/lib/earlier-year';
 import AppelFondsActions from './AppelFondsActions';
 import AppelFondsCard from './AppelFondsCard';
 import AppelFondsSerieCard from './AppelFondsSerieCard';
@@ -43,10 +43,11 @@ function parseSerie(titre: string): { base: string; n: number; total: number } |
 
 export default async function AppelsDeFondsPage({ searchParams }: { searchParams: Promise<{ annee?: string; new?: string }> }) {
   const { annee: anneeParam, new: newParam } = await searchParams;
-  const annee = lireAnnee(anneeParam) ?? anneeCourante();
 
   const supabase = await createClient();
   const { user, selectedCoproId, role: userRole, copro: copropriete, trialUsed } = await requireCoproAccess();
+  const anneeMin = await premiereAnnee(selectedCoproId);
+  const annee = Math.max(lireAnnee(anneeParam) ?? anneeCourante(), anneeMin);
   // role === null = nouveau compte sans copropriété → traité comme syndic (cohérent avec le layout)
   const isSyndic = userRole === 'syndic' || userRole === null;
 
@@ -235,7 +236,7 @@ export default async function AppelsDeFondsPage({ searchParams }: { searchParams
           <p className="text-gray-500 mt-1">{totalCount} appel(s) de fonds</p>
         </div>
         <div className="flex items-center gap-3">
-          <AnneeSelector annee={annee} />
+          <AnneeSelector annee={annee} min={anneeMin} />
           {isSyndic && totalCount > 0 && (canWrite ? <AppelFondsActions coproprietes={coproprietes ?? []} specialChargesEnabled={specialChargesEnabled} autoOpen={newParam === '1'} /> : <UpgradeBanner compact />)}
         </div>
       </div>

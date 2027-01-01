@@ -20,6 +20,7 @@ import {
   Radio,
   Scale,
   Send,
+  Wallet,
 } from 'lucide-react';
 
 const getSyndicDashboardSnapshotCached = cache(
@@ -595,35 +596,44 @@ export async function SyndicNextAction({ coproId }: { coproId: string }) {
 
 export async function SyndicSituation({ coproId }: { coproId: string }) {
   const data = await getSyndicDashboardSnapshotCached(coproId);
+  const retard = data.totalMontantImpaye > 0;
+  const incidents = data.nbIncidentsOuverts;
   const cartes = [
     {
       titre: 'À encaisser des copropriétaires',
       valeur: formatEuros(data.soldesDus),
-      detail: data.totalMontantImpaye > 0
+      detail: retard
         ? `dont ${formatEuros(data.totalMontantImpaye)} en retard`
-        : 'Aucun retard',
-      href: data.totalMontantImpaye > 0 ? lienImpayes(data) : '/coproprietaires',
-      alerte: data.totalMontantImpaye > 0,
+        : data.soldesDus > 0 ? 'Aucun retard de paiement' : 'Tout le monde est à jour',
+      href: retard ? lienImpayes(data) : '/coproprietaires',
+      icone: Wallet,
+      fond: retard ? 'bg-red-600' : data.soldesDus > 0 ? 'bg-amber-500' : 'bg-emerald-600',
+      couleur: retard ? 'text-red-600' : 'text-gray-900',
     },
     {
       titre: 'Incidents en cours',
-      valeur: String(data.nbIncidentsOuverts),
-      detail: data.nbIncidentsOuverts === 0 ? 'Aucun incident ouvert' : 'Hors travaux planifiés',
+      valeur: String(incidents),
+      detail: incidents === 0 ? 'Aucun incident ouvert' : 'Hors travaux planifiés',
       href: '/incidents',
-      alerte: false,
+      icone: incidents === 0 ? CheckCircle2 : AlertTriangle,
+      fond: incidents === 0 ? 'bg-emerald-600' : 'bg-orange-500',
+      couleur: 'text-gray-900',
     },
   ];
 
   return (
     <section aria-label="Situation actuelle" className="space-y-3">
-      <h3 className="text-xs font-semibold uppercase tracking-widest text-gray-500">Aujourd’hui</h3>
+      <h3 className="text-lg font-semibold text-gray-900">Aujourd’hui</h3>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         {cartes.map((carte) => (
           <Link key={carte.titre} href={carte.href} className="rounded-xl focus-visible:outline-2 focus-visible:outline-blue-600">
-            <Card padding="sm" className="h-full hover:border-blue-300">
-              <p className="text-xs font-medium text-gray-500">{carte.titre}</p>
-              <p className={`mt-0.5 text-xl font-bold ${carte.alerte ? 'text-red-600' : 'text-gray-900'}`}>{carte.valeur}</p>
-              <p className="mt-0.5 text-xs text-gray-600">{carte.detail}</p>
+            <Card padding="sm" className="flex h-full items-center gap-3 hover:border-blue-300">
+              <span className={`shrink-0 rounded-lg p-2.5 text-white ${carte.fond}`}><carte.icone size={20} /></span>
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-gray-500">{carte.titre}</p>
+                <p className={`text-xl font-bold ${carte.couleur}`}>{carte.valeur}</p>
+                <p className="text-xs text-gray-600">{carte.detail}</p>
+              </div>
             </Card>
           </Link>
         ))}

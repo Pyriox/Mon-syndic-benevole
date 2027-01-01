@@ -19,6 +19,7 @@ import { ArrowLeftRight, Info, Lock } from 'lucide-react';
 import ExerciceCreate from './ExerciceCreate';
 import RegularisationTable from './RegularisationTable';
 import CloturerButton from './CloturerButton';
+import { premiereAnnee } from '@/lib/earlier-year';
 import { anneeCourante, lireAnnee } from '@/lib/exercice';
 import { libelleSolde, sensDuSolde } from '@/lib/balance';
 import { calculerMontantsRegularisation, calculPerime, regularisationVide } from '@/lib/regularisation-calcul';
@@ -30,11 +31,12 @@ export default async function RegularisationPage({
   searchParams: Promise<{ annee?: string }>;
 }) {
   const { annee: anneeParam } = await searchParams;
-  // Par défaut, afficher l'exercice de l'année précédente (le seul qui peut être régularisé)
-  const annee = lireAnnee(anneeParam) ?? anneeCourante() - 1;
 
   const supabase = await createClient();
   const { selectedCoproId, role: userRole, copro: copropriete, user, trialUsed } = await requireCoproAccess();
+  const anneeMin = await premiereAnnee(selectedCoproId);
+  // Par défaut, afficher l'exercice de l'année précédente (le seul qui peut être régularisé)
+  const annee = Math.max(lireAnnee(anneeParam) ?? anneeCourante() - 1, anneeMin);
 
   const isSyndic = userRole === 'syndic' || userRole === null;
   const canWrite = isSubscribed(copropriete?.plan);
@@ -117,7 +119,7 @@ export default async function RegularisationPage({
             Exercice {annee} — {isCloture ? 'clôturé' : exercice ? 'en cours de calcul' : 'non initialisé'}
           </p>
         </div>
-        <AnneeSelector annee={annee} />
+        <AnneeSelector annee={annee} min={anneeMin} />
       </div>
 
       <PageHelp tone={isSyndic ? 'blue' : 'slate'} helpHref="/aide#regularisation-annuelle">

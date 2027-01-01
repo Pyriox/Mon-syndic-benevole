@@ -106,8 +106,11 @@ export default function DashboardShell({
           </Suspense>
           {/* pb-28 hors grand écran pour ne pas cacher le contenu derrière la bottom nav */}
           <main className="flex-1 min-w-0 overflow-x-hidden">
-            <div className="p-4 md:p-6 pb-28 md:pb-28 lg:pb-6">
-              {children}
+            <div className="p-4 md:p-6 pb-28 lg:pb-6">
+              {/* Largeur commune à tous les modules, alignée sur celle de l'en-tête. */}
+              <div className="mx-auto w-full max-w-5xl">
+                {children}
+              </div>
             </div>
           </main>
         </div>

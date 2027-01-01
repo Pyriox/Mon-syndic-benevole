@@ -11,7 +11,7 @@ import Card from '@/components/ui/Card';
 import Badge from '@/components/ui/Badge';
 import EmptyState from '@/components/ui/EmptyState';
 import EarlierYearLink from '@/components/ui/EarlierYearLink';
-import { hasRowsBefore } from '@/lib/earlier-year';
+import { hasRowsBefore, premiereAnnee } from '@/lib/earlier-year';
 import { anneeCourante, lireAnnee } from '@/lib/exercice';
 import DepenseActions, { DepenseDelete } from './DepenseActions';
 import AnneeSelector from '@/components/ui/AnneeSelector';
@@ -184,12 +184,13 @@ function computeExpenseBreakdownByScope(
 
 export default async function DepensesPage({ searchParams }: { searchParams: Promise<{ annee?: string; page?: string }> }) {
   const { annee: anneeParam, page: pageParam } = await searchParams;
-  const annee = lireAnnee(anneeParam) ?? anneeCourante();
   const PAGE_SIZE = 25;
   const currentPage = Math.max(1, parseInt(pageParam ?? '1') || 1);
 
   const supabase = await createClient();
   const { user, selectedCoproId, role: userRole, copro: copropriete, trialUsed } = await requireCoproAccess();
+  const anneeMin = await premiereAnnee(selectedCoproId);
+  const annee = Math.max(lireAnnee(anneeParam) ?? anneeCourante(), anneeMin);
 
   // ================================================================
   // VUE LECTURE SEULE — Copropriétaires
@@ -276,9 +277,9 @@ export default async function DepensesPage({ searchParams }: { searchParams: Pro
             <h2 className="text-2xl font-bold text-gray-900">Dépenses</h2>
             <p className="text-gray-500 mt-1">
               {depenses?.length ?? 0} dépense(s) — Total : <strong>{formatEuros(totalDepenses)}</strong>
-            </p>
+          </p>
           </div>
-          <AnneeSelector annee={annee} />
+          <AnneeSelector annee={annee} min={anneeMin} />
         </div>
 
         <PageHelp tone="slate">
@@ -605,7 +606,7 @@ export default async function DepensesPage({ searchParams }: { searchParams: Pro
           </p>
         </div>
         <div className="flex items-center gap-3">
-          <AnneeSelector annee={annee} />
+          <AnneeSelector annee={annee} min={anneeMin} />
           {canWrite ? <DepenseActions coproprietes={coproprietes ?? []} depensesDossierId={depDossier?.id} specialChargesEnabled={specialChargesEnabled} /> : <UpgradeBanner compact />}
         </div>
       </div>

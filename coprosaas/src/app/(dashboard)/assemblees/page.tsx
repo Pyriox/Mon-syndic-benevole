@@ -11,7 +11,7 @@ import Card from '@/components/ui/Card';
 import Badge from '@/components/ui/Badge';
 import EmptyState from '@/components/ui/EmptyState';
 import EarlierYearLink from '@/components/ui/EarlierYearLink';
-import { hasRowsBefore } from '@/lib/earlier-year';
+import { hasRowsBefore, premiereAnnee } from '@/lib/earlier-year';
 import { anneeCourante, lireAnnee } from '@/lib/exercice';
 import AGActions from './AGActions';
 import AnneeSelector from '@/components/ui/AnneeSelector';
@@ -24,10 +24,11 @@ import PageHelp from '@/components/ui/PageHelp';
 
 export default async function AssembleesPage({ searchParams }: { searchParams: Promise<{ annee?: string }> }) {
   const { annee: anneeParam } = await searchParams;
-  const annee = lireAnnee(anneeParam) ?? anneeCourante();
 
   const supabase = await createClient();
   const { selectedCoproId, role: userRole, copro: copropriete, trialUsed } = await requireCoproAccess();
+  const anneeMin = await premiereAnnee(selectedCoproId);
+  const annee = Math.max(lireAnnee(anneeParam) ?? anneeCourante(), anneeMin);
 
   const coproprietes = copropriete ? [{ id: copropriete.id, nom: copropriete.nom }] : [];
 
@@ -107,7 +108,7 @@ export default async function AssembleesPage({ searchParams }: { searchParams: P
           <p className="text-gray-500 mt-1">{assemblees?.length ?? 0} assemblée(s)</p>
         </div>
         <div className="flex items-center gap-3">
-          <AnneeSelector annee={annee} />
+          <AnneeSelector annee={annee} min={anneeMin} />
           {isSyndic && (assemblees?.length ?? 0) > 0 && (canWrite ? <AGActions coproprietes={coproprietes ?? []} specialChargesEnabled={specialChargesEnabled} /> : <UpgradeBanner compact />)}
         </div>
       </div>

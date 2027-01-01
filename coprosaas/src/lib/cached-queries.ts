@@ -25,7 +25,6 @@ import {
   construireBilan,
   echeancesACreer,
   estAppelEmis,
-  premiereAnneeDisponible,
   type AgBrute,
   type AppelBrut,
   type DepenseBrute,
@@ -305,7 +304,6 @@ export async function getBilanSyndic(coproId: string, annee: number) {
   const donnees = await lireDonnees(coproId);
   return {
     bilan: construireBilan(donnees, annee),
-    premiereAnnee: premiereAnneeDisponible(donnees),
     regularisationCloturee: donnees.exercices.some((e) => e.annee === annee && e.statut === 'cloture'),
     fondsTravauxCumule: arrondi(
       donnees.appels

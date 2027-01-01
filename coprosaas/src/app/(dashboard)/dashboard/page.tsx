@@ -36,6 +36,7 @@ import {
 } from './DashboardSections';
 import { SyndicBilanExercice } from './SyndicBilan';
 import AnneeSelector from '@/components/ui/AnneeSelector';
+import { premiereAnnee } from '@/lib/earlier-year';
 import { anneeCourante, lireAnnee } from '@/lib/exercice';
 
 async function SupportUnreadBanner() {
@@ -72,10 +73,11 @@ async function SupportUnreadBanner() {
 }
 
 export default async function DashboardPage({ searchParams }: { searchParams: Promise<{ annee?: string }> }) {
-  const annee = lireAnnee((await searchParams).annee) ?? anneeCourante();
   const { user, selectedCoproId, role: userRole, copro: copropriete, trialUsed } = await requireCoproAccess();
-  const scopeId = selectedCoproId ?? 'none';
   const syndicFirstName = (user.user_metadata?.prenom as string | undefined) ?? null;
+  const scopeId = selectedCoproId ?? 'none';
+  const anneeMin = await premiereAnnee(selectedCoproId);
+  const annee = Math.max(lireAnnee((await searchParams).annee) ?? anneeCourante(), anneeMin);
 
   return (
     <div className="max-w-5xl mx-auto space-y-6">
@@ -103,7 +105,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           </Suspense>
           {copropriete && (
             <Suspense fallback={null}>
-              <AnneeSelector annee={annee} />
+              <AnneeSelector annee={annee} min={anneeMin} />
             </Suspense>
           )}
         </div>

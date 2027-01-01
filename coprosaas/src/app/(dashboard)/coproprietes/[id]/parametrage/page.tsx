@@ -70,7 +70,7 @@ export default async function CoproprieteParametragePage({ params }: Props) {
   ).size;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <nav aria-label="fil d'Ariane" className="flex items-center gap-1.5 text-sm text-gray-500 flex-wrap">
         <Link href="/coproprietes" className="hover:text-gray-700 transition-colors">Mes copropriétés</Link>
         <ChevronRight size={14} className="shrink-0 text-gray-400" />

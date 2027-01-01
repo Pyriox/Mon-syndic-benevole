@@ -328,13 +328,3 @@ export function brouillonsAPublier(appels: AppelBrut[], maintenant: Date = new D
     .filter((a) => a.statut === 'brouillon' && (!a.date_echeance || joursEntre(jour, a.date_echeance) <= 30))
     .sort((a, b) => (a.date_echeance ?? '').localeCompare(b.date_echeance ?? ''));
 }
-
-/** Première année disposant de données, pour borner le sélecteur d'exercice. */
-export function premiereAnneeDisponible(donnees: DonneesExercice, maintenant: Date = new Date()): number {
-  const annees = [
-    ...donnees.appels.map(exerciceAppel),
-    ...donnees.depenses.map((d) => Number(d.date_depense.slice(0, 4))),
-    ...donnees.ags.map((ag) => Number(ag.date_ag.slice(0, 4))),
-  ].filter((annee): annee is number => Boolean(annee));
-  return Math.min(anneeCourante(maintenant), ...annees);
-}

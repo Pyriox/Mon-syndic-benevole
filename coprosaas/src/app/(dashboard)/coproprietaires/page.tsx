@@ -30,7 +30,7 @@ export default async function CoproprietairesPage({ searchParams }: { searchPara
   // Aucune copropriété accessible (nouveau compte) → inviter à en créer une
   if (!copropriete) {
     return (
-      <div className="max-w-7xl mx-auto space-y-6">
+      <div className="max-w-5xl mx-auto space-y-6">
         <div>
           <h2 className="text-2xl font-bold text-gray-900">Copropriétaires</h2>
           <p className="text-gray-500 mt-1">0 copropriétaire(s)</p>
@@ -145,7 +145,7 @@ export default async function CoproprietairesPage({ searchParams }: { searchPara
   const onboarding = searchParams ? (await searchParams)?.onboarding : undefined;
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6">
+    <div className="max-w-5xl mx-auto space-y-6">
       {isSyndic && !canWrite && <ReadOnlyBanner freemium trialUsed={trialUsed} />}
       {isSyndic && onboarding === '1' && <OnboardingWizard step={3} nextHref="/dashboard" />}
 
