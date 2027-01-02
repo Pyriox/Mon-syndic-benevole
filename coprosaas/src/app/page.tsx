@@ -5,13 +5,14 @@ import type { Metadata } from 'next';
 import {
   Building2, CheckCircle, Users, Receipt, CalendarDays,
   AlertTriangle, FileText, Wallet, ArrowRight,
-  Shield, Scale, ArrowUp, BellRing, Banknote,
+  Shield, Banknote, ArrowLeftRight,
   LayoutDashboard, HelpCircle, UserCircle, LogOut, CreditCard,
   X, ChevronDown, Settings, Bell,
 } from 'lucide-react';
 import SiteLogo from '@/components/ui/SiteLogo';
 import LandingNav from './LandingNav';
 import PublicEnhancements from './PublicEnhancements';
+import ApercuDashboard, { ApercuDashboardMobile } from './ApercuDashboard';
 import CtaLink from '@/components/ui/CtaLink';
 import PublicFooter from '@/components/layout/PublicFooter';
 import { PRICING_PLANS } from '@/lib/pricing-plans';
@@ -295,29 +296,7 @@ export default function HomePage() {
                     <p className="text-[11px] text-blue-700 font-medium">12 lots · 10 copropriétaires</p>
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-2">
-                  {[
-                    { label: 'Trésorerie', value: '+12 540 €', color: 'text-blue-700' },
-                    { label: 'Dépenses de l’année', value: '4 320 €', color: 'text-gray-900' },
-                    { label: 'Impayés', value: '640 €', color: 'text-red-600' },
-                    { label: 'Incidents', value: '2 ouverts', color: 'text-amber-700' },
-                  ].map(({ label, value, color }) => (
-                    <div key={label} className="bg-white border border-gray-100 rounded-xl p-2.5">
-                      <p className="text-[11px] text-gray-600">{label}</p>
-                      <p className={`text-sm font-bold ${color}`}>{value}</p>
-                    </div>
-                  ))}
-                </div>
-                <div className="bg-white border border-gray-100 rounded-xl p-2.5 flex items-center gap-2">
-                  <div className="w-6 h-6 bg-blue-100 rounded-lg flex items-center justify-center shrink-0">
-                    <CalendarDays size={12} className="text-blue-600" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-gray-800 truncate">AG — 30 mars · 10h00</p>
-                    <p className="text-[11px] text-gray-600">7 copropriétaires invités</p>
-                  </div>
-                  <span className="shrink-0 text-[11px] bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded-full font-medium">Planifiée</span>
-                </div>
+                <ApercuDashboardMobile />
               </div>
             </div>
           </div>
@@ -362,7 +341,7 @@ export default function HomePage() {
                 </div>
               </div>
               {/* Contenu app simulé */}
-              <div className="bg-gray-50 flex" style={{ height: '440px' }}>
+              <div className="bg-gray-50 flex" style={{ height: '640px' }}>
                 {/* Sidebar */}
                 <div className="w-56 bg-white border-r border-gray-100 flex flex-col shrink-0 overflow-hidden">
                   {/* Logo */}
@@ -414,7 +393,7 @@ export default function HomePage() {
                         { label: 'Assemblées Générales', Icon: CalendarDays },
                         { label: 'Appels de fonds', Icon: Wallet },
                         { label: 'Dépenses', Icon: Receipt },
-                        { label: 'Régularisation', Icon: Scale },
+                        { label: 'Régularisation', Icon: ArrowLeftRight },
                       ].map(({ label, Icon }) => (
                         <div key={label} className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-gray-500">
                           <Icon size={13} className="text-gray-400 shrink-0" />
@@ -461,149 +440,7 @@ export default function HomePage() {
                 </div>
                 {/* Main content */}
                 <div className="flex-1 overflow-hidden p-4">
-                  {/* Header */}
-                  <div className="flex items-center justify-between mb-2.5">
-                    <div>
-                      <h3 className="text-sm font-bold text-gray-800">Tableau de bord</h3>
-                      <p className="text-xs text-gray-400">Résidence Les Acacias · 12 lots · 10 copropriétaires</p>
-                    </div>
-                  </div>
-  
-                  {/* Bannière AG urgente */}
-                  <div className="flex items-center gap-2 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-2.5">
-                    <BellRing size={12} className="text-amber-700 shrink-0" />
-                    <p className="text-[10px] font-semibold text-amber-800 flex-1">
-                      Assemblée Générale dans{' '}
-                      <span className="bg-amber-100 text-amber-700 rounded px-1.5 py-0.5 text-[9px] font-bold">J−15</span>
-                    </p>
-                    <span className="text-[10px] text-amber-700">AG · 30 mars</span>
-                  </div>
-  
-                  {/* KPIs — Ligne 1 (3 cols) */}
-                  <div className="grid grid-cols-3 gap-2 mb-2">
-                    {/* Trésorerie */}
-                    <div className="bg-white border border-gray-200 rounded-xl p-2.5 flex items-center gap-2">
-                      <div className="p-1.5 bg-indigo-100 rounded-lg shrink-0">
-                        <Scale size={12} className="text-indigo-600" />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-[9px] text-gray-400 uppercase tracking-wide">Trésorerie</p>
-                        <p className="text-xs font-bold text-indigo-700">+12 540 €</p>
-                        <p className="text-[9px] text-gray-400">Encaissés − dépenses</p>
-                      </div>
-                    </div>
-                    {/* Dépenses + tendance */}
-                    <div className="bg-white border border-gray-200 rounded-xl p-2.5 flex items-center gap-2">
-                      <div className="p-1.5 bg-blue-100 rounded-lg shrink-0">
-                        <Receipt size={12} className="text-blue-600" />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-[9px] text-gray-400 uppercase tracking-wide">Dépenses</p>
-                        <p className="text-xs font-bold text-gray-900">4 320 €</p>
-                        <p className="text-[9px] text-red-500 flex items-center gap-0.5 font-medium">
-                          <ArrowUp size={8} />+8 % sur un an
-                        </p>
-                      </div>
-                    </div>
-                    {/* Impayés */}
-                    <div className="bg-white border border-gray-200 rounded-xl p-2.5 flex items-center gap-2">
-                      <div className="p-1.5 bg-red-100 rounded-lg shrink-0">
-                        <Banknote size={12} className="text-red-500" />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-[9px] text-gray-400 uppercase tracking-wide">Impayés</p>
-                        <p className="text-xs font-bold text-red-600">640 €</p>
-                        <p className="text-[9px] text-gray-400">2 débiteurs</p>
-                      </div>
-                    </div>
-                  </div>
-  
-                  {/* KPIs — Ligne 2 (2 cols) */}
-                  <div className="grid grid-cols-2 gap-2 mb-3">
-                    {/* Incidents */}
-                    <div className="bg-white border border-gray-200 rounded-xl p-2.5 flex items-center gap-2">
-                      <div className="p-1.5 bg-red-100 rounded-lg shrink-0">
-                        <AlertTriangle size={12} className="text-red-500" />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-[9px] text-gray-400 uppercase tracking-wide">Incidents en cours</p>
-                        <p className="text-xs font-bold text-gray-900">2</p>
-                        <p className="text-[9px] text-gray-400">incidents ouverts</p>
-                      </div>
-                    </div>
-                    {/* Copropriétaires */}
-                    <div className="bg-white border border-gray-200 rounded-xl p-2.5 flex items-center gap-2">
-                      <div className="p-1.5 bg-indigo-100 rounded-lg shrink-0">
-                        <Users size={12} className="text-indigo-600" />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-[9px] text-gray-400 uppercase tracking-wide">Copropriétaires</p>
-                        <p className="text-xs font-bold text-gray-900">10</p>
-                        <p className="text-[9px] text-gray-400">12 lots recensés</p>
-                      </div>
-                    </div>
-                  </div>
-  
-                  {/* Contenu bas : dépenses + répartition */}
-                  <div className="grid grid-cols-5 gap-2">
-                    {/* Dernières dépenses avec point couleur catégorie */}
-                    <div className="col-span-3 bg-white border border-gray-200 rounded-xl p-2.5">
-                      <p className="text-[10px] font-semibold text-gray-700 mb-1.5">Dernières dépenses</p>
-                      <div className="space-y-1">
-                        {[
-                          { nom: 'Entretien ascenseur', cat: 'Entretien', dotCl: 'bg-orange-400', mt: '480 €' },
-                          { nom: 'Prime assurance MRI', cat: 'Assurance', dotCl: 'bg-blue-400', mt: '1 200 €' },
-                          { nom: 'EDF parties communes', cat: 'Électricité', dotCl: 'bg-purple-400', mt: '240 €' },
-                          { nom: 'Nettoyage hall', cat: 'Nettoyage', dotCl: 'bg-teal-400', mt: '180 €' },
-                        ].map(({ nom, cat, dotCl, mt }) => (
-                          <div key={nom} className="flex items-center justify-between text-[10px] border-b border-gray-50 pb-1">
-                            <div>
-                              <p className="font-medium text-gray-800 leading-tight">{nom}</p>
-                              <div className="flex items-center gap-1 mt-0.5">
-                                <div className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotCl}`} />
-                                <span className="text-gray-400">{cat}</span>
-                              </div>
-                            </div>
-                            <span className="font-semibold text-gray-700">{mt}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-  
-                    {/* Répartition visuelle */}
-                    <div className="col-span-2 bg-white border border-gray-200 rounded-xl p-2.5">
-                      <p className="text-[10px] font-semibold text-gray-700 mb-1.5">Répartition charges</p>
-                      <div className="space-y-1.5">
-                        {[
-                          { cat: 'Entretien', pct: 35, color: 'bg-orange-400' },
-                          { cat: 'Assurance', pct: 28, color: 'bg-blue-400' },
-                          { cat: 'Électricité', pct: 18, color: 'bg-purple-400' },
-                          { cat: 'Travaux', pct: 12, color: 'bg-yellow-400' },
-                          { cat: 'Autres', pct: 7, color: 'bg-gray-300' },
-                        ].map(({ cat, pct, color }) => (
-                          <div key={cat} className="flex items-center gap-1.5 text-[10px]">
-                            <span className="text-gray-500 w-14 shrink-0">{cat}</span>
-                            <div className="flex-1 h-1.5 bg-gray-100 rounded-full overflow-hidden">
-                              <div className={`${color} h-full rounded-full`} style={{ width: `${pct}%` }} />
-                            </div>
-                            <span className="text-gray-600 font-medium w-6 text-right">{pct}%</span>
-                          </div>
-                        ))}
-                      </div>
-                      {/* AG planifiée */}
-                      <div className="mt-2 pt-2 border-t border-gray-100">
-                        <p className="text-[10px] font-semibold text-gray-700 mb-1">AG planifiée</p>
-                        <div className="flex items-center gap-1.5 text-[10px] p-1.5 bg-blue-50 rounded-lg">
-                          <CalendarDays size={10} className="text-blue-500 shrink-0" />
-                          <div>
-                            <p className="font-medium text-gray-800">Assemblée générale</p>
-                            <p className="text-gray-400">30 mars · 10h00</p>
-                          </div>
-                          <span className="ml-auto text-[9px] bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded-full font-medium">Planifiée</span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
+                  <ApercuDashboard />
                 </div>
               </div>
               {/* Dégradé de fondu bas */}

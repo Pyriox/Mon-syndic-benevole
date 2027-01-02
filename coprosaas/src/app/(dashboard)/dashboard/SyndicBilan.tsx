@@ -71,7 +71,7 @@ function resumeExercice(bilan: BilanExercice, cloture: boolean): { ton: Ton; ico
   const detail = `Dépenses : ${formatEuros(depense.total)} sur ${formatEuros(prevu)} votés (${pourcentage(depense.total, prevu)} %), hors fonds de travaux.`;
   return depense.total > prevu
     ? { ton: 'rouge', icone: AlertTriangle, titre: `Budget ${annee} dépassé de ${formatEuros(depense.total - prevu)}`, texte: detail }
-    : { ton: 'bleu', icone: Wallet, titre: `Budget ${annee} disponible : ${formatEuros(prevu - depense.total)}`, texte: detail };
+    : { ton: 'vert', icone: Wallet, titre: `Budget ${annee} disponible : ${formatEuros(prevu - depense.total)}`, texte: detail };
 }
 
 const pourcentage = (valeur: number, base: number) => (base > 0 ? Math.round((valeur / base) * 100) : 0);
